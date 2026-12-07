@@ -1,0 +1,172 @@
+export type SongSource = 'netease' | 'demo' | 'plugin';
+export type PlaylistSource = 'netease' | 'demo';
+
+export interface Song {
+  id: string;
+  source: SongSource;
+  title: string;
+  artist: string;
+  album: string;
+  cover?: string;
+  durationMs: number;
+}
+
+export interface Playlist {
+  id: string;
+  source: PlaylistSource;
+  name: string;
+  cover?: string;
+  creator?: string;
+  trackCount: number;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  avatar?: string;
+}
+
+export interface Lyrics {
+  primary: string;
+  translated: string;
+  pronunciation?: string;
+}
+
+export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
+  'strip' | 'cover' | 'wide' | 'lyrics';
+export type DesktopOffsetChange = -100 | 100 | 'reset';
+
+export interface DesktopLyricsState {
+  title: string;
+  line: string;
+  translation: string;
+  offsetMs: number;
+  theme: 'light' | 'dark';
+  accent: string;
+}
+
+export interface UiAppearance {
+  theme: 'system' | 'light' | 'dark';
+  playerTheme: 'app' | 'light' | 'dark';
+  accent: string;
+  coverTone: 'off' | 'soft' | 'vivid' | 'tinted';
+  playerDisplay: 'both' | 'lyrics' | 'cover';
+  lyricShadow: boolean;
+  inlineLyrics: boolean;
+  desktopOffsetMs: number;
+  miniStyle: 'classic' | 'adaptive';
+  miniVariant: 'strip' | 'cover' | 'wide';
+  hiddenNav: string[];
+}
+
+export interface LibraryEntry {
+  song: Song;
+  addedAt: number;
+}
+
+export interface LocalPlaylist {
+  id: string;
+  name: string;
+  entries: LibraryEntry[];
+}
+
+export interface UserLibrary {
+  liked: LibraryEntry[];
+  recent: LibraryEntry[];
+  lists: LocalPlaylist[];
+  pinned: Playlist[];
+  searchHistory: string[];
+}
+
+export interface UiState {
+  appearance: UiAppearance;
+  library: UserLibrary;
+}
+
+export interface QrSession {
+  sessionId: string;
+  image: string;
+}
+
+export interface QrStatus {
+  status: 'waiting' | 'scanned' | 'expired' | 'confirmed';
+  account?: Account;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  type: 'catalog' | 'resolver';
+  trackCount: number;
+}
+
+export interface SearchResult {
+  songs: Song[];
+  onlineNotice?: string;
+}
+
+export interface PlaylistResult {
+  items: Playlist[];
+  onlineNotice?: string;
+}
+
+export type PlaybackFailureCode = 'LOGIN_REQUIRED_FOR_FULL_STREAM' | 'FULL_STREAM_UNAVAILABLE';
+
+export interface ResolvedAudio {
+  url: string;
+  durationMs: number;
+  downloadAllowed: boolean;
+  attribution?: string;
+  licenseUrl?: string;
+  providerId: string;
+  providerName: string;
+}
+
+export interface StreamMediaInfo {
+  providerName: string;
+  durationMs?: number;
+  attribution?: string;
+  licenseUrl?: string;
+  downloadToken?: string;
+}
+
+export type StreamResult =
+  | { ok: true; url: string; media?: StreamMediaInfo }
+  | { ok: false; code: PlaybackFailureCode; message: string };
+
+export type UpdateState =
+  | { kind: 'unavailable' }
+  | { kind: 'available'; version: string }
+  | { kind: 'downloading'; version: string; percent: number }
+  | { kind: 'error'; version: string; message: string };
+
+export interface MusicApi {
+  search(query: string): Promise<SearchResult>;
+  lyrics(source: SongSource, id: string): Promise<Lyrics>;
+  stream(source: SongSource, id: string): Promise<StreamResult>;
+  download(token: string): Promise<'saved' | 'cancelled'>;
+  qrStart(): Promise<QrSession>;
+  qrCheck(sessionId: string): Promise<QrStatus>;
+  qrCancel(sessionId: string): Promise<void>;
+  account(): Promise<Account | null>;
+  logout(): Promise<void>;
+  playlists(): Promise<PlaylistResult>;
+  playlistTracks(source: PlaylistSource, id: string): Promise<Song[]>;
+  plugins(): Promise<PluginInfo[]>;
+  installPlugin(): Promise<PluginInfo | null>;
+  uninstallPlugin(id: string): Promise<boolean>;
+  uiState(): Promise<UiState>;
+  saveAppearance(appearance: UiAppearance): Promise<void>;
+  saveLibrary(library: UserLibrary): Promise<void>;
+  desktopCommand(command: DesktopCommand): Promise<void>;
+  publishDesktopLyrics(state: DesktopLyricsState): Promise<void>;
+  updateStatus(): Promise<UpdateState>;
+  installUpdate(): Promise<UpdateState>;
+}
+
+export interface RendererMusicApi extends MusicApi {
+  onUpdateStatus(listener: (state: UpdateState) => void): () => void;
+}
+
+export type ApiReply<T> = { ok: true; value: T } | { ok: false; message: string };

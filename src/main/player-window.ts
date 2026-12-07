@@ -1,0 +1,163 @@
+import { BrowserWindow, protocol, session } from 'electron';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { RemoteAudio } from './remote-audio.js';
+
+export const playerUrl = 'app://player/index.html';
+
+export function restrictWindowNavigation(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+}
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'app',
+  privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
+}]);
+
+const contentTypes: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.wav': 'audio/wav',
+  '.ico': 'image/x-icon',
+};
+
+const policy = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' https: data:",
+  "media-src 'self' https:",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+async function localResponse(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const isAudio = /^\/demo\/(morning|shore|lantern)\.wav$/.test(url.pathname);
+  const isAppIcon = url.pathname === '/musicop.ico';
+  const isRenderer = /^\/[a-zA-Z0-9_-]+\.(html|js|css)$/.test(url.pathname);
+  if (url.host !== 'player' || (!isAudio && !isRenderer && !isAppIcon)) {
+    return new Response(null, { status: 404 });
+  }
+
+  const directory = isAudio || isAppIcon ? 'media' : 'renderer';
+  const name = path.basename(url.pathname);
+  let contents: Uint8Array<ArrayBuffer>;
+  try {
+    contents = new Uint8Array(await readFile(path.join(__dirname, '..', directory, name)));
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+
+  const headers = new Headers({
+    'Content-Type': contentTypes[path.extname(name)],
+    'Content-Security-Policy': policy,
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+
+  if (isAudio) {
+    headers.set('Accept-Ranges', 'bytes');
+    const range = request.headers.get('Range');
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      const total = contents.length;
+      const start = match?.[1] ? Number(match[1]) : Math.max(0, total - Number(match?.[2]));
+      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+      if (!match || !Number.isSafeInteger(start) || start >= total || start > end) {
+        headers.set('Content-Range', 'bytes */' + total);
+        return new Response(null, { status: 416, headers });
+      }
+      contents = contents.subarray(start, end + 1);
+      headers.set('Content-Range', 'bytes ' + start + '-' + end + '/' + total);
+      headers.set('Content-Length', String(contents.length));
+      return new Response(contents, { status: 206, headers });
+    }
+  }
+  headers.set('Content-Length', String(contents.length));
+  return new Response(contents, { headers });
+}
+
+export class PlayerSession {
+  private readonly browserSession = session.fromPartition('musicop-player');
+  private readonly mediaUrls = new Map<string, number>();
+
+  constructor(remoteAudio: RemoteAudio) {
+    this.browserSession.protocol.handle('app', (request) => {
+      const url = new URL(request.url);
+      const stream = /^\/stream\/([a-f0-9-]{36})$/.exec(url.pathname);
+      if (url.host === 'player' && stream && request.method === 'GET') {
+        return remoteAudio.response(stream[1], request);
+      }
+      return localResponse(request);
+    });
+    this.browserSession.setPermissionCheckHandler(() => false);
+    this.browserSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
+    this.browserSession.on('will-download', (event) => event.preventDefault());
+    this.browserSession.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, ({ url, method, resourceType }, reply) => {
+      const media = resourceType === 'media' && (this.mediaUrls.get(url) ?? 0) > Date.now();
+      const image = resourceType === 'image' && /^https:\/\//.test(url);
+      reply({ cancel: method !== 'GET' || !(media || image) });
+    });
+    this.browserSession.webRequest.onBeforeSendHeaders({ urls: ['https://*/*'] }, ({ requestHeaders }, reply) => {
+      for (const name of Object.keys(requestHeaders)) {
+        if (/^(authorization|cookie|referer)$/i.test(name)) delete requestHeaders[name];
+      }
+      reply({ requestHeaders });
+    });
+    this.browserSession.webRequest.onHeadersReceived({ urls: ['https://*/*'] }, ({ responseHeaders }, reply) => {
+      for (const name of Object.keys(responseHeaders ?? {})) {
+        if (/^set-cookie2?$/i.test(name)) delete responseHeaders![name];
+      }
+      reply({ responseHeaders });
+    });
+  }
+
+  allowMedia(value: string): string {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) {
+      throw new Error('音源地址格式有误。');
+    }
+    url.hash = '';
+    if (this.mediaUrls.size >= 256) {
+      const oldest = this.mediaUrls.keys().next();
+      if (!oldest.done) this.mediaUrls.delete(oldest.value);
+    }
+    this.mediaUrls.set(url.href, Date.now() + 4 * 60 * 60 * 1000);
+    return url.href;
+  }
+
+  createWindow(): BrowserWindow {
+    const win = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      minWidth: 820,
+      minHeight: 560,
+      title: 'MusiCop',
+      frame: false,
+      icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
+      backgroundColor: '#11131c',
+      show: false,
+      autoHideMenuBar: true,
+      webPreferences: {
+        session: this.browserSession,
+        preload: path.join(__dirname, '..', 'preload', 'index.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+      },
+    });
+    restrictWindowNavigation(win);
+    win.once('ready-to-show', () => win.show());
+    void win.loadURL(playerUrl).catch(() => {
+      if (!win.isDestroyed()) win.close();
+    });
+    return win;
+  }
+}

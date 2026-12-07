@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "type": "resolver",
+  "id": "sample.authorized-audio",
+  "name": "授权音源示例",
+  "version": "1.0.0",
+  "endpoint": "https://api.example.org/resolve",
+  "mediaOrigins": ["https://media.example.org"]
+}

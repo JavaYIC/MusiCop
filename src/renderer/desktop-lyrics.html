@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MusiCop · 桌面歌词</title>
+  <link rel="icon" href="./musicop.ico" type="image/x-icon">
+  <link rel="stylesheet" href="./desktop-lyrics.css">
+  <script type="module" src="./desktop-lyrics.js"></script>
+</head>
+<body>
+  <main class="lyrics-widget" aria-label="桌面歌词">
+    <div class="toolbar" aria-label="桌面歌词控制">
+      <span class="drag-handle" aria-hidden="true"></span>
+      <span class="clock" aria-hidden="true">◷</span>
+      <button type="button" id="offset-minus" title="歌词提前 0.1 秒" aria-label="歌词提前 0.1 秒">−</button>
+      <output id="offset" aria-label="桌面歌词时间微调">0.0 秒</output>
+      <button type="button" id="offset-plus" title="歌词延后 0.1 秒" aria-label="歌词延后 0.1 秒">+</button>
+      <button type="button" id="offset-reset" title="恢复播放页时间" aria-label="恢复播放页时间">↺</button>
+      <button type="button" id="hide-lyrics" title="隐藏桌面歌词" aria-label="隐藏桌面歌词">×</button>
+    </div>
+    <div class="lyric-card" id="lyric-card">
+      <span class="waiting" id="waiting" aria-label="等待歌词"><i></i><i></i><i></i></span>
+      <p class="line" id="line" hidden></p>
+      <p class="translation" id="translation" hidden></p>
+    </div>
+  </main>
+</body>
+</html>

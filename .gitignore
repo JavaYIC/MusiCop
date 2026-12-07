@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+*.log
+.env
+.env.*
+*.pfx
+*.p12
+netease-session.bin

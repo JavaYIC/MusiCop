@@ -1,0 +1,506 @@
+import type { UiAppearance } from '../shared/contracts.js';
+
+type SettingsSection = readonly [name: string, contents: HTMLElement];
+type Rgb = readonly [number, number, number];
+
+const choices = {
+  theme: [['system', '跟随系统'], ['light', '日间'], ['dark', '黑夜']],
+  playerTheme: [['app', '跟随应用'], ['light', '亮色'], ['dark', '暗色']],
+  coverTone: [['off', '关'], ['vivid', '鲜艳'], ['soft', '柔和'], ['tinted', '偏色']],
+  playerDisplay: [['both', '全部'], ['lyrics', '仅歌词'], ['cover', '仅封面']],
+  miniStyle: [['classic', '经典'], ['adaptive', '自适应']],
+  miniVariant: [['strip', '紧凑横条'], ['cover', '封面卡片'], ['wide', '宽屏']],
+} as const;
+
+const presets = [
+  ['苔绿', '#a9cb78'], ['琥珀', '#d78536'], ['绛红', '#bb5369'], ['晚樱', '#d884a1'],
+  ['柿橙', '#dc5932'], ['青柚', '#c1ab58'], ['竹青', '#6caa8a'], ['碧波', '#5fb1b5'],
+  ['靛蓝', '#676fc1'], ['晴空', '#7197d6'], ['丁香', '#a483cb'], ['烟灰', '#8c9299'],
+  ['枫红', '#b94735'], ['砖红', '#ab574c'], ['莓红', '#a94d74'], ['石榴', '#b43a59'],
+  ['珊瑚', '#e47c69'], ['杏黄', '#d3a168'], ['蜂蜜', '#bd913d'], ['芥末', '#a28b40'],
+  ['橄榄', '#828f45'], ['春草', '#71965c'], ['松绿', '#45816f'], ['墨绿', '#2d7667'],
+  ['豆绿', '#86a789'], ['湖绿', '#318f8a'], ['冰青', '#6babb9'], ['浅海', '#498fbe'],
+  ['深海', '#396a9c'], ['雾蓝', '#63849b'], ['钴蓝', '#4c69b9'], ['鸢尾', '#726cb0'],
+  ['藤紫', '#8d74af'], ['葡萄', '#875493'], ['梅子', '#935e81'], ['奶茶', '#a58062'],
+  ['石灰', '#939284'], ['雨灰', '#667984'], ['炭灰', '#59646c'],
+] as const;
+
+const hexColor = /^#[a-f0-9]{6}$/i;
+const fallbackAccent = '#dc5932';
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function rgb(hex: string): Rgb {
+  return [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+function hex([red, green, blue]: Rgb): string {
+  return '#' + [red, green, blue].map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('');
+}
+
+function blend(from: Rgb, to: Rgb, amount: number): Rgb {
+  return [
+    from[0] + (to[0] - from[0]) * amount,
+    from[1] + (to[1] - from[1]) * amount,
+    from[2] + (to[2] - from[2]) * amount,
+  ];
+}
+
+function luminance(value: Rgb): number {
+  const [red, green, blue] = value.map((channel) => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+function contrast(first: Rgb, second: Rgb): number {
+  const firstLuminance = luminance(first);
+  const secondLuminance = luminance(second);
+  return (Math.max(firstLuminance, secondLuminance) + 0.05) / (Math.min(firstLuminance, secondLuminance) + 0.05);
+}
+
+const black: Rgb = [0, 0, 0];
+const white: Rgb = [255, 255, 255];
+
+function readableAccent(accent: Rgb, against: Rgb): Rgb {
+  const direction = contrast(white, against) > contrast(black, against) ? white : black;
+  for (let amount = 0; amount < 1; amount += 0.04) {
+    const candidate = blend(accent, direction, amount);
+    if (contrast(candidate, against) >= 4.65) return candidate;
+  }
+  return direction;
+}
+
+function colorFromArtwork(image: HTMLImageElement): string | undefined {
+  const canvas = element('canvas');
+  const sampleSize = 24;
+  canvas.width = sampleSize;
+  canvas.height = sampleSize;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return undefined;
+  context.drawImage(image, 0, 0, sampleSize, sampleSize);
+  const { data } = context.getImageData(0, 0, sampleSize, sampleSize);
+  const bins = new Map<number, { weight: number; red: number; green: number; blue: number }>();
+  for (let index = 0; index < data.length; index += 4) {
+    const red = data[index];
+    const green = data[index + 1];
+    const blue = data[index + 2];
+    const high = Math.max(red, green, blue);
+    const low = Math.min(red, green, blue);
+    if (data[index + 3] < 220 || high - low < 24 || high < 42 || low > 220) continue;
+
+    const key = (red >> 5) * 64 + (green >> 5) * 8 + (blue >> 5);
+    const bin = bins.get(key) ?? { weight: 0, red: 0, green: 0, blue: 0 };
+    const weight = 0.6 + (high - low) / 255;
+    bin.weight += weight;
+    bin.red += red * weight;
+    bin.green += green * weight;
+    bin.blue += blue * weight;
+    bins.set(key, bin);
+  }
+  const strongest = [...bins.values()].sort((first, second) => second.weight - first.weight)[0];
+  return strongest && hex([
+    strongest.red / strongest.weight,
+    strongest.green / strongest.weight,
+    strongest.blue / strongest.weight,
+  ]);
+}
+
+function safeArtwork(value?: string): string | undefined {
+  if (!value) return undefined;
+  const url = URL.parse(value, location.href);
+  if (!url || url.username || url.password) return undefined;
+  if (url.protocol === 'https:' || (url.protocol === 'app:' && url.host === 'player')) return url.href;
+  return undefined;
+}
+
+function field(title: string): HTMLFieldSetElement {
+  const group = element('fieldset', 'appearance-field');
+  group.append(element('legend', 'appearance-label', title));
+  return group;
+}
+
+function action(text: string, className: string, run: () => void): HTMLButtonElement {
+  const button = element('button', className, text);
+  button.type = 'button';
+  button.addEventListener('click', run);
+  return button;
+}
+
+export class AppearanceController {
+  private readonly root = document.documentElement;
+  private readonly darkSystem = matchMedia('(prefers-color-scheme: dark)');
+  private readonly refreshControls: Array<() => void> = [];
+  private readonly sampledColors = new Map<string, string | undefined>();
+  private appearance: UiAppearance;
+  private artwork?: string;
+  private sampledArtwork?: string;
+  private coverColor?: string;
+  private groupNumber = 0;
+  private closePalette?: () => void;
+
+  constructor(initial: UiAppearance, private readonly onChange: (value: UiAppearance) => void) {
+    this.appearance = { ...initial, hiddenNav: [...initial.hiddenNav] };
+    this.bindPalette();
+    this.bindSettings('app-settings', 'appearance-settings-dialog', '设置', [
+      ['外观', this.generalAppearance()],
+      ['侧栏', this.sidebarSettings()],
+      ['迷你播放器', this.miniSettings()],
+      ['桌面歌词', this.desktopLyricsSettings()],
+    ]);
+    this.bindSettings('now-settings', 'player-settings-dialog', '播放页设置', [
+      ['外观', this.playerAppearance()],
+      ['背景', this.playerBackground()],
+      ['歌词', this.playerLyricsSettings()],
+    ]);
+    this.darkSystem.addEventListener('change', () => this.apply());
+    this.apply();
+  }
+
+  get value(): UiAppearance { return { ...this.appearance, hiddenNav: [...this.appearance.hiddenNav] }; }
+
+  get theme(): 'light' | 'dark' {
+    const preference = this.appearance.theme;
+    return preference === 'system' ? (this.darkSystem.matches ? 'dark' : 'light') : preference;
+  }
+
+  update(patch: Partial<UiAppearance>): void {
+    const previous = this.appearance;
+    const next = { ...previous, ...patch };
+    if (patch.hiddenNav) next.hiddenNav = [...patch.hiddenNav];
+    const keys = Object.keys(patch) as Array<keyof UiAppearance>;
+    const unchanged = keys.every((key) => key === 'hiddenNav'
+      ? next.hiddenNav.join(',') === previous.hiddenNav.join(',')
+      : next[key] === previous[key]);
+    if (unchanged) return;
+    this.appearance = next;
+    this.apply();
+    this.sampleArtwork();
+    this.onChange(this.value);
+  }
+
+  setArtwork(value?: string): void {
+    const url = safeArtwork(value);
+    if (url === this.artwork) return;
+    this.artwork = url;
+    this.sampledArtwork = undefined;
+    this.coverColor = undefined;
+    this.root.style.setProperty('--art-image', url ? `url(${JSON.stringify(url)})` : 'none');
+    this.applyColors();
+    this.sampleArtwork();
+  }
+
+  private apply(): void {
+    const { coverTone, hiddenNav, inlineLyrics, lyricShadow, miniStyle, miniVariant, playerDisplay, playerTheme } = this.appearance;
+    this.root.dataset.theme = this.theme;
+    this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme : playerTheme;
+    this.root.dataset.playerDisplay = playerDisplay;
+    this.root.dataset.coverTone = coverTone;
+    this.root.dataset.lyricShadow = String(lyricShadow);
+    this.root.dataset.inlineLyrics = String(inlineLyrics);
+    this.root.dataset.miniStyle = miniStyle;
+    this.root.dataset.miniVariant = miniVariant;
+    for (const item of document.querySelectorAll<HTMLElement>('[data-nav-key]')) {
+      item.toggleAttribute('data-appearance-hidden', hiddenNav.includes(item.dataset.navKey ?? ''));
+    }
+    this.applyColors();
+    for (const refresh of this.refreshControls) refresh();
+  }
+
+  private applyColors(): void {
+    const { accent, coverTone } = this.appearance;
+    const accentSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
+    const dark = this.theme === 'dark';
+    const appBackground = rgb(dark ? '#2d2825' : '#f1ebe2');
+    const focus = readableAccent(accentSeed, appBackground);
+    const fillText = contrast(focus, white) > contrast(focus, black) ? '#ffffff' : '#151914';
+    this.root.style.setProperty('--appearance-accent', hex(accentSeed));
+    this.root.style.setProperty('--accent', hex(focus));
+    this.root.style.setProperty('--accent-text', fillText);
+
+    const playerDark = this.root.dataset.playerTheme === 'dark';
+    const base = rgb(playerDark ? '#24201e' : '#f2ede5');
+    const coverSeed = this.coverColor ? rgb(this.coverColor) : accentSeed;
+    const tones = { off: 0, soft: 0.12, vivid: 0.26, tinted: 0.17 };
+    const tint = coverTone === 'tinted' ? blend(coverSeed, accentSeed, 0.6) : coverSeed;
+    const playerBackground = blend(base, tint, tones[coverTone]);
+    const playerAccent = readableAccent(coverTone === 'off' ? accentSeed : tint, playerBackground);
+    this.root.style.setProperty('--cover-accent', hex(coverSeed));
+    this.root.style.setProperty('--player-canvas', hex(playerBackground));
+    this.root.style.setProperty('--player-accent', hex(playerAccent));
+    this.root.style.setProperty('--player-accent-text', contrast(playerAccent, white) > contrast(playerAccent, black) ? '#ffffff' : '#151914');
+  }
+
+  private sampleArtwork(): void {
+    const url = this.artwork;
+    if (!url || this.appearance.coverTone === 'off' || url === this.sampledArtwork) return;
+    this.sampledArtwork = url;
+    if (this.sampledColors.has(url)) {
+      this.coverColor = this.sampledColors.get(url);
+      this.applyColors();
+      return;
+    }
+
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.referrerPolicy = 'no-referrer';
+    image.onload = () => {
+      let color: string | undefined;
+      try { color = colorFromArtwork(image); } catch { /* This image cannot be sampled. */ }
+      this.storeArtworkColor(url, color);
+    };
+    image.onerror = () => this.storeArtworkColor(url);
+    image.src = url;
+  }
+
+  private storeArtworkColor(url: string, color?: string): void {
+    if (this.sampledColors.size >= 24) {
+      const oldest = this.sampledColors.keys().next();
+      if (!oldest.done) this.sampledColors.delete(oldest.value);
+    }
+    this.sampledColors.set(url, color);
+    if (url === this.artwork) {
+      this.coverColor = color;
+      this.applyColors();
+    }
+  }
+
+  private bindPalette(): void {
+    const trigger = document.getElementById('app-theme');
+    if (!trigger) return;
+    const anchor = element('div', 'appearance-anchor');
+    const menu = element('div', 'appearance-menu');
+    menu.id = 'appearance-menu';
+    const contents = element('div', 'appearance-menu-body');
+    contents.append(
+      this.selection('theme', '颜色模式', choices.theme),
+      this.accentPicker(),
+    );
+    menu.append(contents);
+    trigger.before(anchor);
+    anchor.append(trigger, menu);
+    trigger.setAttribute('aria-controls', menu.id);
+    const openMenu = (open: boolean) => {
+      trigger.setAttribute('aria-expanded', String(open));
+      menu.dataset.open = String(open);
+      menu.inert = !open;
+    };
+    openMenu(false);
+    this.closePalette = () => openMenu(false);
+    trigger.addEventListener('click', () => openMenu(menu.dataset.open !== 'true'));
+    document.addEventListener('pointerdown', (event) => {
+      if (event.target instanceof Node && !anchor.contains(event.target)) openMenu(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || menu.dataset.open !== 'true') return;
+      openMenu(false);
+      trigger.focus();
+      event.preventDefault();
+    });
+  }
+
+  private bindSettings(triggerId: string, id: string, title: string, sections: SettingsSection[]): void {
+    const trigger = document.getElementById(triggerId);
+    if (!trigger) return;
+    const dialog = element('dialog', 'appearance-dialog');
+    dialog.id = id;
+    const heading = element('h2', undefined, title);
+    heading.id = id + '-title';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const close = action('×', 'appearance-close', () => dialog.close());
+    close.setAttribute('aria-label', '关闭' + title);
+    const top = element('header', 'appearance-dialog-header');
+    top.append(heading, close);
+
+    const navigation = element('nav', 'appearance-dialog-nav');
+    navigation.setAttribute('aria-label', '设置分类');
+    const body = element('div', 'appearance-dialog-body');
+    const right = element('div', 'appearance-dialog-content');
+    function select(selected: number): void {
+      sections.forEach(([, section], index) => {
+        section.hidden = index !== selected;
+        navigation.children[index].setAttribute('aria-pressed', String(index === selected));
+      });
+      right.scrollTop = 0;
+    }
+    sections.forEach(([name, section], index) => {
+      const button = action(name, 'appearance-tab', () => select(index));
+      navigation.append(button);
+      section.prepend(element('h3', 'appearance-section-heading', name));
+      right.append(section);
+    });
+    body.append(navigation, right);
+    dialog.append(top, body);
+    document.body.append(dialog);
+    select(0);
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-controls', id);
+    trigger.addEventListener('click', () => {
+      this.closePalette?.();
+      if (!dialog.open) dialog.showModal();
+    });
+  }
+
+  private selection<Key extends keyof UiAppearance>(key: Key, title: string, options: readonly (readonly [UiAppearance[Key], string])[]): HTMLFieldSetElement {
+    const group = field(title);
+    const segments = element('div', 'appearance-segments');
+    const name = `appearance-choice-${++this.groupNumber}`;
+    for (const [value, description] of options) {
+      const label = element('label', 'appearance-segment');
+      const input = element('input');
+      input.type = 'radio';
+      input.name = name;
+      input.value = String(value);
+      input.addEventListener('change', () => this.update({ [key]: value } as Pick<UiAppearance, Key>));
+      label.append(input, element('span', undefined, description));
+      segments.append(label);
+      this.refreshControls.push(() => { input.checked = this.appearance[key] === value; });
+    }
+    group.append(segments);
+    return group;
+  }
+
+  private accentPicker(): HTMLFieldSetElement {
+    const group = field('主题色');
+    const swatches = element('div', 'appearance-swatches');
+    for (const [name, color] of presets) {
+      const button = action('', 'appearance-swatch', () => this.update({ accent: color }));
+      button.style.setProperty('--swatch-color', color);
+      button.title = name;
+      button.setAttribute('aria-label', name);
+      swatches.append(button);
+      this.refreshControls.push(() => button.setAttribute('aria-pressed', String(this.appearance.accent.toLowerCase() === color)));
+    }
+
+    const custom = element('div', 'appearance-color-label');
+    const preview = element('input', 'appearance-color-picker');
+    preview.type = 'color';
+    preview.setAttribute('aria-label', '选择自定义主题色');
+    preview.addEventListener('change', () => this.update({ accent: preview.value }));
+    const input = element('input', 'appearance-hex-input');
+    input.type = 'text';
+    input.pattern = '#[0-9a-fA-F]{6}';
+    input.maxLength = 7;
+    input.spellcheck = false;
+    input.setAttribute('aria-label', '自定义主题色十六进制值');
+    const applyHex = () => {
+      const value = input.value.trim().toLowerCase();
+      if (hexColor.test(value)) this.update({ accent: value });
+      else input.value = this.appearance.accent;
+    };
+    input.addEventListener('change', applyHex);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') applyHex();
+    });
+    custom.append(element('span', undefined, '自定义'), preview, input);
+    group.append(swatches, custom);
+    this.refreshControls.push(() => {
+      preview.value = this.appearance.accent;
+      input.value = this.appearance.accent;
+    });
+    return group;
+  }
+
+  private switchControl(title: string, enabled: () => boolean, changed: (checked: boolean) => void): HTMLElement {
+    const row = element('label', 'appearance-switch-row');
+    const input = element('input', 'appearance-switch');
+    input.type = 'checkbox';
+    input.addEventListener('change', () => changed(input.checked));
+    row.append(element('span', undefined, title), input);
+    this.refreshControls.push(() => { input.checked = enabled(); });
+    return row;
+  }
+
+  private generalAppearance(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    section.append(this.selection('theme', '颜色模式', choices.theme), this.accentPicker());
+    return section;
+  }
+
+  private sidebarSettings(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    for (const item of document.querySelectorAll<HTMLElement>('[data-nav-key]')) {
+      const key = item.dataset.navKey;
+      if (!key || key === 'home') continue;
+      const visibleLabel = item.cloneNode(true) as HTMLElement;
+      for (const icon of visibleLabel.querySelectorAll('[aria-hidden="true"]')) icon.remove();
+      const name = item.getAttribute('aria-label') ?? item.querySelector('[data-nav-label], .nav-label')?.textContent ?? visibleLabel.textContent;
+      if (!name?.trim()) continue;
+      section.append(this.switchControl(name.trim(), () => !this.appearance.hiddenNav.includes(key), (checked) => {
+        const hidden = this.appearance.hiddenNav.filter((entry) => entry !== key);
+        this.update({ hiddenNav: checked ? hidden : [...hidden, key] });
+      }));
+    }
+    if (!section.childElementCount) section.append(element('p', 'appearance-hint', '当前没有可调整的侧栏项目。'));
+    return section;
+  }
+
+  private miniSettings(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    const style = this.selection('miniStyle', '样式', choices.miniStyle);
+    const variant = this.selection('miniVariant', '自适应布局', choices.miniVariant);
+    this.refreshControls.push(() => { variant.disabled = this.appearance.miniStyle !== 'adaptive'; });
+    section.append(style, variant);
+    return section;
+  }
+
+  private desktopLyricsSettings(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    const desktopTrigger = document.querySelector<HTMLElement>('#toggle-desktop-lyrics, #desktop-lyrics-toggle, #desktop-lyrics');
+    if (desktopTrigger) {
+      section.append(action('切换桌面歌词', 'appearance-action', () => desktopTrigger.click()));
+    }
+    const delay = field('桌面歌词延迟');
+    const input = element('input', 'appearance-number');
+    input.type = 'number';
+    input.min = '-5000';
+    input.max = '5000';
+    input.step = '100';
+    input.setAttribute('aria-label', '桌面歌词延迟（毫秒）');
+    const row = element('div', 'appearance-delay');
+    row.append(input, element('span', undefined, '毫秒'), action('归零', 'appearance-action', () => this.update({ desktopOffsetMs: 0 })));
+    delay.append(row, element('p', 'appearance-hint', '正值让桌面歌词更晚出现，负值让歌词提前。'));
+    input.addEventListener('change', () => {
+      const offset = input.valueAsNumber;
+      if (Number.isFinite(offset)) this.update({ desktopOffsetMs: Math.max(-5000, Math.min(5000, Math.round(offset / 100) * 100)) });
+      else input.value = String(this.appearance.desktopOffsetMs);
+    });
+    this.refreshControls.push(() => { input.value = String(this.appearance.desktopOffsetMs); });
+    section.append(delay);
+    return section;
+  }
+
+  private playerAppearance(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    section.append(
+      this.selection('playerDisplay', '显示', choices.playerDisplay),
+      this.selection('playerTheme', '颜色模式', choices.playerTheme),
+    );
+    return section;
+  }
+
+  private playerBackground(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    section.append(this.selection('coverTone', '封面取色', choices.coverTone));
+    return section;
+  }
+
+  private playerLyricsSettings(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    section.append(
+      this.switchControl('文字阴影', () => this.appearance.lyricShadow, (checked) => this.update({ lyricShadow: checked })),
+      this.switchControl('播放栏显示当前句', () => this.appearance.inlineLyrics, (checked) => this.update({ inlineLyrics: checked })),
+    );
+    return section;
+  }
+}

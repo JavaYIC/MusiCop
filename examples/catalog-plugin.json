@@ -1,0 +1,18 @@
+{
+  "apiVersion": 1,
+  "type": "catalog",
+  "id": "sample.catalog",
+  "name": "示例音源",
+  "version": "1.0.0",
+  "tracks": [
+    {
+      "id": "first-song",
+      "title": "第一首歌",
+      "artist": "示例音乐人",
+      "album": "示例歌单",
+      "durationMs": 12000,
+      "streamUrl": "https://example.org/music/first-song.mp3",
+      "lyrics": "[00:00.00]第一句歌词\n[00:04.00]第二句歌词\n[00:08.00]第三句歌词"
+    }
+  ]
+}

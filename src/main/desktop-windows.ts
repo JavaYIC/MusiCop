@@ -1,0 +1,288 @@
+import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange } from '../shared/contracts.js';
+import { restrictWindowNavigation } from './player-window.js';
+
+const lyricsUrl = 'app://player/desktop-lyrics.html';
+const stateChannel = 'desktop-lyrics:state';
+const offsetChannel = 'desktop-lyrics:offset';
+const closeChannel = 'desktop-lyrics:close';
+const presets = {
+  classic: { width: 276, height: 276 },
+  strip: { width: 414, height: 94 },
+  cover: { width: 330, height: 396 },
+  wide: { width: 510, height: 266 },
+};
+const normalMinimum = { width: 820, height: 560 };
+const lyricsSize = { width: 560, height: 134 };
+const blankLyrics: DesktopLyricsState = { title: '', line: '', translation: '', offsetMs: 0, theme: 'dark', accent: '' };
+
+type MiniMode = keyof typeof presets;
+type Position = Pick<Rectangle, 'x' | 'y'>;
+
+interface WindowPreferences {
+  normal?: Rectangle;
+  mini?: Position;
+  lyrics?: Position;
+}
+
+function position(value: unknown): Position | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { x, y } = value as Partial<Position>;
+  if (typeof x !== 'number' || !Number.isSafeInteger(x) || Math.abs(x) > 100_000 ||
+      typeof y !== 'number' || !Number.isSafeInteger(y) || Math.abs(y) > 100_000) {
+    return undefined;
+  }
+  return { x, y };
+}
+
+function rectangle(value: unknown): Rectangle | undefined {
+  const origin = position(value);
+  if (!origin) return undefined;
+  const { width, height } = value as Partial<Rectangle>;
+  if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < normalMinimum.width || width > 10_000 ||
+      typeof height !== 'number' || !Number.isSafeInteger(height) || height < normalMinimum.height || height > 10_000) {
+    return undefined;
+  }
+  return { ...origin, width, height };
+}
+
+function readPreferences(file: string): WindowPreferences {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as WindowPreferences | null;
+    return { normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics) };
+  } catch {
+    return {};
+  }
+}
+
+function visibleBounds(bounds: Rectangle): Rectangle {
+  const { workArea } = screen.getDisplayMatching(bounds);
+  const width = Math.min(bounds.width, workArea.width);
+  const height = Math.min(bounds.height, workArea.height);
+  return {
+    width,
+    height,
+    x: Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width)),
+    y: Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - height)),
+  };
+}
+
+export class DesktopWindows {
+  private readonly preferenceFile: string;
+  private readonly preferences: WindowPreferences;
+  private mode?: MiniMode;
+  private resumeMaximized = false;
+  private lyricsWindow?: BrowserWindow;
+  private latest = blankLyrics;
+  private writeTimer?: ReturnType<typeof setTimeout>;
+  private disposed = false;
+
+  constructor(
+    private readonly primary: BrowserWindow,
+    private readonly browserSession: Session,
+    userData: string,
+  ) {
+    this.preferenceFile = path.join(userData, 'desktop-windows.json');
+    this.preferences = readPreferences(this.preferenceFile);
+    if (this.preferences.normal) this.primary.setBounds(visibleBounds(this.preferences.normal));
+    this.primary.on('move', this.scheduleSave);
+    this.primary.on('resize', this.scheduleSave);
+    this.primary.on('close', this.save);
+    ipcMain.handle(stateChannel, (event) => this.fromLyrics(event) ? this.latest : undefined);
+    ipcMain.handle(offsetChannel, (event, change: DesktopOffsetChange) => {
+      if (!this.fromLyrics(event) || this.primary.isDestroyed()) return;
+      if (change === -100 || change === 100 || change === 'reset') {
+        this.primary.webContents.send('music:desktop-offset', change);
+      }
+    });
+    ipcMain.handle(closeChannel, (event) => {
+      if (this.fromLyrics(event)) this.lyricsWindow?.close();
+    });
+  }
+
+  command(command: DesktopCommand): void {
+    if (this.disposed || this.primary.isDestroyed()) return;
+    switch (command) {
+      case 'minimize':
+        this.primary.minimize();
+        break;
+      case 'maximize':
+        if (this.mode) break;
+        if (this.primary.isMaximized()) this.primary.unmaximize();
+        else this.primary.maximize();
+        break;
+      case 'close':
+        this.primary.close();
+        break;
+      case 'normal':
+        this.restoreNormal();
+        break;
+      case 'lyrics':
+        this.toggleLyrics();
+        break;
+      case 'classic':
+      case 'strip':
+      case 'cover':
+      case 'wide':
+        this.showMini(command);
+        break;
+    }
+  }
+
+  publish(state: DesktopLyricsState): void {
+    if (this.disposed || (state.title === this.latest.title && state.line === this.latest.line &&
+        state.translation === this.latest.translation && state.offsetMs === this.latest.offsetMs &&
+        state.theme === this.latest.theme && state.accent === this.latest.accent)) return;
+    this.latest = state;
+    const window = this.lyricsWindow;
+    if (window && !window.isDestroyed()) window.webContents.send(stateChannel, state);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.save();
+    this.disposed = true;
+    this.primary.removeListener('move', this.scheduleSave);
+    this.primary.removeListener('resize', this.scheduleSave);
+    this.primary.removeListener('close', this.save);
+    for (const channel of [stateChannel, offsetChannel, closeChannel]) ipcMain.removeHandler(channel);
+    if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) this.lyricsWindow.close();
+  }
+
+  private showMini(mode: MiniMode): void {
+    if (mode === this.mode) return;
+    const win = this.primary;
+    this.capture();
+    if (!this.mode) {
+      this.resumeMaximized = win.isMaximized();
+      if (this.resumeMaximized) win.unmaximize();
+    }
+    const { workArea } = screen.getDisplayMatching(win.getNormalBounds());
+    const size = presets[mode];
+    const origin = this.preferences.mini ?? {
+      x: workArea.x + workArea.width - size.width - 24,
+      y: workArea.y + 24,
+    };
+    this.mode = mode;
+    if (win.isMinimized()) win.restore();
+    win.setResizable(true);
+    const bounds = visibleBounds({ ...origin, ...size });
+    win.setMinimumSize(bounds.width, bounds.height);
+    win.setBounds(bounds);
+    win.setMaximizable(false);
+    win.setResizable(false);
+    win.setAlwaysOnTop(true);
+    this.scheduleSave();
+  }
+
+  private restoreNormal(): void {
+    if (!this.mode) return;
+    this.capture();
+    this.mode = undefined;
+    const win = this.primary;
+    if (win.isMinimized()) win.restore();
+    win.setResizable(true);
+    win.setMinimumSize(normalMinimum.width, normalMinimum.height);
+    win.setMaximizable(true);
+    win.setAlwaysOnTop(false);
+    if (this.preferences.normal) win.setBounds(visibleBounds(this.preferences.normal));
+    if (this.resumeMaximized) win.maximize();
+    this.resumeMaximized = false;
+    this.scheduleSave();
+  }
+
+  private toggleLyrics(): void {
+    if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) {
+      this.lyricsWindow.close();
+      return;
+    }
+    const { workArea } = screen.getDisplayMatching(this.primary.getBounds());
+    const origin = this.preferences.lyrics ?? {
+      x: workArea.x + Math.round((workArea.width - lyricsSize.width) / 2),
+      y: workArea.y + workArea.height - lyricsSize.height - 18,
+    };
+    const window = new BrowserWindow({
+      ...visibleBounds({ ...origin, ...lyricsSize }),
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      show: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      title: 'MusiCop · 桌面歌词',
+      icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
+      webPreferences: {
+        session: this.browserSession,
+        preload: path.join(__dirname, '..', 'preload', 'desktop-lyrics.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+      },
+    });
+    this.lyricsWindow = window;
+    this.primary.webContents.setBackgroundThrottling(false);
+    restrictWindowNavigation(window);
+    window.on('move', this.scheduleSave);
+    window.on('close', this.save);
+    window.once('closed', () => {
+      if (this.lyricsWindow !== window) return;
+      this.lyricsWindow = undefined;
+      if (!this.primary.isDestroyed()) this.primary.webContents.setBackgroundThrottling(true);
+    });
+    window.webContents.once('did-finish-load', () => {
+      if (this.lyricsWindow === window && !window.isDestroyed()) window.webContents.send(stateChannel, this.latest);
+    });
+    window.once('ready-to-show', () => {
+      if (!window.isDestroyed()) window.showInactive();
+    });
+    void window.loadURL(lyricsUrl).catch(() => {
+      if (!window.isDestroyed()) window.close();
+    });
+  }
+
+  private fromLyrics(event: IpcMainInvokeEvent): boolean {
+    const window = this.lyricsWindow;
+    return !this.disposed && Boolean(window && !window.isDestroyed() && event.sender === window.webContents &&
+      event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === lyricsUrl);
+  }
+
+  private capture(): void {
+    if (!this.primary.isDestroyed()) {
+      if (this.mode) {
+        if (!this.primary.isMinimized()) this.preferences.mini = position(this.primary.getBounds());
+      } else {
+        this.preferences.normal = rectangle(this.primary.getNormalBounds()) ?? this.preferences.normal;
+      }
+    }
+    if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) {
+      this.preferences.lyrics = position(this.lyricsWindow.getBounds());
+    }
+  }
+
+  private readonly scheduleSave = (): void => {
+    clearTimeout(this.writeTimer);
+    if (!this.disposed) this.writeTimer = setTimeout(this.save, 220);
+  };
+
+  private readonly save = (): void => {
+    clearTimeout(this.writeTimer);
+    if (this.disposed) return;
+    this.capture();
+    const temporary = this.preferenceFile + '.' + randomUUID() + '.tmp';
+    try {
+      writeFileSync(temporary, JSON.stringify(this.preferences), { flag: 'wx' });
+      renameSync(temporary, this.preferenceFile);
+    } catch {
+      try { rmSync(temporary, { force: true }); } catch { /* Window positions are optional. */ }
+    }
+  };
+}
