@@ -35,8 +35,10 @@ export interface Lyrics {
 export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
   'strip' | 'cover' | 'wide' | 'lyrics';
 export type DesktopOffsetChange = -100 | 100 | 'reset';
+export type Language = 'zh-CN' | 'en';
 
 export interface DesktopLyricsState {
+  language?: Language;
   title: string;
   line: string;
   translation: string;
@@ -46,6 +48,7 @@ export interface DesktopLyricsState {
 }
 
 export interface UiAppearance {
+  language?: Language;
   theme: 'system' | 'light' | 'dark';
   playerTheme: 'app' | 'light' | 'dark';
   accent: string;

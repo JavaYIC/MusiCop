@@ -1,25 +1,29 @@
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 import { writeDemos } from './demo-media.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
 const tsc = require.resolve('typescript/bin/tsc');
 const dist = path.join(project, 'dist');
+const mobile = process.argv.includes('--ios');
 
-rmSync(dist, { recursive: true, force: true });
-for (const config of ['tsconfig.main.json', 'tsconfig.renderer.json']) {
-  execFileSync(process.execPath, [tsc, '-p', config], { cwd: project, stdio: 'inherit' });
+if (!mobile) {
+  rmSync(dist, { recursive: true, force: true });
+  execFileSync(process.execPath, [tsc, '-p', 'tsconfig.main.json'], { cwd: project, stdio: 'inherit' });
 }
+await build({
+  configFile: path.join(project, 'vite.config.mjs'),
+  mode: mobile ? 'ios' : 'production',
+});
 
-const renderer = path.join(project, 'src', 'renderer');
-const rendererDist = path.join(dist, 'renderer');
-mkdirSync(rendererDist, { recursive: true });
-for (const name of readdirSync(renderer)) {
-  if (/\.(css|html)$/.test(name)) copyFileSync(path.join(renderer, name), path.join(rendererDist, name));
+if (mobile) {
+  writeDemos(path.join(project, 'dist-mobile', 'demo'));
+} else {
+  writeDemos(path.join(dist, 'media'));
+  copyFileSync(path.join(project, 'assets', 'musicop.ico'), path.join(dist, 'media', 'musicop.ico'));
 }
-writeDemos(path.join(dist, 'media'));
-copyFileSync(path.join(project, 'assets', 'musicop.ico'), path.join(dist, 'media', 'musicop.ico'));

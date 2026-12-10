@@ -13,7 +13,7 @@ const preview = options.find((arg) => arg.startsWith('--preview='))?.slice(10);
 const profile = await mkdtemp(path.join(tmpdir(), 'musicop-smoke-'));
 const app = await _electron.launch({
   executablePath: executable,
-  args: [...(executable ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio'],
+  args: [...(executable ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN'],
   timeout: 30000,
 });
 
@@ -76,6 +76,20 @@ try {
   await page.locator('#plugins-results .plugin-row').waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.music.plugins()), []);
   console.log('Plugin selection, installation and removal passed');
+
+  const settings = page.locator('#appearance-settings-dialog');
+  await page.locator('#app-settings').click();
+  await settings.getByText('English', { exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  assert.equal(await page.locator('#search-input').getAttribute('placeholder'), 'Search songs, artists, or albums');
+  await page.waitForFunction(async () => (await window.music.uiState()).appearance.language === 'en');
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true' && document.documentElement.lang === 'en');
+  await page.locator('#app-settings').click();
+  await settings.getByText('简体中文', { exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN');
+  await settings.locator('.appearance-close').click();
+  console.log('Live language switching and persistent desktop settings passed');
 
   if (online) {
     await page.locator('#nav-search').click();

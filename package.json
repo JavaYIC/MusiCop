@@ -1,7 +1,7 @@
 {
   "name": "musicop",
   "productName": "MusiCop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MusiCop 桌面音乐播放器",
   "private": true,
   "type": "commonjs",
@@ -16,9 +16,12 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "build:ios": "node scripts/build.mjs --ios",
+    "ios:sync": "npm run build:ios && cap sync ios",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && vue-tsc -p tsconfig.renderer.json --noEmit",
     "start": "npm run build && electron .",
     "package:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "package:mac": "npm run build && electron-builder --mac --universal --publish never",
     "test:smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
@@ -26,18 +29,36 @@
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3",
     "@types/node": "24.19.4",
+    "@types/qrcode": "1.5.6",
+    "@vitejs/plugin-vue": "6.1.1",
     "electron": "45.6.1",
     "electron-builder": "26.18.0",
     "playwright-core": "1.65.2",
-    "typescript": "6.0.3"
+    "qrcode": "1.5.4",
+    "typescript": "6.0.3",
+    "vite": "8.4.2",
+    "vue": "3.5.47",
+    "vue-tsc": "3.4.1"
   },
   "build": {
     "appId": "io.github.javayic.musicop",
     "productName": "MusiCop",
-    "directories": { "output": "release" },
-    "files": ["dist/**/*", "package.json"],
-    "extraResources": ["README.md", "docs", "examples"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      "README.md",
+      "docs",
+      "examples"
+    ],
     "win": {
       "target": "nsis",
       "icon": "assets/musicop.ico",
@@ -48,6 +69,14 @@
       "perMachine": false,
       "installerIcon": "assets/musicop.ico",
       "uninstallerIcon": "assets/musicop.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.music",
+      "icon": "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
     },
     "publish": {
       "provider": "github",

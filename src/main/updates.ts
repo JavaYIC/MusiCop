@@ -14,7 +14,8 @@ interface Updates {
 
 export function createUpdates(onStatus: (state: UpdateState) => void): Updates {
   let state: UpdateState = { kind: 'unavailable' };
-  if (!app.isPackaged || process.platform !== 'win32' || process.env.PORTABLE_EXECUTABLE_DIR ||
+  if (!app.isPackaged || (process.platform !== 'win32' && process.platform !== 'darwin') ||
+      process.env.PORTABLE_EXECUTABLE_DIR ||
       !existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
     return { status: () => state, install: async () => state };
   }

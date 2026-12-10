@@ -1,11 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
-
-export const FISH_ENDPOINTS = [
-  'https://musicapi.haitangw.net/music/wy_song_kw.php',
-  'https://music.haitangw.cc/music/wy_song_kw.php',
-] as const;
+import { FISH_ENDPOINTS } from '../shared/fish.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string' || value.length > 4096) return undefined;

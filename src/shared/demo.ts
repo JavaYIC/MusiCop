@@ -1,4 +1,4 @@
-import type { Playlist, Song, Lyrics } from '../shared/contracts.js';
+import type { Playlist, Song, Lyrics } from './contracts.js';
 
 const demo = [
   {
@@ -46,7 +46,7 @@ export function demoLyrics(id: string): Lyrics {
   };
 }
 
-export function demoStream(id: string): string {
+export function demoAudioPath(id: string): string {
   if (!demo.some((item) => item.id === id)) throw new Error('找不到这首离线样曲。');
-  return 'app://player/demo/' + id + '.wav';
+  return 'demo/' + id + '.wav';
 }

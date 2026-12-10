@@ -1,5 +1,6 @@
 import type { DesktopLyricsState, DesktopOffsetChange } from '../shared/contracts.js';
 import { get } from './dom.js';
+import { isLanguage, localize, setLanguage } from './i18n.js';
 
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ const waiting = get('waiting');
 const offset = get('offset');
 
 function render(snapshot: DesktopLyricsState): void {
+  if (isLanguage(snapshot.language)) setLanguage(snapshot.language);
   document.documentElement.dataset.theme = snapshot.theme;
   if (snapshot.accent) document.documentElement.style.setProperty('--accent', snapshot.accent);
   else document.documentElement.style.removeProperty('--accent');
@@ -30,7 +32,7 @@ function render(snapshot: DesktopLyricsState): void {
   translation.hidden = !snapshot.line || !snapshot.translation || snapshot.translation === snapshot.line;
   waiting.hidden = Boolean(snapshot.line);
   const seconds = snapshot.offsetMs / 1000;
-  offset.textContent = (seconds > 0 ? '+' : '') + seconds.toFixed(1) + ' 秒';
+  localize(offset, 'lyrics.seconds', { seconds: (seconds > 0 ? '+' : '') + seconds.toFixed(1) });
 }
 
 function adjust(change: DesktopOffsetChange): void {

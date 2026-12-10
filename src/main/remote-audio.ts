@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { ResolvedAudio, Song, StreamResult } from '../shared/contracts.js';
+import type { Language, ResolvedAudio, Song, StreamResult } from '../shared/contracts.js';
 import { openPublicHttps, publicHttpsUrl } from './public-https.js';
 
 const maxAudioBytes = 128 * 1024 * 1024;
@@ -68,12 +68,13 @@ function limitAudio(): Transform {
   });
 }
 
-function filenameFor(song: Song, type: string): string {
+function filenameFor(song: Song, type: string, language: Language): string {
   const title = [song.title, song.artist].filter(Boolean).join(' - ');
   const clean = title.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 155).replace(/[. ]+$/, '');
   const extension = extensionByType.get(type) ?? '.audio';
   const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
-  return (!clean || reserved.test(clean) ? 'MusiCop 音乐' : clean) + extension;
+  const fallback = language === 'en' ? 'MusiCop Music' : 'MusiCop 音乐';
+  return (!clean || reserved.test(clean) ? fallback : clean) + extension;
 }
 
 async function fileIdentity(destination: string): Promise<string | null> {
@@ -153,7 +154,7 @@ export class RemoteAudio {
     }
   }
 
-  async download(owner: BrowserWindow, token: string): Promise<'saved' | 'cancelled'> {
+  async download(owner: BrowserWindow, token: string, language: Language = 'zh-CN'): Promise<'saved' | 'cancelled'> {
     const entry = this.entries.get(token);
     if (!entry || entry.expires <= Date.now() || !entry.media.downloadAllowed) {
       throw new AudioSourceError('下载地址已失效，请重新播放这首歌。');
@@ -161,22 +162,22 @@ export class RemoteAudio {
     if (this.downloadOpen) throw new AudioSourceError('已有一首歌正在下载。');
     this.downloadOpen = true;
     try {
-      return await this.save(owner, entry);
+      return await this.save(owner, entry, language);
     } finally {
       this.downloadOpen = false;
     }
   }
 
-  private async save(owner: BrowserWindow, entry: Entry): Promise<'saved' | 'cancelled'> {
+  private async save(owner: BrowserWindow, entry: Entry, language: Language): Promise<'saved' | 'cancelled'> {
     const knownExtension = path.extname(entry.url.pathname).toLowerCase();
     const knownType = Object.hasOwn(audioTypes, knownExtension)
       ? audioTypes[knownExtension]
       : await this.probeType(entry.url);
     const expectedExtension = extensionByType.get(knownType);
     const chosen = await dialog.showSaveDialog(owner, {
-      title: '下载歌曲',
-      defaultPath: filenameFor(entry.song, knownType),
-      filters: expectedExtension ? [{ name: '音频', extensions: [expectedExtension.slice(1)] }] : undefined,
+      title: language === 'en' ? 'Download track' : '下载歌曲',
+      defaultPath: filenameFor(entry.song, knownType, language),
+      filters: expectedExtension ? [{ name: language === 'en' ? 'Audio' : '音频', extensions: [expectedExtension.slice(1)] }] : undefined,
     });
     if (chosen.canceled || !chosen.filePath) return 'cancelled';
 

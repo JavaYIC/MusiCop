@@ -135,10 +135,15 @@ export class DesktopWindows {
   publish(state: DesktopLyricsState): void {
     if (this.disposed || (state.title === this.latest.title && state.line === this.latest.line &&
         state.translation === this.latest.translation && state.offsetMs === this.latest.offsetMs &&
-        state.theme === this.latest.theme && state.accent === this.latest.accent)) return;
+        state.theme === this.latest.theme && state.accent === this.latest.accent &&
+        state.language === this.latest.language)) return;
     this.latest = state;
     const window = this.lyricsWindow;
     if (window && !window.isDestroyed()) window.webContents.send(stateChannel, state);
+  }
+
+  setLanguage(language: DesktopLyricsState['language']): void {
+    this.publish({ ...this.latest, language });
   }
 
   dispose(): void {
@@ -217,7 +222,7 @@ export class DesktopWindows {
       minimizable: false,
       fullscreenable: false,
       hasShadow: false,
-      title: 'MusiCop · 桌面歌词',
+      title: this.latest.language === 'en' ? 'MusiCop · Desktop lyrics' : 'MusiCop · 桌面歌词',
       icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
       webPreferences: {
         session: this.browserSession,

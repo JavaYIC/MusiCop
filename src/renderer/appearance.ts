@@ -1,37 +1,43 @@
 import type { UiAppearance } from '../shared/contracts.js';
+import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
-type SettingsSection = readonly [name: string, contents: HTMLElement];
+type SettingsSection = readonly [name: MessageKey, contents: HTMLElement];
 type Rgb = readonly [number, number, number];
 
 const choices = {
-  theme: [['system', '跟随系统'], ['light', '日间'], ['dark', '黑夜']],
-  playerTheme: [['app', '跟随应用'], ['light', '亮色'], ['dark', '暗色']],
-  coverTone: [['off', '关'], ['vivid', '鲜艳'], ['soft', '柔和'], ['tinted', '偏色']],
-  playerDisplay: [['both', '全部'], ['lyrics', '仅歌词'], ['cover', '仅封面']],
-  miniStyle: [['classic', '经典'], ['adaptive', '自适应']],
-  miniVariant: [['strip', '紧凑横条'], ['cover', '封面卡片'], ['wide', '宽屏']],
+  language: [['zh-CN', 'appearance.chinese'], ['en', 'appearance.english']],
+  theme: [['system', 'appearance.system'], ['light', 'appearance.day'], ['dark', 'appearance.night']],
+  playerTheme: [['app', 'appearance.followApp'], ['light', 'appearance.light'], ['dark', 'appearance.dark']],
+  coverTone: [['off', 'appearance.off'], ['vivid', 'appearance.vivid'], ['soft', 'appearance.soft'], ['tinted', 'appearance.tinted']],
+  playerDisplay: [['both', 'appearance.both'], ['lyrics', 'appearance.lyricsOnly'], ['cover', 'appearance.coverOnly']],
+  miniStyle: [['classic', 'appearance.classic'], ['adaptive', 'appearance.adaptive']],
+  miniVariant: [['strip', 'appearance.strip'], ['cover', 'appearance.coverCard'], ['wide', 'appearance.wide']],
 } as const;
 
 const presets = [
-  ['苔绿', '#a9cb78'], ['琥珀', '#d78536'], ['绛红', '#bb5369'], ['晚樱', '#d884a1'],
-  ['柿橙', '#dc5932'], ['青柚', '#c1ab58'], ['竹青', '#6caa8a'], ['碧波', '#5fb1b5'],
-  ['靛蓝', '#676fc1'], ['晴空', '#7197d6'], ['丁香', '#a483cb'], ['烟灰', '#8c9299'],
-  ['枫红', '#b94735'], ['砖红', '#ab574c'], ['莓红', '#a94d74'], ['石榴', '#b43a59'],
-  ['珊瑚', '#e47c69'], ['杏黄', '#d3a168'], ['蜂蜜', '#bd913d'], ['芥末', '#a28b40'],
-  ['橄榄', '#828f45'], ['春草', '#71965c'], ['松绿', '#45816f'], ['墨绿', '#2d7667'],
-  ['豆绿', '#86a789'], ['湖绿', '#318f8a'], ['冰青', '#6babb9'], ['浅海', '#498fbe'],
-  ['深海', '#396a9c'], ['雾蓝', '#63849b'], ['钴蓝', '#4c69b9'], ['鸢尾', '#726cb0'],
-  ['藤紫', '#8d74af'], ['葡萄', '#875493'], ['梅子', '#935e81'], ['奶茶', '#a58062'],
-  ['石灰', '#939284'], ['雨灰', '#667984'], ['炭灰', '#59646c'],
+  ['swatch.moss', '#a9cb78'], ['swatch.amber', '#d78536'], ['swatch.crimson', '#bb5369'], ['swatch.blossom', '#d884a1'],
+  ['swatch.persimmon', '#dc5932'], ['swatch.citrus', '#c1ab58'], ['swatch.bamboo', '#6caa8a'], ['swatch.teal', '#5fb1b5'],
+  ['swatch.indigo', '#676fc1'], ['swatch.sky', '#7197d6'], ['swatch.lilac', '#a483cb'], ['swatch.smoke', '#8c9299'],
+  ['swatch.maple', '#b94735'], ['swatch.brick', '#ab574c'], ['swatch.berry', '#a94d74'], ['swatch.pomegranate', '#b43a59'],
+  ['swatch.coral', '#e47c69'], ['swatch.apricot', '#d3a168'], ['swatch.honey', '#bd913d'], ['swatch.mustard', '#a28b40'],
+  ['swatch.olive', '#828f45'], ['swatch.grass', '#71965c'], ['swatch.pine', '#45816f'], ['swatch.forest', '#2d7667'],
+  ['swatch.sage', '#86a789'], ['swatch.lagoon', '#318f8a'], ['swatch.ice', '#6babb9'], ['swatch.sea', '#498fbe'],
+  ['swatch.deepSea', '#396a9c'], ['swatch.mist', '#63849b'], ['swatch.cobalt', '#4c69b9'], ['swatch.iris', '#726cb0'],
+  ['swatch.wisteria', '#8d74af'], ['swatch.grape', '#875493'], ['swatch.plum', '#935e81'], ['swatch.milkTea', '#a58062'],
+  ['swatch.limestone', '#939284'], ['swatch.rain', '#667984'], ['swatch.charcoal', '#59646c'],
 ] as const;
 
 const hexColor = /^#[a-f0-9]{6}$/i;
 const fallbackAccent = '#dc5932';
+const sidebarLabels: Readonly<Record<string, MessageKey>> = {
+  recent: 'ui.recent', plugins: 'ui.plugins', collection: 'ui.favorites', playlists: 'ui.browsePlaylists',
+  saved: 'ui.savedPlaylists', local: 'ui.localMusic',
+};
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, key?: MessageKey): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text) node.textContent = text;
+  if (key) localize(node, key);
   return node;
 }
 
@@ -124,13 +130,13 @@ function safeArtwork(value?: string): string | undefined {
   return undefined;
 }
 
-function field(title: string): HTMLFieldSetElement {
+function field(title: MessageKey): HTMLFieldSetElement {
   const group = element('fieldset', 'appearance-field');
   group.append(element('legend', 'appearance-label', title));
   return group;
 }
 
-function action(text: string, className: string, run: () => void): HTMLButtonElement {
+function action(text: MessageKey | undefined, className: string, run: () => void): HTMLButtonElement {
   const button = element('button', className, text);
   button.type = 'button';
   button.addEventListener('click', run);
@@ -139,6 +145,7 @@ function action(text: string, className: string, run: () => void): HTMLButtonEle
 
 export class AppearanceController {
   private readonly root = document.documentElement;
+  private readonly mobile = this.root.dataset.platform === 'ios';
   private readonly darkSystem = matchMedia('(prefers-color-scheme: dark)');
   private readonly refreshControls: Array<() => void> = [];
   private readonly sampledColors = new Map<string, string | undefined>();
@@ -151,17 +158,18 @@ export class AppearanceController {
 
   constructor(initial: UiAppearance, private readonly onChange: (value: UiAppearance) => void) {
     this.appearance = { ...initial, hiddenNav: [...initial.hiddenNav] };
+    if (initial.language) setLanguage(initial.language);
     this.bindPalette();
-    this.bindSettings('app-settings', 'appearance-settings-dialog', '设置', [
-      ['外观', this.generalAppearance()],
-      ['侧栏', this.sidebarSettings()],
-      ['迷你播放器', this.miniSettings()],
-      ['桌面歌词', this.desktopLyricsSettings()],
-    ]);
-    this.bindSettings('now-settings', 'player-settings-dialog', '播放页设置', [
-      ['外观', this.playerAppearance()],
-      ['背景', this.playerBackground()],
-      ['歌词', this.playerLyricsSettings()],
+    const sections: SettingsSection[] = [
+      ['appearance.tab', this.generalAppearance()],
+      ['appearance.sidebar', this.sidebarSettings()],
+    ];
+    if (!this.mobile) sections.push(['ui.miniPlayer', this.miniSettings()], ['lyrics.desktop', this.desktopLyricsSettings()]);
+    this.bindSettings('app-settings', 'appearance-settings-dialog', 'ui.settings', sections);
+    this.bindSettings('now-settings', 'player-settings-dialog', 'ui.playerSettings', [
+      ['appearance.tab', this.playerAppearance()],
+      ['appearance.background', this.playerBackground()],
+      ['ui.lyrics', this.playerLyricsSettings()],
     ]);
     this.darkSystem.addEventListener('change', () => this.apply());
     this.apply();
@@ -184,6 +192,7 @@ export class AppearanceController {
       : next[key] === previous[key]);
     if (unchanged) return;
     this.appearance = next;
+    if (patch.language) setLanguage(patch.language);
     this.apply();
     this.sampleArtwork();
     this.onChange(this.value);
@@ -283,7 +292,7 @@ export class AppearanceController {
     menu.id = 'appearance-menu';
     const contents = element('div', 'appearance-menu-body');
     contents.append(
-      this.selection('theme', '颜色模式', choices.theme),
+      this.selection('theme', 'appearance.colorMode', choices.theme),
       this.accentPicker(),
     );
     menu.append(contents);
@@ -309,7 +318,7 @@ export class AppearanceController {
     });
   }
 
-  private bindSettings(triggerId: string, id: string, title: string, sections: SettingsSection[]): void {
+  private bindSettings(triggerId: string, id: string, title: MessageKey, sections: SettingsSection[]): void {
     const trigger = document.getElementById(triggerId);
     if (!trigger) return;
     const dialog = element('dialog', 'appearance-dialog');
@@ -317,13 +326,14 @@ export class AppearanceController {
     const heading = element('h2', undefined, title);
     heading.id = id + '-title';
     dialog.setAttribute('aria-labelledby', heading.id);
-    const close = action('×', 'appearance-close', () => dialog.close());
-    close.setAttribute('aria-label', '关闭' + title);
+    const close = action(undefined, 'appearance-close', () => dialog.close());
+    close.textContent = '×';
+    localizeAttribute(close, 'aria-label', 'ui.close');
     const top = element('header', 'appearance-dialog-header');
     top.append(heading, close);
 
     const navigation = element('nav', 'appearance-dialog-nav');
-    navigation.setAttribute('aria-label', '设置分类');
+    localizeAttribute(navigation, 'aria-label', 'appearance.categories');
     const body = element('div', 'appearance-dialog-body');
     const right = element('div', 'appearance-dialog-content');
     function select(selected: number): void {
@@ -351,7 +361,7 @@ export class AppearanceController {
     });
   }
 
-  private selection<Key extends keyof UiAppearance>(key: Key, title: string, options: readonly (readonly [UiAppearance[Key], string])[]): HTMLFieldSetElement {
+  private selection<Key extends keyof UiAppearance>(key: Key, title: MessageKey, options: readonly (readonly [UiAppearance[Key], MessageKey])[]): HTMLFieldSetElement {
     const group = field(title);
     const segments = element('div', 'appearance-segments');
     const name = `appearance-choice-${++this.groupNumber}`;
@@ -364,20 +374,22 @@ export class AppearanceController {
       input.addEventListener('change', () => this.update({ [key]: value } as Pick<UiAppearance, Key>));
       label.append(input, element('span', undefined, description));
       segments.append(label);
-      this.refreshControls.push(() => { input.checked = this.appearance[key] === value; });
+      this.refreshControls.push(() => {
+        input.checked = (key === 'language' ? getLanguage() : this.appearance[key]) === value;
+      });
     }
     group.append(segments);
     return group;
   }
 
   private accentPicker(): HTMLFieldSetElement {
-    const group = field('主题色');
+    const group = field('appearance.accent');
     const swatches = element('div', 'appearance-swatches');
     for (const [name, color] of presets) {
-      const button = action('', 'appearance-swatch', () => this.update({ accent: color }));
+      const button = action(undefined, 'appearance-swatch', () => this.update({ accent: color }));
       button.style.setProperty('--swatch-color', color);
-      button.title = name;
-      button.setAttribute('aria-label', name);
+      localizeAttribute(button, 'title', name);
+      localizeAttribute(button, 'aria-label', name);
       swatches.append(button);
       this.refreshControls.push(() => button.setAttribute('aria-pressed', String(this.appearance.accent.toLowerCase() === color)));
     }
@@ -385,14 +397,14 @@ export class AppearanceController {
     const custom = element('div', 'appearance-color-label');
     const preview = element('input', 'appearance-color-picker');
     preview.type = 'color';
-    preview.setAttribute('aria-label', '选择自定义主题色');
+    localizeAttribute(preview, 'aria-label', 'appearance.customColor');
     preview.addEventListener('change', () => this.update({ accent: preview.value }));
     const input = element('input', 'appearance-hex-input');
     input.type = 'text';
     input.pattern = '#[0-9a-fA-F]{6}';
     input.maxLength = 7;
     input.spellcheck = false;
-    input.setAttribute('aria-label', '自定义主题色十六进制值');
+    localizeAttribute(input, 'aria-label', 'appearance.hex');
     const applyHex = () => {
       const value = input.value.trim().toLowerCase();
       if (hexColor.test(value)) this.update({ accent: value });
@@ -402,7 +414,7 @@ export class AppearanceController {
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') applyHex();
     });
-    custom.append(element('span', undefined, '自定义'), preview, input);
+    custom.append(element('span', undefined, 'appearance.custom'), preview, input);
     group.append(swatches, custom);
     this.refreshControls.push(() => {
       preview.value = this.appearance.accent;
@@ -411,7 +423,7 @@ export class AppearanceController {
     return group;
   }
 
-  private switchControl(title: string, enabled: () => boolean, changed: (checked: boolean) => void): HTMLElement {
+  private switchControl(title: MessageKey, enabled: () => boolean, changed: (checked: boolean) => void): HTMLElement {
     const row = element('label', 'appearance-switch-row');
     const input = element('input', 'appearance-switch');
     input.type = 'checkbox';
@@ -423,7 +435,8 @@ export class AppearanceController {
 
   private generalAppearance(): HTMLElement {
     const section = element('section', 'appearance-section');
-    section.append(this.selection('theme', '颜色模式', choices.theme), this.accentPicker());
+    section.append(this.selection('language', 'appearance.language', choices.language),
+      this.selection('theme', 'appearance.colorMode', choices.theme), this.accentPicker());
     return section;
   }
 
@@ -431,24 +444,20 @@ export class AppearanceController {
     const section = element('section', 'appearance-section');
     for (const item of document.querySelectorAll<HTMLElement>('[data-nav-key]')) {
       const key = item.dataset.navKey;
-      if (!key || key === 'home') continue;
-      const visibleLabel = item.cloneNode(true) as HTMLElement;
-      for (const icon of visibleLabel.querySelectorAll('[aria-hidden="true"]')) icon.remove();
-      const name = item.getAttribute('aria-label') ?? item.querySelector('[data-nav-label], .nav-label')?.textContent ?? visibleLabel.textContent;
-      if (!name?.trim()) continue;
-      section.append(this.switchControl(name.trim(), () => !this.appearance.hiddenNav.includes(key), (checked) => {
+      if (!key || !Object.hasOwn(sidebarLabels, key) || (this.mobile && key === 'plugins')) continue;
+      section.append(this.switchControl(sidebarLabels[key], () => !this.appearance.hiddenNav.includes(key), (checked) => {
         const hidden = this.appearance.hiddenNav.filter((entry) => entry !== key);
         this.update({ hiddenNav: checked ? hidden : [...hidden, key] });
       }));
     }
-    if (!section.childElementCount) section.append(element('p', 'appearance-hint', '当前没有可调整的侧栏项目。'));
+    if (!section.childElementCount) section.append(element('p', 'appearance-hint', 'appearance.noSidebarItems'));
     return section;
   }
 
   private miniSettings(): HTMLElement {
     const section = element('section', 'appearance-section');
-    const style = this.selection('miniStyle', '样式', choices.miniStyle);
-    const variant = this.selection('miniVariant', '自适应布局', choices.miniVariant);
+    const style = this.selection('miniStyle', 'appearance.style', choices.miniStyle);
+    const variant = this.selection('miniVariant', 'appearance.adaptiveLayout', choices.miniVariant);
     this.refreshControls.push(() => { variant.disabled = this.appearance.miniStyle !== 'adaptive'; });
     section.append(style, variant);
     return section;
@@ -458,18 +467,18 @@ export class AppearanceController {
     const section = element('section', 'appearance-section');
     const desktopTrigger = document.querySelector<HTMLElement>('#toggle-desktop-lyrics, #desktop-lyrics-toggle, #desktop-lyrics');
     if (desktopTrigger) {
-      section.append(action('切换桌面歌词', 'appearance-action', () => desktopTrigger.click()));
+      section.append(action('appearance.toggleDesktop', 'appearance-action', () => desktopTrigger.click()));
     }
-    const delay = field('桌面歌词延迟');
+    const delay = field('appearance.desktopDelay');
     const input = element('input', 'appearance-number');
     input.type = 'number';
     input.min = '-5000';
     input.max = '5000';
     input.step = '100';
-    input.setAttribute('aria-label', '桌面歌词延迟（毫秒）');
+    localizeAttribute(input, 'aria-label', 'appearance.delayLabel');
     const row = element('div', 'appearance-delay');
-    row.append(input, element('span', undefined, '毫秒'), action('归零', 'appearance-action', () => this.update({ desktopOffsetMs: 0 })));
-    delay.append(row, element('p', 'appearance-hint', '正值让桌面歌词更晚出现，负值让歌词提前。'));
+    row.append(input, element('span', undefined, 'appearance.milliseconds'), action('appearance.reset', 'appearance-action', () => this.update({ desktopOffsetMs: 0 })));
+    delay.append(row, element('p', 'appearance-hint', 'appearance.delayHelp'));
     input.addEventListener('change', () => {
       const offset = input.valueAsNumber;
       if (Number.isFinite(offset)) this.update({ desktopOffsetMs: Math.max(-5000, Math.min(5000, Math.round(offset / 100) * 100)) });
@@ -483,23 +492,23 @@ export class AppearanceController {
   private playerAppearance(): HTMLElement {
     const section = element('section', 'appearance-section');
     section.append(
-      this.selection('playerDisplay', '显示', choices.playerDisplay),
-      this.selection('playerTheme', '颜色模式', choices.playerTheme),
+      this.selection('playerDisplay', 'appearance.playerDisplay', choices.playerDisplay),
+      this.selection('playerTheme', 'appearance.colorMode', choices.playerTheme),
     );
     return section;
   }
 
   private playerBackground(): HTMLElement {
     const section = element('section', 'appearance-section');
-    section.append(this.selection('coverTone', '封面取色', choices.coverTone));
+    section.append(this.selection('coverTone', 'appearance.coverColors', choices.coverTone));
     return section;
   }
 
   private playerLyricsSettings(): HTMLElement {
     const section = element('section', 'appearance-section');
     section.append(
-      this.switchControl('文字阴影', () => this.appearance.lyricShadow, (checked) => this.update({ lyricShadow: checked })),
-      this.switchControl('播放栏显示当前句', () => this.appearance.inlineLyrics, (checked) => this.update({ inlineLyrics: checked })),
+      this.switchControl('appearance.textShadow', () => this.appearance.lyricShadow, (checked) => this.update({ lyricShadow: checked })),
+      this.switchControl('appearance.inlineLyrics', () => this.appearance.inlineLyrics, (checked) => this.update({ inlineLyrics: checked })),
     );
     return section;
   }

@@ -1,0 +1,103 @@
+name: Apple platform validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apple-validation.yml'
+      - 'assets/**'
+      - 'ios/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.*.json'
+      - 'vite.config.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iPhone simulator
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build and sync iOS resources
+        run: |
+          xcodebuild -version
+          npm run typecheck
+          npm run ios:sync
+      - name: Select and boot an iPhone
+        shell: bash
+        run: |
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/musicop-simulators.json"
+          SIMULATOR_UDID=$(node - "$RUNNER_TEMP/musicop-simulators.json" <<'NODE'
+          const { devices } = require(process.argv[2]);
+          for (const runtime of Object.keys(devices).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) {
+            if (!runtime.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-')) continue;
+            const phone = devices[runtime].find(device => device.isAvailable && device.name.startsWith('iPhone'));
+            if (phone) { console.log(phone.udid); process.exit(0); }
+          }
+          throw new Error('The runner does not have an available iPhone simulator.');
+          NODE
+          )
+          echo "SIMULATOR_UDID=$SIMULATOR_UDID" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+      - name: Verify the iPhone app in XCUITest
+        shell: bash
+        run: |
+          xcodebuild test \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/musicop-ios-build" \
+            -resultBundlePath "$RUNNER_TEMP/musicop-ios.xcresult" \
+            -only-testing:AppUITests \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Keep iPhone test results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: musicop-iphone-test-results
+          path: ${{ runner.temp }}/musicop-ios.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos:
+    name: macOS universal package and playback
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build universal smoke-test application
+        run: |
+          npm run package:mac -- -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+          lipo -verify_arch arm64 x86_64 release/mac-universal/MusiCop.app/Contents/MacOS/MusiCop
+      - name: Verify macOS playback, language and playlists
+        run: node scripts/ci-macos-smoke.mjs

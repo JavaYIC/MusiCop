@@ -1,5 +1,6 @@
 import type { Account, MusicApi } from '../shared/contracts.js';
-import { errorMessage, get, message, setImage } from './dom.js';
+import { errorMessage, get, localizedMessage, message, setImage } from './dom.js';
+import { clearLocalization, localize, t } from './i18n.js';
 
 export class Login {
   private readonly dialog = get<HTMLDialogElement>('account-dialog');
@@ -35,7 +36,7 @@ export class Login {
       const account = await this.api.account();
       if (version === this.accountVersion) this.updateAccount(account);
     } catch (error) {
-      if (version === this.accountVersion) this.notify(errorMessage(error, '无法读取本机登录状态。'));
+      if (version === this.accountVersion) this.notify(errorMessage(error, t('login.loadingAccountFailed')));
     }
   }
 
@@ -49,8 +50,10 @@ export class Login {
   private updateDialog(): void {
     get('login-panel').hidden = Boolean(this.account);
     get('signed-in-panel').hidden = !this.account;
-    get('account-heading').textContent = this.account ? '网易云账号' : '网易云扫码登录';
-    get('signed-in-name').textContent = this.account ? `已登录 · ${this.account.name}` : '';
+    localize(get('account-heading'), this.account ? 'login.account' : 'login.title');
+    const name = get('signed-in-name');
+    if (this.account) localizedMessage(name, 'login.signedIn', { name: this.account.name });
+    else message(name);
   }
 
   private updateAccount(account: Account | null): void {
@@ -58,7 +61,10 @@ export class Login {
     this.account = account;
     const name = get('account-name');
     const avatar = get('account-avatar');
-    name.textContent = account?.name ?? '登录网易云';
+    if (account) {
+      clearLocalization(name);
+      name.textContent = account.name;
+    } else localize(name, 'ui.signIn');
     avatar.textContent = account?.name.slice(0, 1) || '♪';
     if (account?.avatar) {
       const image = document.createElement('img');
@@ -77,8 +83,8 @@ export class Login {
     this.sessionId = undefined;
     this.qrWrap.hidden = true;
     setImage(this.qrImage);
-    message(this.loginStatus, '选择生成二维码以连接网易云音乐。');
-    this.startButton.textContent = '生成二维码';
+    localizedMessage(this.loginStatus, 'login.generateHelp');
+    localize(this.startButton, 'login.generate');
     this.startButton.disabled = false;
   }
 
@@ -86,7 +92,7 @@ export class Login {
     this.stopQr();
     const version = this.qrVersion;
     this.startButton.disabled = true;
-    message(this.loginStatus, '正在生成二维码…');
+    localizedMessage(this.loginStatus, 'login.generating');
     try {
       const session = await this.api.qrStart();
       if (version !== this.qrVersion) {
@@ -96,11 +102,11 @@ export class Login {
       this.sessionId = session.sessionId;
       setImage(this.qrImage, session.image);
       this.qrWrap.hidden = false;
-      this.startButton.textContent = '重新生成';
-      message(this.loginStatus, '请用网易云音乐 App 扫码。');
+      localize(this.startButton, 'login.regenerate');
+      localizedMessage(this.loginStatus, 'login.scan');
       this.schedulePoll(session.sessionId, version);
     } catch (error) {
-      if (version === this.qrVersion) message(this.loginStatus, errorMessage(error, '二维码生成失败，请重试。'), true);
+      if (version === this.qrVersion) message(this.loginStatus, errorMessage(error, t('login.generateFailed')), true);
     } finally {
       if (version === this.qrVersion) this.startButton.disabled = false;
     }
@@ -117,30 +123,30 @@ export class Login {
       if (result.status === 'confirmed') {
         const account = result.account ?? await this.api.account();
         if (version !== this.qrVersion) return;
-        if (!account) throw new Error('未能读取登录后的账号，请重新扫码。');
+        if (!account) throw new Error(t('login.profileUnavailable'));
         this.accountVersion += 1;
         this.stopQr();
         this.updateAccount(account);
         this.dialog.close();
-        this.notify(`已登录 · ${account.name}`);
+        this.notify(t('login.signedIn', { name: account.name }));
         this.onLoginConfirmed();
         return;
       }
       if (result.status === 'expired') {
         this.stopQr();
-        message(this.loginStatus, '二维码已过期，请重新生成。', true);
+        localizedMessage(this.loginStatus, 'login.expired', undefined, true);
         return;
       }
-      message(this.loginStatus, result.status === 'scanned' ? '已扫码，请在手机上确认登录。' : '请用网易云音乐 App 扫码。');
+      localizedMessage(this.loginStatus, result.status === 'scanned' ? 'login.confirm' : 'login.scan');
       this.schedulePoll(sessionId, version);
     } catch (error) {
       if (version !== this.qrVersion) return;
       if (failures < 2) {
-        message(this.loginStatus, '正在重新连接扫码服务…');
+        localizedMessage(this.loginStatus, 'login.reconnecting');
         this.schedulePoll(sessionId, version, failures + 1);
       } else {
         this.stopQr();
-        message(this.loginStatus, errorMessage(error, '无法检测扫码状态，请重新生成二维码。'), true);
+        message(this.loginStatus, errorMessage(error, t('login.statusFailed')), true);
       }
     }
   }
@@ -152,9 +158,9 @@ export class Login {
       this.accountVersion += 1;
       this.updateAccount(null);
       this.dialog.close();
-      this.notify('已退出网易云账号。');
+      this.notify(t('login.signedOut'));
     } catch (error) {
-      get('signed-in-name').textContent = errorMessage(error, '退出失败，请重试。');
+      message(get('signed-in-name'), errorMessage(error, t('login.signOutFailed')), true);
     } finally {
       this.signOutButton.disabled = false;
     }

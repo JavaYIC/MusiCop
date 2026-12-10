@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, MusicApi, Song } from '../shared/contracts.js';
-import { demoLyrics, demoPlaylist, demoSongs, demoStream } from './demo.js';
+import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { DesktopWindows } from './desktop-windows.js';
 import { resolveFishAudio } from './fish.js';
 import { IncompetechProvider } from './incompetech.js';
@@ -45,6 +45,7 @@ function connectWindow(
 ): () => void {
   const incompetech = new IncompetechProvider();
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
+  const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
   const commands: ReadonlySet<DesktopCommand> = new Set([
     'minimize', 'maximize', 'close', 'normal', 'classic', 'strip', 'cover', 'wide', 'lyrics',
   ]);
@@ -65,6 +66,7 @@ function connectWindow(
     }
     window = player.createWindow();
     desktop = new DesktopWindows(window, window.webContents.session, userData);
+    desktop.setLanguage(language());
     window.once('closed', () => {
       desktop?.dispose();
       desktop = null;
@@ -148,7 +150,7 @@ function connectWindow(
           throw error;
         }
       }
-      case 'demo': return { ok: true, url: demoStream(key) };
+      case 'demo': return { ok: true, url: 'app://player/' + demoAudioPath(key) };
       case 'plugin': {
         const track = await catalog.find(key);
         if (!track) throw new UserError('音源插件已移除。');
@@ -160,7 +162,7 @@ function connectWindow(
 
   handle('download', async (token) => {
     if (!window) throw new UserError('播放器窗口已关闭。');
-    return remoteAudio.download(window, validateId(token));
+    return remoteAudio.download(window, validateId(token), language());
   });
 
   handle('qrStart', () => netease.qrStart());
@@ -188,9 +190,9 @@ function connectWindow(
     installDialogOpen = true;
     try {
       const selection = await dialog.showOpenDialog(window, {
-        title: '安装音源清单',
+        title: language() === 'en' ? 'Install audio source manifest' : '安装音源清单',
         properties: ['openFile'],
-        filters: [{ name: '音源清单', extensions: ['json'] }],
+        filters: [{ name: language() === 'en' ? 'Audio source manifest' : '音源清单', extensions: ['json'] }],
       });
       return selection.canceled ? null : await catalog.install(selection.filePaths[0]);
     } finally {
@@ -201,7 +203,10 @@ function connectWindow(
   handle('uiState', async () => ui.read());
   handle('updateStatus', async () => updates.status());
   handle('installUpdate', async () => updates.install());
-  handle('saveAppearance', async (appearance) => { ui.saveAppearance(appearance); });
+  handle('saveAppearance', async (appearance) => {
+    ui.saveAppearance(appearance);
+    desktop?.setLanguage(language());
+  });
   handle('saveLibrary', async (library) => { ui.saveLibrary(library); });
   handle('desktopCommand', async (command) => {
     if (!commands.has(command)) throw new UserError('不支持该窗口操作。');
@@ -212,6 +217,7 @@ function connectWindow(
         typeof state.translation !== 'string') return;
     const { appearance } = ui.read();
     desktop?.publish({
+      language: language(),
       title: state.title.slice(0, 250),
       line: state.line.slice(0, 400),
       translation: state.translation.slice(0, 400),
@@ -229,10 +235,12 @@ if (!app.requestSingleInstanceLock()) {
   let revealWindow: (() => void) | undefined;
   app.on('second-instance', () => revealWindow?.());
   app.on('activate', () => revealWindow?.());
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
   void app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    app.setAppUserModelId('io.github.javayic.musicop');
+    if (process.platform === 'win32') app.setAppUserModelId('io.github.javayic.musicop');
     const userData = app.getPath('userData');
     if (process.platform === 'win32' && app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
       await migrateLegacyProfile(app.getPath('appData'), userData).catch(() => {});
@@ -247,7 +255,10 @@ if (!app.requestSingleInstanceLock()) {
     );
     revealWindow();
   }).catch(() => {
-    dialog.showErrorBox('MusiCop', '启动失败。请重新安装 MusiCop 后再试。');
+    const message = /^zh(?:-|$)/i.test(app.getLocale())
+      ? '启动失败。请重新安装 MusiCop 后再试。'
+      : 'MusiCop could not start. Reinstall MusiCop and try again.';
+    dialog.showErrorBox('MusiCop', message);
     app.quit();
   });
 }

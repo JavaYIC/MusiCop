@@ -1,5 +1,6 @@
 import type { Lyrics } from '../shared/contracts.js';
-import { get, message } from './dom.js';
+import { get, localizedMessage, message } from './dom.js';
+import type { MessageKey } from './i18n.js';
 
 interface TimedLine {
   time: number;
@@ -65,7 +66,7 @@ export class LyricsPanel {
     });
   }
 
-  showStatus(text: string): void {
+  showStatus(key: MessageKey): void {
     this.active = -1;
     this.times = [];
     this.elements = [];
@@ -75,7 +76,7 @@ export class LyricsPanel {
     this.updateToggles();
     this.scroll.replaceChildren();
     this.scroll.hidden = true;
-    message(this.status, text);
+    localizedMessage(this.status, key);
   }
 
   show(lyrics: Lyrics, currentTime: number): void {
@@ -85,7 +86,7 @@ export class LyricsPanel {
     const timed = primary.timed.length ? primary.timed : translation.timed;
     const plain = primary.plain.length ? primary.plain : translation.plain;
     if (!timed.some((line) => line.text) && !plain.length) {
-      this.showStatus('暂无歌词');
+      this.showStatus('lyrics.empty');
       return;
     }
 

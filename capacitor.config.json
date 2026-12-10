@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.javayic.musicop",
+  "appName": "MusiCop",
+  "webDir": "dist-mobile",
+  "loggingBehavior": "none"
+}

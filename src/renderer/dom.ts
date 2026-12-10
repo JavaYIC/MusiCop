@@ -1,6 +1,8 @@
+import { clearLocalization, localize, translateApiMessage, type MessageKey, type MessageParams } from './i18n.js';
+
 export function get<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
-  if (!element) throw new Error(`找不到界面元素 ${id}`);
+  if (!element) throw new Error(`Missing interface element: ${id}`);
   return element as T;
 }
 
@@ -33,13 +35,25 @@ export function formatTime(seconds: number): string {
 }
 
 export function message(element: HTMLElement, text?: string, error = false): void {
+  clearLocalization(element);
   element.textContent = text ?? '';
   element.hidden = !text;
   element.dataset.tone = error ? 'error' : 'normal';
 }
 
+export function localizedMessage(element: HTMLElement, key: MessageKey, params?: MessageParams, error = false): void {
+  localize(element, key, params);
+  element.hidden = false;
+  element.dataset.tone = error ? 'error' : 'normal';
+}
+
+export function errorDetail(error: unknown): string {
+  return error instanceof Error
+    ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').trim()
+    : '';
+}
+
 export function errorMessage(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) return fallback;
-  const cleaned = error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').trim();
-  return cleaned || fallback;
+  const detail = errorDetail(error);
+  return detail ? translateApiMessage(detail, fallback) : fallback;
 }

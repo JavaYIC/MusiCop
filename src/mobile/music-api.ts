@@ -1,0 +1,104 @@
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import type { RendererMusicApi, StreamResult } from '../shared/contracts.js';
+import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
+import { MobileNetease } from './netease.js';
+import type { NeteaseRequest, NeteaseSession } from './netease.js';
+import { jsonBody, resolveMobileFish } from './media.js';
+import type { PublicMediaRequest } from './media.js';
+import { MobileUiState } from './ui-state.js';
+
+interface MobileServices {
+  session?: NeteaseSession;
+  publicMedia?: PublicMediaRequest;
+  storage?: Pick<Storage, 'getItem' | 'setItem'>;
+}
+
+const nativeSession = registerPlugin<NeteaseSession>('MusiCopCredentials');
+
+function storage(): Storage | undefined {
+  try { return globalThis.localStorage; } catch { return undefined; }
+}
+
+// The browser build can try public data. Account requests run through the iOS Keychain bridge.
+const browserSession: NeteaseSession = {
+  async request(options: NeteaseRequest) {
+    if (options.authenticated) throw new Error('扫码登录仅在 iOS 应用中可用。');
+    const reply = await CapacitorHttp.get({
+      url: options.url, responseType: 'text', connectTimeout: 8_000, readTimeout: 8_000,
+      disableRedirects: true, webFetchExtra: { credentials: 'omit', redirect: 'error' },
+    });
+    return { status: reply.status, data: jsonBody(reply.data) };
+  },
+  async set() { throw new Error('扫码登录仅在 iOS 应用中可用。'); },
+  async clear() {},
+};
+
+
+export function createMobileMusicApi(services: MobileServices = {}): RendererMusicApi {
+  const ios = Capacitor.getPlatform() === 'ios';
+  const netease = new MobileNetease(services.session ?? (ios ? nativeSession : browserSession), ios || Boolean(services.session));
+  const ui = new MobileUiState(services.storage ?? storage());
+
+  return {
+    async search(query) {
+      const value = query.trim().slice(0, 100);
+      if (!value) return { songs: [] };
+      const local = demoSongs.filter(item => [item.title, item.artist, item.album]
+        .some(entry => entry.toLowerCase().includes(value.toLowerCase())));
+      try { return { songs: [...local, ...await netease.search(value)] }; }
+      catch { return { songs: local, onlineNotice: '暂时无法搜索网易云。' }; }
+    },
+    async lyrics(source, id) {
+      if (source === 'demo') return demoLyrics(id);
+      if (source === 'netease') return netease.lyrics(id);
+      throw new Error('iOS 版暂不支持桌面音源插件。');
+    },
+    async stream(source, id): Promise<StreamResult> {
+      if (source === 'demo') return { ok: true, url: './' + demoAudioPath(id) };
+      if (source !== 'netease' || !/^\d{1,20}$/.test(id)) {
+        return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '这首歌在 iOS 版暂无可用音源。' };
+      }
+      const signedIn = Boolean(await netease.account().catch(() => null));
+      const direct = await netease.stream(id, signedIn).catch(() => undefined);
+      const track = await netease.song(id).catch(() => undefined);
+      if (direct?.url) {
+        return { ok: true, url: direct.url.href, media: {
+          providerName: '网易云音乐', durationMs: track?.durationMs || undefined,
+        } };
+      }
+      const alternate = track ? await resolveMobileFish(track, services.publicMedia) : undefined;
+      if (alternate && track) {
+        return { ok: true, url: alternate.href, media: { providerName: 'Fish', durationMs: track.durationMs } };
+      }
+      if (direct?.preview && !signedIn) {
+        return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: '网易云给访客提供的是试听片段。扫码登录后会用你的账号重试这首歌。' };
+      }
+      return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '网易云暂未提供这首歌的完整音源。' };
+    },
+    async download() { return 'cancelled'; },
+    qrStart: () => netease.qrStart(),
+    qrCheck: id => netease.qrCheck(id),
+    async qrCancel(id) { netease.qrCancel(id); },
+    account: () => netease.account(),
+    logout: () => netease.logout(),
+    async playlists() {
+      try { return { items: [demoPlaylist, ...await netease.playlists()] }; }
+      catch { return { items: [demoPlaylist], onlineNotice: '暂时无法读取网易云歌单。' }; }
+    },
+    async playlistTracks(source, id) {
+      if (source === 'netease') return netease.playlistTracks(id);
+      return id === demoPlaylist.id ? [...demoSongs] : [];
+    },
+    async plugins() { return []; },
+    async installPlugin() { throw new Error('iOS 版暂不支持桌面音源插件。'); },
+    async uninstallPlugin() { return false; },
+    async uiState() { return ui.read(); },
+    async saveAppearance(value) { ui.saveAppearance(value); },
+    async saveLibrary(value) { ui.saveLibrary(value); },
+    async desktopCommand() {},
+    async publishDesktopLyrics() {},
+    async updateStatus() { return { kind: 'unavailable' }; },
+    async installUpdate() { return { kind: 'unavailable' }; },
+    onUpdateStatus: () => () => {},
+  };
+}

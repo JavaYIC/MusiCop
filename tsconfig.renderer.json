@@ -6,9 +6,9 @@
     "rootDir": "src",
     "outDir": "dist",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": [],
+    "types": ["vite/client"],
     "strict": true,
     "noEmitOnError": true
   },
-  "include": ["src/renderer/**/*.ts"]
+  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.vue", "src/mobile/**/*.ts"]
 }

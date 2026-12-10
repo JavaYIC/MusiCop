@@ -1,0 +1,321 @@
+import { toDataURL } from 'qrcode';
+import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+
+type JsonObject = Record<string, unknown>;
+type Params = Record<string, string>;
+
+export interface NeteaseRequest {
+  url: string;
+  authenticated: boolean;
+}
+
+export interface NeteaseReply {
+  status: number;
+  data: unknown;
+  cookie?: string;
+}
+
+export interface NeteaseSession {
+  request(options: NeteaseRequest): Promise<NeteaseReply>;
+  set(options: { cookie: string }): Promise<void>;
+  clear(): Promise<void>;
+}
+
+interface PendingQr {
+  id: string;
+  key: string;
+  expiresAt: number;
+  checking?: Promise<QrStatus>;
+}
+
+const origin = 'https://music.163.com';
+const qrLifetimeMs = 180_000;
+const trackBatchSize = 80;
+
+export function record(value: unknown): JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : {};
+}
+
+export function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function text(value: unknown, limit = 240): string {
+  return typeof value === 'string' ? value.trim().slice(0, limit) : '';
+}
+
+export function neteaseId(value: unknown): string | undefined {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return undefined;
+  const candidate = typeof value === 'number' ? String(value) : value;
+  return typeof candidate === 'string' && /^\d{1,20}$/.test(candidate) ? candidate : undefined;
+}
+
+function requiredId(value: string): string {
+  const id = neteaseId(value);
+  if (!id) throw new Error('网易云项目编号无效。');
+  return id;
+}
+
+export function neteaseCdnUrl(value: unknown): URL | undefined {
+  if (typeof value !== 'string' || value.length > 4096) return undefined;
+  try {
+    const url = new URL(value);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || url.hash ||
+      !/^(?:[a-z0-9-]+\.)*music\.126\.net$/i.test(url.hostname)) return undefined;
+    url.protocol = 'https:';
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+function nonnegative(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function song(value: unknown): Song | undefined {
+  const row = record(value);
+  const id = neteaseId(row.id);
+  const title = text(row.name);
+  if (!id || !title) return undefined;
+  const album = record(row.al ?? row.album);
+  return {
+    id, title, source: 'netease',
+    artist: text(list(row.ar ?? row.artists).map(value => text(record(value).name)).filter(Boolean).join('、')),
+    album: text(album.name),
+    cover: neteaseCdnUrl(album.picUrl)?.href,
+    durationMs: nonnegative(row.dt ?? row.duration),
+  };
+}
+
+function playlist(value: unknown): Playlist | undefined {
+  const row = record(value);
+  const id = neteaseId(row.id);
+  const name = text(row.name, 160);
+  if (!id || !name) return undefined;
+  return {
+    id, name, source: 'netease', trackCount: Math.floor(nonnegative(row.trackCount)),
+    cover: neteaseCdnUrl(row.coverImgUrl)?.href,
+    creator: text(record(row.creator).nickname) || undefined,
+  };
+}
+
+function account(value: unknown): Account | null {
+  const row = record(value);
+  const id = neteaseId(row.userId);
+  const name = text(row.nickname);
+  return id && name ? { id, name, avatar: neteaseCdnUrl(row.avatarUrl)?.href } : null;
+}
+
+function songRows(values: unknown): Song[] {
+  const songs = new Map<string, Song>();
+  for (const value of list(values)) {
+    const item = song(value);
+    if (item && !songs.has(item.id)) songs.set(item.id, item);
+  }
+  return [...songs.values()];
+}
+
+export class MobileNetease {
+  private qr?: PendingQr;
+  private qrGeneration = 0;
+  private cachedAccount: Account | null | undefined;
+  private accountRequest?: Promise<Account | null>;
+  private sessionMutation = Promise.resolve();
+  private readonly songsById = new Map<string, Song>();
+
+  constructor(private readonly session: NeteaseSession, private readonly allowsLogin: boolean) {}
+
+  private async get(path: string, params: Params = {}, authenticated = false): Promise<NeteaseReply & { data: JsonObject }> {
+    const url = new URL(path, origin);
+    url.search = new URLSearchParams(params).toString();
+    try {
+      const reply = await this.session.request({ url: url.href, authenticated });
+      return { status: reply.status, data: record(reply.data), cookie: reply.cookie };
+    } catch {
+      throw new Error('网易云服务暂时无法连接，请稍后重试。');
+    }
+  }
+
+  private async json(path: string, params: Params, authenticated = false): Promise<JsonObject> {
+    const reply = await this.get(path, params, authenticated);
+    if (reply.status !== 200 || reply.data.code !== 200) throw new Error('网易云音乐未返回可用数据。');
+    return reply.data;
+  }
+
+  private remember(songs: Song[]): Song[] {
+    for (const item of songs) {
+      this.songsById.delete(item.id);
+      this.songsById.set(item.id, item);
+    }
+    while (this.songsById.size > 500) {
+      const oldest = this.songsById.keys().next().value;
+      if (oldest) this.songsById.delete(oldest);
+    }
+    return songs;
+  }
+
+  async search(query: string): Promise<Song[]> {
+    const data = await this.json('/api/cloudsearch/pc', { s: query, type: '1', limit: '40', offset: '0' });
+    return this.remember(songRows(record(data.result).songs));
+  }
+
+  async song(id: string): Promise<Song | undefined> {
+    const key = requiredId(id);
+    const known = this.songsById.get(key);
+    if (known) return known;
+    const data = await this.json('/api/song/detail/', { ids: `[${key}]` });
+    return this.remember(songRows(data.songs)).find(item => item.id === key);
+  }
+
+  async lyrics(id: string): Promise<Lyrics> {
+    const data = await this.json('/api/song/lyric', { id: requiredId(id), lv: '-1', tv: '-1', rv: '-1' });
+    return {
+      primary: text(record(data.lrc).lyric, 200_000),
+      translated: text(record(data.tlyric).lyric, 200_000),
+      pronunciation: text(record(data.romalrc ?? data.rlyric).lyric, 200_000) || undefined,
+    };
+  }
+
+  async stream(id: string, signedIn: boolean): Promise<{ url?: URL; preview: boolean }> {
+    const data = await this.json('/api/song/enhance/player/url', {
+      ids: `[${requiredId(id)}]`, br: '128000',
+    }, signedIn);
+    const row = record(list(data.data)[0]);
+    const preview = Boolean(row.freeTrialInfo);
+    const url = row.code === 200 && !preview ? neteaseCdnUrl(row.url) : undefined;
+    return { url, preview };
+  }
+
+  async qrStart(): Promise<QrSession> {
+    if (!this.allowsLogin) throw new Error('请在 MusiCop iOS 应用中扫码登录。');
+    const generation = ++this.qrGeneration;
+    this.qr = undefined;
+    const data = await this.json('/api/login/qrcode/unikey', { type: '1' });
+    const key = text(data.unikey, 256);
+    if (!/^[A-Za-z\d+/=_-]{8,256}$/.test(key)) throw new Error('网易云未提供有效的扫码凭据，请刷新二维码。');
+    const url = new URL('/login', origin);
+    url.searchParams.set('codekey', key);
+    const image = await toDataURL(url.href, { width: 240, margin: 2, errorCorrectionLevel: 'M' });
+    if (generation !== this.qrGeneration) throw new Error('二维码已取消，请重新生成。');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    this.qr = { id, key, expiresAt: Date.now() + qrLifetimeMs };
+    return { sessionId: id, image };
+  }
+
+  async qrCheck(id: string): Promise<QrStatus> {
+    const pending = this.qr;
+    if (!pending || pending.id !== id || Date.now() >= pending.expiresAt) return { status: 'expired' };
+    pending.checking ??= this.checkQr(pending).finally(() => { pending.checking = undefined; });
+    return await pending.checking;
+  }
+
+  private async checkQr(pending: PendingQr): Promise<QrStatus> {
+    const { status, data, cookie } = await this.get('/api/login/qrcode/client/login', { type: '1', key: pending.key });
+    if (this.qr !== pending || Date.now() >= pending.expiresAt) return { status: 'expired' };
+    if (status !== 200) throw new Error('暂时无法确认扫码状态。');
+    if (data.code === 801) return { status: 'waiting' };
+    if (data.code === 802) return { status: 'scanned' };
+    if (data.code === 800) { this.qr = undefined; return { status: 'expired' }; }
+    if (data.code !== 803 || !cookie) throw new Error('网易云没有返回有效登录信息，请重新扫码。');
+
+    return this.mutateSession(async () => {
+      if (this.qr !== pending || Date.now() >= pending.expiresAt) return { status: 'expired' };
+      try {
+        await this.accountRequest?.catch(() => null);
+        if (this.qr !== pending) return { status: 'expired' };
+        await this.session.set({ cookie });
+        const signedIn = await this.fetchAccount();
+        if (this.qr !== pending) {
+          await this.session.clear();
+          this.cachedAccount = null;
+          return { status: 'expired' };
+        }
+        if (!signedIn) throw new Error();
+        this.cachedAccount = signedIn;
+        if (this.qr === pending) this.qr = undefined;
+        return { status: 'confirmed', account: signedIn };
+      } catch {
+        this.cachedAccount = undefined;
+        await this.session.clear().catch(() => {});
+        throw new Error('未能保存网易云登录状态，请重新扫码。');
+      }
+    });
+  }
+
+  qrCancel(id: string): void {
+    if (this.qr?.id === id) {
+      this.qr = undefined;
+      this.qrGeneration++;
+    }
+  }
+
+  async account(): Promise<Account | null> {
+    if (!this.allowsLogin) return null;
+    await this.sessionMutation;
+    if (this.cachedAccount !== undefined) return this.cachedAccount;
+    this.accountRequest ??= this.fetchAccount().then(value => { this.cachedAccount = value; return value; })
+      .finally(() => { this.accountRequest = undefined; });
+    return this.accountRequest;
+  }
+
+  private async fetchAccount(): Promise<Account | null> {
+    const reply = await this.get('/api/nuser/account/get', {}, true);
+    if ([301, 401].includes(reply.status) || [301, 401].includes(Number(reply.data.code))) return null;
+    if (reply.status !== 200 || reply.data.code !== 200) throw new Error('暂时无法读取网易云账号。');
+    return account(reply.data.profile);
+  }
+
+  async logout(): Promise<void> {
+    this.qr = undefined;
+    this.qrGeneration++;
+    if (!this.allowsLogin) return;
+    await this.mutateSession(async () => {
+      await this.accountRequest?.catch(() => null);
+      try { await this.session.clear(); } catch { throw new Error('暂时无法退出网易云账号，请重试。'); }
+      this.cachedAccount = null;
+    });
+  }
+
+  private mutateSession<T>(change: () => Promise<T>): Promise<T> {
+    const mutation = this.sessionMutation.then(change);
+    this.sessionMutation = mutation.then(() => {}, () => {});
+    return mutation;
+  }
+
+  async playlists(): Promise<Playlist[]> {
+    const user = await this.account();
+    if (!user) return [];
+    const result = new Map<string, Playlist>();
+    let offset = 0;
+    for (let page = 0; page < 8; page++) {
+      const data = await this.json('/api/user/playlist', { uid: user.id, limit: '100', offset: String(offset) }, true);
+      const rows = list(data.playlist);
+      for (const row of rows) {
+        const item = playlist(row);
+        if (item) result.set(item.id, item);
+      }
+      if (data.more !== true || !rows.length) break;
+      offset += rows.length;
+    }
+    return [...result.values()];
+  }
+
+  async playlistTracks(id: string): Promise<Song[]> {
+    const key = requiredId(id);
+    const signedIn = Boolean(await this.account().catch(() => null));
+    const data = await this.json('/api/v6/playlist/detail', { id: key, n: '0' }, signedIn);
+    const playlist = record(data.playlist);
+    const ids = [...new Set(list(playlist.trackIds).map(item => neteaseId(record(item).id))
+      .filter((value): value is string => value !== undefined))];
+    if (!ids.length) return this.remember(songRows(playlist.tracks));
+
+    const byId = new Map<string, Song>();
+    for (let offset = 0; offset < ids.length; offset += trackBatchSize) {
+      const batch = ids.slice(offset, offset + trackBatchSize);
+      const detail = await this.json('/api/song/detail/', { ids: `[${batch.join(',')}]` }, signedIn);
+      for (const item of songRows(detail.songs)) byId.set(item.id, item);
+    }
+    return this.remember(ids.map(trackId => byId.get(trackId)).filter((item): item is Song => item !== undefined));
+  }
+}
