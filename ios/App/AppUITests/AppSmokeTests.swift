@@ -10,6 +10,11 @@ final class AppSmokeTests: XCTestCase {
             attachment.name = "MusiCop simulator"
             attachment.lifetime = .keepAlways
             add(attachment)
+            if (testRun?.failureCount ?? 0) > 0 {
+                let hierarchy = XCTAttachment(string: app.debugDescription)
+                hierarchy.name = "Accessibility hierarchy"
+                add(hierarchy)
+            }
         }
 
         let web = app.webViews.firstMatch
@@ -18,14 +23,16 @@ final class AppSmokeTests: XCTestCase {
         guard check(original.waitForExistence(timeout: 20), "The bundled tracks did not load.") else { return }
         let wasEnglish = original.label == "Play 晨间来信, MusiCop"
 
-        guard tap(button(web, labels: ["Settings", "设置"]), "The settings button is missing.") else { return }
-        let language = wasEnglish ? "简体中文" : "English"
-        let languageText = web.staticTexts[language].firstMatch
-        if languageText.waitForExistence(timeout: 5) && languageText.isHittable {
-            languageText.tap()
-        } else {
-            guard tap(web.radioButtons[language].firstMatch, "The language selector is missing.") else { return }
+        let settings = button(web, labels: [wasEnglish ? "Settings" : "设置"])
+        let initialClose = button(web, labels: [wasEnglish ? "Close" : "关闭"])
+        guard tap(settings, "The settings button is missing.") else { return }
+        if !initialClose.waitForExistence(timeout: 5) && settings.isHittable {
+            settings.tap()
         }
+        guard check(initialClose.waitForExistence(timeout: 10), "The settings dialog did not open.") else { return }
+
+        let language = wasEnglish ? "简体中文" : "English"
+        guard tap(button(web, labels: [language]), "The language selector is missing.") else { return }
         let close = wasEnglish ? "关闭" : "Close"
         guard tap(button(web, labels: [close]), "The settings dialog did not switch languages.") else { return }
         let localizedSettings = button(web, labels: [wasEnglish ? "设置" : "Settings"])
@@ -36,14 +43,20 @@ final class AppSmokeTests: XCTestCase {
         guard tap(localizedTrack, "The library did not switch languages or the localized track was not selectable.") else { return }
         let pause = button(web, labels: ["Pause", "暂停"])
         guard check(pause.waitForExistence(timeout: 12), "The track did not enter playback.") else { return }
-        let elapsed = web.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "0:0[1-9]")).firstMatch
-        guard check(elapsed.waitForExistence(timeout: 12), "The offline audio clock did not advance.") else { return }
+        let progress = web.sliders.matching(NSPredicate(format: "label IN %@", argumentArray: [["Playback position", "播放进度"]])).firstMatch
+        guard check(progress.waitForExistence(timeout: 8), "The playback timeline is missing.") else { return }
+        guard let position = progress.value as? String else {
+            XCTFail("The playback timeline did not report its position.")
+            return
+        }
+        let advanced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", position), object: progress)
+        guard check(XCTWaiter.wait(for: [advanced], timeout: 8) == .completed, "The offline audio clock did not advance.") else { return }
+        guard tap(pause, "The pause control is missing during playback.") else { return }
+        guard check(button(web, labels: ["Play", "播放"]).waitForExistence(timeout: 8), "The track did not pause.") else { return }
 
         guard tap(button(web, labels: ["Open Now Playing", "打开播放页"]), "Now Playing could not open.") else { return }
         let lyric = button(web, labels: ["信箱里藏着一束光"])
-        guard check(lyric.waitForExistence(timeout: 10), "The bundled lyric did not render.") else { return }
-        guard tap(pause, "The pause control is missing in Now Playing.") else { return }
-        XCTAssertTrue(button(web, labels: ["Play", "播放"]).waitForExistence(timeout: 8), "The track did not pause.")
+        XCTAssertTrue(lyric.waitForExistence(timeout: 10), "The bundled lyric did not render.")
     }
 
     @MainActor

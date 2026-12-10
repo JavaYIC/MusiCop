@@ -61,11 +61,11 @@ try {
 
   const settings = page.locator('#appearance-settings-dialog');
   await page.locator('#app-settings').click();
-  for (const [language, placeholder] of [
-    ['zh-CN', '搜索歌曲、歌手或专辑'],
-    ['en', 'Search songs, artists, or albums'],
+  for (const [language, label, placeholder] of [
+    ['zh-CN', '简体中文', '搜索歌曲、歌手或专辑'],
+    ['en', 'English', 'Search songs, artists, or albums'],
   ]) {
-    await settings.locator(`input[type="radio"][value="${language}"]`).check();
+    await settings.getByRole('button', { name: label, exact: true }).click();
     await page.waitForFunction(({ language, placeholder }) =>
       document.documentElement.lang === language && document.querySelector('#search-input')?.placeholder === placeholder,
     { language, placeholder });

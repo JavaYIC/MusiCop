@@ -375,7 +375,7 @@ export class AppearanceController {
       label.append(input, element('span', undefined, description));
       segments.append(label);
       this.refreshControls.push(() => {
-        input.checked = (key === 'language' ? getLanguage() : this.appearance[key]) === value;
+        input.checked = this.appearance[key] === value;
       });
     }
     group.append(segments);
@@ -435,7 +435,16 @@ export class AppearanceController {
 
   private generalAppearance(): HTMLElement {
     const section = element('section', 'appearance-section');
-    section.append(this.selection('language', 'appearance.language', choices.language),
+    const languages = field('appearance.language');
+    const segments = element('div', 'appearance-segments');
+    for (const [language, name] of choices.language) {
+      const button = action(name, 'appearance-segment appearance-segment-button', () => this.update({ language }));
+      button.lang = language;
+      segments.append(button);
+      this.refreshControls.push(() => button.setAttribute('aria-pressed', String(getLanguage() === language)));
+    }
+    languages.append(segments);
+    section.append(languages,
       this.selection('theme', 'appearance.colorMode', choices.theme), this.accentPicker());
     return section;
   }
