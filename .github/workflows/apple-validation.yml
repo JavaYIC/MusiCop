@@ -72,12 +72,26 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/musicop-ios.xcresult" \
             -only-testing:AppUITests \
             CODE_SIGNING_ALLOWED=NO
+      - name: Export iPhone screenshots and test summary
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          result="$RUNNER_TEMP/musicop-ios.xcresult"
+          export_dir="$RUNNER_TEMP/musicop-ios-report"
+          if [ -d "$result" ]; then
+            mkdir -p "$export_dir"
+            xcrun xcresulttool get test-results summary --path "$result" > "$export_dir/summary.json"
+            xcrun xcresulttool export attachments --path "$result" --output-path "$export_dir/screenshots"
+          fi
       - name: Keep iPhone test results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: musicop-iphone-test-results
-          path: ${{ runner.temp }}/musicop-ios.xcresult
+          path: |
+            ${{ runner.temp }}/musicop-ios.xcresult
+            ${{ runner.temp }}/musicop-ios-report
           if-no-files-found: ignore
           retention-days: 7
 
@@ -98,6 +112,6 @@ jobs:
       - name: Build universal smoke-test application
         run: |
           npm run package:mac -- -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
-          lipo -verify_arch arm64 x86_64 release/mac-universal/MusiCop.app/Contents/MacOS/MusiCop
+          lipo release/mac-universal/MusiCop.app/Contents/MacOS/MusiCop -verify_arch arm64 x86_64
       - name: Verify macOS playback, language and playlists
         run: node scripts/ci-macos-smoke.mjs

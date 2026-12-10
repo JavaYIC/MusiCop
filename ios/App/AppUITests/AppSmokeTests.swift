@@ -14,12 +14,9 @@ final class AppSmokeTests: XCTestCase {
 
         let web = app.webViews.firstMatch
         guard check(web.waitForExistence(timeout: 25), "The native player WebView did not launch.") else { return }
-        let headings = NSPredicate(format: "label IN %@", argumentArray: [["离线样曲", "Offline samples"]])
-        let offlineHeading = web.staticTexts.matching(headings).firstMatch
-        guard check(offlineHeading.waitForExistence(timeout: 20), "The local offline library did not load.") else { return }
         let original = button(web, labels: ["播放 晨间来信，MusiCop", "Play 晨间来信, MusiCop"])
         guard check(original.waitForExistence(timeout: 20), "The bundled tracks did not load.") else { return }
-        let wasEnglish = offlineHeading.label == "Offline samples"
+        let wasEnglish = original.label == "Play 晨间来信, MusiCop"
 
         guard tap(button(web, labels: ["Settings", "设置"]), "The settings button is missing.") else { return }
         let language = wasEnglish ? "简体中文" : "English"
@@ -31,10 +28,12 @@ final class AppSmokeTests: XCTestCase {
         }
         let close = wasEnglish ? "关闭" : "Close"
         guard tap(button(web, labels: [close]), "The settings dialog did not switch languages.") else { return }
-        let switchedHeading = web.staticTexts[wasEnglish ? "离线样曲" : "Offline samples"].firstMatch
-        guard check(switchedHeading.waitForExistence(timeout: 10), "The library did not render in the selected language.") else { return }
+        let localizedSettings = button(web, labels: [wasEnglish ? "设置" : "Settings"])
+        guard check(localizedSettings.waitForExistence(timeout: 10) && localizedSettings.isHittable,
+                    "The application toolbar did not switch languages or the settings dialog remained open.") else { return }
 
-        guard tap(original, "The bundled track was not selectable.") else { return }
+        let localizedTrack = button(web, labels: [wasEnglish ? "播放 晨间来信，MusiCop" : "Play 晨间来信, MusiCop"])
+        guard tap(localizedTrack, "The library did not switch languages or the localized track was not selectable.") else { return }
         let pause = button(web, labels: ["Pause", "暂停"])
         guard check(pause.waitForExistence(timeout: 12), "The track did not enter playback.") else { return }
         let elapsed = web.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "0:0[1-9]")).firstMatch
