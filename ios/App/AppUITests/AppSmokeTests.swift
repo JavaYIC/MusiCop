@@ -32,7 +32,8 @@ final class AppSmokeTests: XCTestCase {
         guard check(initialClose.waitForExistence(timeout: 10), "The settings dialog did not open.") else { return }
 
         let language = wasEnglish ? "简体中文" : "English"
-        guard tap(button(web, labels: [language]), "The language selector is missing.") else { return }
+        // WebKit exposes buttons with aria-pressed as switches on iOS.
+        guard tap(web.switches[language].firstMatch, "The language selector is missing.") else { return }
         let close = wasEnglish ? "关闭" : "Close"
         guard tap(button(web, labels: [close]), "The settings dialog did not switch languages.") else { return }
         let localizedSettings = button(web, labels: [wasEnglish ? "设置" : "Settings"])

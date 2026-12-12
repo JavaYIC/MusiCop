@@ -16,6 +16,12 @@
 }
 
 [data-platform="ios"] .player { padding-block-end: env(safe-area-inset-bottom, 0px); }
+[data-platform="ios"] .appearance-dialog {
+  inset-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  max-block-size: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+}
+[data-platform="ios"] .appearance-close { width: 44px; height: 44px; }
+[data-platform="ios"] .appearance-segment-button { min-height: 44px; }
 [data-platform="ios"] .window-controls,
 [data-platform="ios"] #window-mini,
 [data-platform="ios"] #now-mini,
