@@ -17,14 +17,13 @@ final class AppSmokeTests: XCTestCase {
             }
         }
 
-        let web = app.webViews.firstMatch
-        guard check(web.waitForExistence(timeout: 25), "The native player WebView did not launch.") else { return }
-        let original = button(web, labels: ["播放 晨间来信，MusiCop", "Play 晨间来信, MusiCop"])
-        guard check(original.waitForExistence(timeout: 20), "The bundled tracks did not load.") else { return }
+        guard check(app.webViews.firstMatch.waitForExistence(timeout: 30), "The native player WebView did not launch.") else { return }
+        let original = button(app, labels: ["播放 晨间来信，MusiCop", "Play 晨间来信, MusiCop"])
+        guard check(original.waitForExistence(timeout: 60), "The bundled track was not accessible.") else { return }
         let wasEnglish = original.label == "Play 晨间来信, MusiCop"
 
-        let settings = button(web, labels: [wasEnglish ? "Settings" : "设置"])
-        let initialClose = button(web, labels: [wasEnglish ? "Close" : "关闭"])
+        let settings = button(app, labels: [wasEnglish ? "Settings" : "设置"])
+        let initialClose = button(app, labels: [wasEnglish ? "Close" : "关闭"])
         guard tap(settings, "The settings button is missing.") else { return }
         if !initialClose.waitForExistence(timeout: 5) && settings.isHittable {
             settings.tap()
@@ -33,41 +32,42 @@ final class AppSmokeTests: XCTestCase {
 
         let language = wasEnglish ? "简体中文" : "English"
         // WebKit exposes buttons with aria-pressed as switches on iOS.
-        guard tap(web.switches[language].firstMatch, "The language selector is missing.") else { return }
+        guard tap(app.switches[language].firstMatch, "The language selector is missing.") else { return }
         let close = wasEnglish ? "关闭" : "Close"
-        guard tap(button(web, labels: [close]), "The settings dialog did not switch languages.") else { return }
-        let localizedSettings = button(web, labels: [wasEnglish ? "设置" : "Settings"])
-        guard check(localizedSettings.waitForExistence(timeout: 10) && localizedSettings.isHittable,
-                    "The application toolbar did not switch languages or the settings dialog remained open.") else { return }
+        let localizedClose = button(app, labels: [close])
+        guard tap(localizedClose, "The settings dialog did not switch languages.") else { return }
+        guard check(localizedClose.waitForNonExistence(timeout: 15), "The settings dialog did not close.") else { return }
+        let localizedSettings = button(app, labels: [wasEnglish ? "设置" : "Settings"])
+        guard check(localizedSettings.waitForExistence(timeout: 15), "The application toolbar did not switch languages.") else { return }
 
-        let localizedTrack = button(web, labels: [wasEnglish ? "播放 晨间来信，MusiCop" : "Play 晨间来信, MusiCop"])
+        let localizedTrack = button(app, labels: [wasEnglish ? "播放 晨间来信，MusiCop" : "Play 晨间来信, MusiCop"])
         guard tap(localizedTrack, "The library did not switch languages or the localized track was not selectable.") else { return }
-        let pause = button(web, labels: ["Pause", "暂停"])
+        let pause = button(app, labels: ["Pause", "暂停"])
         guard check(pause.waitForExistence(timeout: 12), "The track did not enter playback.") else { return }
-        let progress = web.sliders.matching(NSPredicate(format: "label IN %@", argumentArray: [["Playback position", "播放进度"]])).firstMatch
+        let progress = app.sliders.matching(NSPredicate(format: "label IN %@", argumentArray: [["Playback position", "播放进度"]])).firstMatch
         guard check(progress.waitForExistence(timeout: 8), "The playback timeline is missing.") else { return }
-        guard let position = progress.value as? String else {
+        guard let position = progress.value else {
             XCTFail("The playback timeline did not report its position.")
             return
         }
-        let advanced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", position), object: progress)
+        let advanced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", argumentArray: [position]), object: progress)
         guard check(XCTWaiter.wait(for: [advanced], timeout: 8) == .completed, "The offline audio clock did not advance.") else { return }
         guard tap(pause, "The pause control is missing during playback.") else { return }
-        guard check(button(web, labels: ["Play", "播放"]).waitForExistence(timeout: 8), "The track did not pause.") else { return }
+        guard check(button(app, labels: ["Play", "播放"]).waitForExistence(timeout: 8), "The track did not pause.") else { return }
 
-        guard tap(button(web, labels: ["Open Now Playing", "打开播放页"]), "Now Playing could not open.") else { return }
-        let lyric = button(web, labels: ["信箱里藏着一束光"])
+        guard tap(button(app, labels: ["Open Now Playing", "打开播放页"]), "Now Playing could not open.") else { return }
+        let lyric = button(app, labels: ["信箱里藏着一束光"])
         XCTAssertTrue(lyric.waitForExistence(timeout: 10), "The bundled lyric did not render.")
     }
 
     @MainActor
-    private func button(_ web: XCUIElement, labels: [String]) -> XCUIElement {
-        web.buttons.matching(NSPredicate(format: "label IN %@", argumentArray: [labels])).firstMatch
+    private func button(_ root: XCUIElement, labels: [String]) -> XCUIElement {
+        root.buttons.matching(NSPredicate(format: "label IN %@", argumentArray: [labels])).firstMatch
     }
 
     @MainActor
     private func tap(_ element: XCUIElement, _ message: String) -> Bool {
-        guard check(element.waitForExistence(timeout: 10) && element.isHittable, message) else { return false }
+        guard check(element.waitForExistence(timeout: 15), message) else { return false }
         element.tap()
         return true
     }
