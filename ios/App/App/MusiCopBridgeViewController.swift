@@ -27,26 +27,73 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
         "/api/cloudsearch/pc", "/api/song/lyric"
     ]
     private let maxResponseBytes = 3 * 1024 * 1024
+    // A QR confirmation is not an authenticated profile yet. Keep its credential
+    // native and short-lived until the matching account lookup succeeds.
+    private let candidateLock = NSLock()
+    private struct Candidate {
+        let cookie: String
+        let expires: Date
+        var verified = false
+    }
+    private var candidates: [String: Candidate] = [:]
+
+    private func stage(_ cookie: String) -> String {
+        candidateLock.lock()
+        defer { candidateLock.unlock() }
+        let now = Date()
+        candidates = candidates.filter { $0.value.expires > now }
+        if candidates.count >= 4, let oldest = candidates.min(by: { $0.value.expires < $1.value.expires }) {
+            candidates.removeValue(forKey: oldest.key)
+        }
+        let id = UUID().uuidString
+        candidates[id] = Candidate(cookie: cookie, expires: now.addingTimeInterval(60))
+        return id
+    }
+
+    private func candidate(_ id: String, consume: Bool = false) -> String? {
+        candidateLock.lock()
+        defer { candidateLock.unlock() }
+        guard let entry = candidates[id], entry.expires > Date() else { return nil }
+        if consume {
+            guard entry.verified else { return nil }
+            candidates.removeAll()
+        }
+        return entry.cookie
+    }
+
+    private func verifyCandidate(_ id: String, response: HTTPURLResponse, body: Any) {
+        guard response.statusCode == 200,
+              let payload = body as? [String: Any], payload["code"] as? Int == 200,
+              let profile = payload["profile"] as? [String: Any],
+              let userId = profile["userId"],
+              let number = UInt64(String(describing: userId)), number > 0 else { return }
+        candidateLock.lock()
+        defer { candidateLock.unlock() }
+        candidates[id]?.verified = true
+    }
+
     private let item: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "io.github.javayic.musicop.netease",
         kSecAttrAccount as String: "netease"
     ]
 
-    private func readCookie() -> String? {
+    private func readCookie() throws -> String? {
         var query = item
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let cookie = String(data: data, encoding: .utf8), !cookie.isEmpty else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status == errSecSuccess ? errSecDecode : status))
+        }
+        return cookie
     }
 
     @objc func set(_ call: CAPPluginCall) {
-        guard let cookie = call.getString("cookie"), cookie.hasPrefix("MUSIC_U="),
-              cookie.utf8.count > "MUSIC_U=".utf8.count, cookie.utf8.count <= 8192,
-              !cookie.contains("\r"), !cookie.contains("\n") else {
+        guard let id = call.getString("candidateId"), let cookie = candidate(id, consume: true) else {
             call.reject("登录会话格式无效。")
             return
         }
@@ -71,6 +118,9 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func clear(_ call: CAPPluginCall) {
+        candidateLock.lock()
+        candidates.removeAll()
+        candidateLock.unlock()
         let status = SecItemDelete(item as CFDictionary)
         if status == errSecSuccess || status == errSecItemNotFound {
             call.resolve()
@@ -99,8 +149,25 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if authenticated, let cookie = readCookie() {
+        let candidateId = call.getString("candidateId")
+        if let id = candidateId {
+            guard authenticated, path == "/api/nuser/account/get", let cookie = candidate(id) else {
+                call.reject("登录会话已失效。")
+                return
+            }
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        } else if authenticated {
+            do {
+                guard let cookie = try readCookie() else {
+                    // Guests need no network round-trip to discover that there is no session.
+                    call.resolve(["status": 401, "data": ["code": 401]])
+                    return
+                }
+                request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            } catch {
+                call.reject("暂时无法读取登录会话。")
+                return
+            }
         }
 
         Task {
@@ -129,11 +196,15 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 let body = (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
                     ?? String(decoding: data, as: UTF8.self)
+                if let id = candidateId { verifyCandidate(id, response: response, body: body) }
                 var result: [String: Any] = ["status": response.statusCode, "data": body]
-                if path == "/api/login/qrcode/client/login",
-                   response.statusCode == 200, (body as? [String: Any])?["code"] as? Int == 803,
-                   let cookie = confirmedCookie(from: response, url: url) {
-                    result["cookie"] = cookie
+                if path == "/api/login/qrcode/client/login" {
+                    let code = (body as? [String: Any])?["code"] as? Int ?? 0
+                    result["data"] = ["code": code]
+                    if response.statusCode == 200, code == 803,
+                       let cookie = confirmedCookie(from: response, url: url) {
+                        result["candidateId"] = stage(cookie)
+                    }
                 }
                 call.resolve(result)
             } catch {

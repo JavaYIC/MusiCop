@@ -22,6 +22,7 @@ const contentTypes: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
 };
 
 const policy = [
@@ -40,7 +41,8 @@ async function localResponse(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const isAudio = /^\/demo\/(morning|shore|lantern)\.wav$/.test(url.pathname);
   const isAppIcon = url.pathname === '/musicop.ico';
-  const isRenderer = /^\/[a-zA-Z0-9_-]+\.(html|js|css)$/.test(url.pathname);
+  const isRenderer = /^\/[a-zA-Z0-9_-]+\.(html|js|css)$/.test(url.pathname) ||
+    /^\/demo-(morning|shore|lantern)\.webp$/.test(url.pathname);
   if (url.host !== 'player' || (!isAudio && !isRenderer && !isAppIcon)) {
     return new Response(null, { status: 404 });
   }

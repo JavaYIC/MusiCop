@@ -1,0 +1,281 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { mkdtemp, readFile, writeFile, readdir, rm } = require('node:fs/promises');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { UiStore } = require('../.test-build/main/ui-store.js');
+const { MobileUiState } = require('../.test-build/mobile/ui-state.js');
+const { Library } = require('../.test-build/renderer/library.js');
+const { SaveQueue, flushSaves } = require('../.test-build/renderer/save-queue.js');
+const { parseUiState, normalizeUiState, libraryLimits } = require('../.test-build/shared/ui-state.js');
+const { demoSongs } = require('../.test-build/shared/demo.js');
+const defaults = normalizeUiState({});
+
+async function profile(t) {
+  const folder = await mkdtemp(path.join(tmpdir(), 'musicop-data-test-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return path.join(folder, 'ui-state.json');
+}
+
+test('interleaved library and appearance writes survive a restart and leave no partial files', async t => {
+  const file = await profile(t);
+  const store = new UiStore(file);
+  await Promise.all([
+    store.saveLibrary({ ...defaults.library, searchHistory: ['first'] }),
+    store.saveAppearance({ ...store.read().appearance, language: 'en', theme: 'dark' }),
+    store.saveLibrary({ ...defaults.library, searchHistory: ['second'] }),
+  ]);
+  await store.flush();
+  assert.equal(store.saving, false);
+  const state = new UiStore(file).read();
+  assert.equal(state.appearance.language, 'en');
+  assert.equal(state.appearance.theme, 'dark');
+  assert.deepEqual(state.library.searchHistory, ['second']);
+  assert.deepEqual((await readdir(path.dirname(file))).sort(), ['ui-state.json', 'ui-state.json.bak']);
+});
+
+test('a broken primary falls back to the last valid backup without rotating corruption over it', async t => {
+  const file = await profile(t);
+  const bad = '{"library":';
+  await writeFile(file, bad);
+  await writeFile(file + '.bak', JSON.stringify({ library: { searchHistory: ['restored'] } }));
+  const store = new UiStore(file);
+  assert.equal(store.read().storageStatus, 'recovered');
+  assert.deepEqual(store.read().library.searchHistory, ['restored']);
+  await store.saveAppearance({ ...store.read().appearance, theme: 'dark' });
+  const names = await readdir(path.dirname(file));
+  const original = names.find(name => name.startsWith('ui-state.json.damaged-'));
+  assert.ok(original);
+  assert.equal(await readFile(path.join(path.dirname(file), original), 'utf8'), bad);
+  assert.deepEqual(new UiStore(file).read().library.searchHistory, ['restored']);
+  assert.deepEqual(parseUiState(await readFile(file + '.bak', 'utf8')).library.searchHistory, ['restored']);
+});
+
+test('invalid files without a usable backup are read-only on desktop and mobile', async t => {
+  const file = await profile(t);
+  for (const bad of ['{', 'null', '[]', '{"library":null}', '{"library":{"lists":{}}}',
+    '{"library":{"lists":[{"id":"old","name":"Old","entries":{}}]}}', '{"library":{"liked":[{"song":null}]}}']) {
+    await writeFile(file, bad);
+    const desktop = new UiStore(file);
+    assert.equal(desktop.read().storageStatus, 'unavailable');
+    await assert.rejects(desktop.saveLibrary(defaults.library));
+    assert.equal(await readFile(file, 'utf8'), bad);
+    let touched = false;
+    const mobile = new MobileUiState({ getItem: () => bad, setItem: () => { touched = true; } });
+    assert.equal(mobile.read().storageStatus, 'unavailable');
+    assert.throws(() => mobile.saveAppearance(defaults.appearance));
+    assert.equal(touched, false);
+  }
+  assert.throws(() => new MobileUiState(undefined).saveLibrary(defaults.library));
+});
+
+test('mobile quota failure does not replace the previous state in memory', () => {
+  let full = true;
+  const storage = new MobileUiState({
+    getItem: () => '{"appearance":{"theme":"dark"}}',
+    setItem: () => { if (full) throw new Error('quota'); },
+  });
+  assert.throws(() => storage.saveAppearance({ ...storage.read().appearance, theme: 'light' }));
+  assert.equal(storage.read().appearance.theme, 'dark');
+  full = false;
+  storage.saveAppearance({ ...storage.read().appearance, theme: 'light' });
+  assert.equal(storage.read().appearance.theme, 'light');
+});
+
+test('incomplete replacement requests cannot clear a valid desktop or mobile library', async t => {
+  const file = await profile(t);
+  const data = JSON.stringify({ library: { liked: [{ song: demoSongs[0], addedAt: 9 }] }, appearance: { theme: 'dark' } });
+  await writeFile(file, data);
+  const desktop = new UiStore(file);
+  let writes = 0;
+  const mobile = new MobileUiState({ getItem: () => data, setItem: () => { writes++; } });
+  const library = desktop.read().library;
+  for (const value of [null, {}, { liked: [] }, { ...library, recent: [null] },
+      { ...library, lists: [{ id: 'list', name: 'A' }] },
+      { ...library, lists: [{ id: 'list', name: 'A', entries: [{ song: {} }] }] },
+      { ...library, searchHistory: Array(libraryLimits.history + 1).fill('term') }]) {
+    await assert.rejects(desktop.saveLibrary(value), /snapshot/);
+    assert.throws(() => mobile.saveLibrary(value), /snapshot/);
+  }
+  for (const value of [{}, { ...defaults.appearance, theme: 'invalid' }]) {
+    await assert.rejects(desktop.saveAppearance(value), /snapshot/);
+    assert.throws(() => mobile.saveAppearance(value), /snapshot/);
+  }
+  assert.equal(writes, 0);
+  assert.equal(await readFile(file, 'utf8'), data);
+  assert.deepEqual(desktop.read(), mobile.read());
+  assert.equal(desktop.saving, false);
+  assert.equal(mobile.read().library.liked.length, 1);
+  assert.equal(mobile.read().appearance.theme, 'dark');
+});
+
+test('out-of-range dates, malformed rows, duplicates and non-HTTPS artwork are normalized', () => {
+  const song = { ...demoSongs[0], cover: 'file:///private' };
+  const { library } = normalizeUiState({ library: { recent: [
+    { song, addedAt: 1e90 }, { song, addedAt: 20 }, null, { song: { ...song, source: 'unknown' } },
+  ] } });
+  assert.equal(library.recent.length, 1);
+  assert.equal(library.recent[0].addedAt, 0);
+  assert.equal(library.recent[0].song.cover, undefined);
+});
+
+test('pending writes coalesce to the latest snapshot, errors remain retryable', async () => {
+  const calls = [];
+  const changes = [];
+  const gate = Promise.withResolvers();
+  let failing = true;
+  const saves = new SaveQueue(async value => {
+    calls.push(value.id);
+    if (value.id === 1) await gate.promise;
+    if (failing) throw new Error('quota');
+  }, failed => changes.push(failed));
+  saves.submit({ id: 1 });
+  saves.submit({ id: 2 });
+  saves.submit({ id: 3 });
+  gate.resolve();
+  await saves.retry();
+  assert.deepEqual(calls, [1, 3]);
+  assert.deepEqual(changes, [true]);
+  failing = false;
+  await saves.retry();
+  assert.deepEqual(calls, [1, 3, 3]);
+  assert.deepEqual(changes, [true, false]);
+});
+
+test('playlist add, deduplicate, remove and capacity checks preserve prior entries', () => {
+  let changes = 0;
+  let warnings = 0;
+  const library = new Library(normalizeUiState({}).library, () => {}, () => changes++, () => warnings++);
+  const id = library.create('A');
+  assert.equal(library.add(id, demoSongs[0]), true);
+  assert.equal(library.add(id, demoSongs[0]), false);
+  assert.equal(library.playlist(id).entries.length, 1);
+  library.removeTrack(id, demoSongs[0]);
+  assert.equal(library.playlist(id).entries.length, 0);
+  assert.equal(changes, 3);
+  library.rememberSearch('MusiCop');
+  library.rememberSearch('musicop');
+  assert.deepEqual(library.value.searchHistory, ['musicop']);
+  library.clearSearches();
+  assert.deepEqual(library.value.searchHistory, []);
+  library.value.liked = Array(libraryLimits.tracks).fill({ song: demoSongs[0] });
+  assert.equal(library.toggleLiked(demoSongs[1]), false);
+  assert.equal(warnings, 1);
+  assert.equal(library.value.liked.length, libraryLimits.tracks);
+});
+
+test('legacy partial profiles and repeated song IDs remain readable', () => {
+  const entry = { song: demoSongs[0], addedAt: 7 };
+  const state = parseUiState(JSON.stringify({ library: { liked: [entry, entry], lists: [{ id: 'old', name: 'Old' }] } }));
+  assert.equal(state.library.liked.length, 1);
+  assert.deepEqual(state.library.lists[0].entries, []);
+  assert.equal(state.storageStatus, undefined);
+});
+
+test('reorder supports moving to either end without dropping other lists', () => {
+  let writes = 0;
+  const library = new Library(normalizeUiState({}).library, () => writes++, () => {}, () => {});
+  const first = library.create('A');
+  const second = library.create('B');
+  library.create('C');
+  const names = () => library.value.lists.map(item => item.name);
+  library.move('lists', first, '');
+  assert.deepEqual(names(), ['B', 'C', 'A']);
+  library.move('lists', first, second);
+  assert.deepEqual(names(), ['A', 'B', 'C']);
+  library.move('lists', second, 'missing');
+  library.move('lists', 'missing', first);
+  assert.deepEqual(names(), ['A', 'B', 'C']);
+  assert.equal(writes, 5);
+});
+
+test('migration preserves existing settings and never restores a signed-out session', async t => {
+  const { migrateLegacyProfile } = require('../.test-build/main/profile-migration.js');
+  const { mkdir } = require('node:fs/promises');
+  const base = path.dirname(await profile(t));
+  const legacy = path.join(base, 'LiuSheng');
+  const current = path.join(base, 'MusiCop');
+  const session = 'netease-session.bin';
+  await mkdir(path.join(legacy, 'plugins'), { recursive: true });
+  await mkdir(current);
+  await writeFile(path.join(legacy, 'ui-state.json'), 'old');
+  await writeFile(path.join(current, 'ui-state.json'), 'current');
+  await writeFile(path.join(legacy, session), Buffer.from([1, 2, 3]));
+  await writeFile(path.join(legacy, 'plugins/catalog-demo.json'), '{}');
+  await migrateLegacyProfile(base, current);
+  assert.equal(await readFile(path.join(current, 'ui-state.json'), 'utf8'), 'current');
+  assert.equal(await readFile(path.join(current, 'plugins/catalog-demo.json'), 'utf8'), '{}');
+  assert.deepEqual(await readFile(path.join(current, session)), Buffer.from([1, 2, 3]));
+  await rm(path.join(current, session));
+  await migrateLegacyProfile(base, current);
+  await assert.rejects(readFile(path.join(current, session)), { code: 'ENOENT' });
+});
+
+test('playlist cache limits total tracks, shares requests and isolates sign-in changes', async () => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  const large = Array(libraryLimits.tracks).fill(demoSongs[0]);
+  cache.set('a', large);
+  cache.set('b', [...demoSongs]);
+  assert.equal(cache.get('a'), undefined);
+  assert.deepEqual(cache.get('b'), demoSongs);
+  cache.set('a', [...large, demoSongs[0]]);
+  assert.equal(cache.get('a'), undefined);
+  cache.clear();
+  const gate = Promise.withResolvers();
+  const old = cache.read('a', () => gate.promise);
+  assert.equal(cache.read('a', () => assert.fail('duplicate lookup')), old);
+  cache.clear();
+  const current = cache.read('a', async () => [demoSongs[2]]);
+  gate.resolve([demoSongs[0]]);
+  assert.deepEqual(await current, [demoSongs[2]]);
+  assert.deepEqual(await old, [demoSongs[0]]);
+  await assert.rejects(cache.read('a', async () => { throw new Error('offline'); }), /offline/);
+  assert.deepEqual(await cache.read('a', async () => []), []);
+});
+
+test('structurally valid JSON cannot silently discard unreadable tracks or playlists', async t => {
+  const file = await profile(t);
+  const backup = JSON.stringify({ library: { liked: [{ song: demoSongs[0] }] } });
+  await writeFile(file + '.bak', backup);
+  const unsupported = { id: 'one', title: 'One', source: 'another-source' };
+  for (const library of [
+    { liked: [{ song: {} }] },
+    { recent: [{ song: unsupported }] },
+    { lists: [{ id: '??', name: 'My list' }] },
+    { lists: [{ id: 'old', name: 'My list', entries: [{ song: unsupported }] }] },
+    { lists: [{ id: 'same', name: 'First' }, { id: 'same', name: 'Second' }] },
+    { pinned: [{}] },
+    { pinned: Array(libraryLimits.lists + 1).fill({ source: 'netease', name: 'Test', id: '1' }) },
+  ]) {
+    const bad = JSON.stringify({ library });
+    await writeFile(file, bad);
+    const store = new UiStore(file);
+    assert.equal(store.read().storageStatus, 'recovered');
+    assert.equal(store.read().library.liked[0].song.id, 'morning');
+    assert.equal(await readFile(file, 'utf8'), bad);
+    const mobile = new MobileUiState({ getItem: () => bad, setItem: () => assert.fail('overwrote malformed data') });
+    assert.equal(mobile.read().storageStatus, 'unavailable');
+    assert.throws(() => mobile.saveAppearance(defaults.appearance));
+  }
+});
+
+test('the close barrier waits for new saves to a previously idle section and reports late failures', async () => {
+  for (const fail of [false, true]) {
+    const first = Promise.withResolvers();
+    const last = Promise.withResolvers();
+    const library = new SaveQueue(() => first.promise, () => {});
+    const appearance = new SaveQueue(() => last.promise, () => {});
+    library.submit({ changed: true });
+    let finished = false;
+    const closing = flushSaves(library, appearance).finally(() => { finished = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    appearance.submit({ changed: true });
+    first.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(finished, false, 'the second write is still outstanding');
+    if (fail) last.reject(new Error('quota'));
+    else last.resolve();
+    assert.equal(await closing, !fail);
+  }
+});

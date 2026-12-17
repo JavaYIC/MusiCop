@@ -1,44 +1,86 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, readFileSync } from 'node:fs';
+import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { UiState } from '../shared/contracts.js';
-import { normalizeAppearance, normalizeLibrary, normalizeUiState } from '../shared/ui-state.js';
+import type { UiAppearance, UiState, UserLibrary } from '../shared/contracts.js';
+import { appearanceSnapshot, librarySnapshot, normalizeUiState, parseUiState } from '../shared/ui-state.js';
+
+function load(file: string): UiState | 'missing' | 'invalid' | 'unreadable' {
+  let raw: string;
+  try { raw = readFileSync(file, 'utf8'); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable'; }
+  try { return parseUiState(raw); } catch { return 'invalid'; }
+}
 
 export class UiStore {
   private state: UiState;
+  private primary: Extract<ReturnType<typeof load>, string> | 'valid';
+  private pending = Promise.resolve();
+  private writes = 0;
 
   constructor(private readonly filePath: string) {
-    let saved: unknown;
-    try {
-      saved = JSON.parse(readFileSync(filePath, 'utf8'));
-    } catch {
-      // A new profile starts with empty local collections and the system theme.
+    const saved = load(filePath);
+    if (typeof saved !== 'string') {
+      this.primary = 'valid';
+      this.state = saved;
+      return;
     }
-    this.state = normalizeUiState(saved);
+    this.primary = saved;
+    const backup = load(filePath + '.bak');
+    if (typeof backup !== 'string') {
+      this.state = { ...backup, storageStatus: saved === 'unreadable' ? 'unavailable' : 'recovered' };
+    } else {
+      this.state = normalizeUiState(undefined);
+      if (saved !== 'missing' || backup !== 'missing') this.state.storageStatus = 'unavailable';
+    }
   }
 
-  read(): UiState {
-    return this.state;
+  read(): UiState { return this.state; }
+
+  get saving(): boolean { return this.writes > 0; }
+  async flush(): Promise<void> {
+    while (this.writes) await this.pending;
   }
 
-  saveAppearance(value: unknown): void {
-    this.write({ ...this.state, appearance: normalizeAppearance(value) });
+  async saveAppearance(value: UiAppearance): Promise<void> {
+    return this.enqueue({ appearance: appearanceSnapshot(value) });
   }
 
-  saveLibrary(value: unknown): void {
-    this.write({ ...this.state, library: normalizeLibrary(value) });
+  async saveLibrary(value: UserLibrary): Promise<void> {
+    return this.enqueue({ library: librarySnapshot(value) });
   }
 
-  private write(state: UiState): void {
+  // Compose against the last successful commit, not against a stale IPC snapshot.
+  private enqueue(patch: Partial<UiState>): Promise<void> {
+    if (this.state.storageStatus === 'unavailable') return Promise.reject(new Error('Profile is read-only'));
+    this.writes++;
+    const write = this.pending.then(() => this.write({
+      appearance: patch.appearance ?? this.state.appearance,
+      library: patch.library ?? this.state.library,
+    }));
+    this.pending = write.catch(() => {}).finally(() => { this.writes--; });
+    return write;
+  }
+
+  private async write(state: UiState): Promise<void> {
     const folder = path.dirname(this.filePath);
     const temporary = path.join(folder, '.ui-' + randomUUID() + '.tmp');
-    mkdirSync(folder, { recursive: true });
+    const previous = temporary + '.previous';
+    await mkdir(folder, { recursive: true });
     try {
-      writeFileSync(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600 });
-      renameSync(temporary, this.filePath);
+      await writeFile(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600, flush: true });
+      if (this.primary === 'valid') {
+        await copyFile(this.filePath, previous, constants.COPYFILE_EXCL);
+        await rename(previous, this.filePath + '.bak');
+      } else if (this.primary === 'invalid') {
+        // Preserve the original for manual recovery. Never rotate it over a valid backup.
+        await copyFile(this.filePath, this.filePath + '.damaged-' + randomUUID(), constants.COPYFILE_EXCL);
+      }
+      await rename(temporary, this.filePath);
       this.state = state;
+      this.primary = 'valid';
     } finally {
-      try { rmSync(temporary, { force: true }); } catch { /* Keep the previous saved state if writing failed. */ }
+      await Promise.allSettled([rm(temporary, { force: true }), rm(previous, { force: true })]);
     }
   }
 }

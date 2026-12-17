@@ -1,13 +1,18 @@
-import type { MusicApi, PlaybackFailureCode, Song, SongSource, StreamResult } from '../shared/contracts.js';
-import { errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
+import type { LibraryEntry, MusicApi, PlaybackFailureCode, Song, SongSource, StreamResult } from '../shared/contracts.js';
+import { coverFor, errorDetail, errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
 import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { LyricsPanel } from './lyrics.js';
 
+// Queue provenance stays in memory. The same track can also occur in a local
+// list or search result and must remain there after sign-out.
+interface QueueEntry extends LibraryEntry {
+  fromAccount: boolean;
+}
+
 interface PlaybackBlock {
   song: Song;
-  code: PlaybackFailureCode | 'DURATION_MISMATCH';
+  code: PlaybackFailureCode;
   message: string | { key: MessageKey };
-  loginVersion: number;
 }
 
 const sourceNames: Record<SongSource, MessageKey> = {
@@ -30,16 +35,19 @@ export class Player {
     (time) => { this.seek(time); if (this.audio.paused && this.audio.currentSrc) void this.play(); },
     (range) => { this.lyricLoop = range; },
   );
-  private songs: Song[] = [];
+  private entries: QueueEntry[] = [];
   private index = -1;
   private generation = 0;
   private loginVersion = 0;
   private playbackBlock: PlaybackBlock | undefined;
-  private currentMedia: { source?: SongSource; providerName?: string } = {};
+  private currentMedia: { source?: SongSource; providerName?: string; pluginId?: string } = {};
   private downloadToken: string | undefined;
   private downloadGeneration: number | undefined;
   private expectedDurationMs: number | undefined;
   private pending = false;
+  private playAttempt = 0;
+  private mediaDeadline?: number;
+  private lastVolume = 0.75;
   private desiredPlaying = false;
   private mode: 'linear' | 'shuffle' | 'repeat' = 'linear';
   private lyricLoop?: { start: number; end: number };
@@ -48,11 +56,16 @@ export class Player {
     private readonly api: MusicApi,
     private readonly notify: (text: string) => void,
     private readonly queueChanged: () => void,
-    private readonly trackChanged: () => void,
+    private readonly trackChanged: (keepHistory?: boolean) => void,
     private readonly timelineChanged: () => void,
   ) {
     this.audio.volume = Number(this.volumeInput.value);
     this.playButton.addEventListener('click', () => this.toggle());
+    for (const id of ['playback-retry', 'library-playback-retry']) {
+      get(id).addEventListener('click', () => {
+        if (!this.pending && this.playbackBlock) this.select(this.index);
+      });
+    }
     this.downloadButton.addEventListener('click', () => { void this.downloadCurrent(); });
     this.previousButton.addEventListener('click', () => {
       if (this.audio.currentTime > 4 || this.index === 0) this.seek(0);
@@ -66,50 +79,101 @@ export class Player {
     this.seekInput.addEventListener('input', () => this.seek(Number(this.seekInput.value)));
     this.volumeInput.addEventListener('input', () => {
       this.audio.volume = Number(this.volumeInput.value);
+      if (this.audio.volume > 0) this.lastVolume = this.audio.volume;
       this.audio.muted = false;
     });
-    this.muteButton.addEventListener('click', () => { this.audio.muted = !this.audio.muted; });
+    this.muteButton.addEventListener('click', () => {
+      if (this.audio.volume === 0) {
+        this.audio.volume = this.lastVolume;
+        this.audio.muted = false;
+      } else this.audio.muted = !this.audio.muted;
+    });
     this.audio.addEventListener('volumechange', () => {
+      this.volumeInput.value = String(this.audio.volume);
       const muted = this.audio.muted || this.audio.volume === 0;
       this.muteButton.setAttribute('aria-pressed', String(muted));
-      this.muteButton.textContent = muted ? '◖×' : '◖))';
       const label = muted ? 'ui.unmute' : 'ui.mute';
       localizeAttribute(this.muteButton, 'title', label);
       localizeAttribute(this.muteButton, 'aria-label', label);
     });
     for (const event of ['play', 'pause', 'playing']) {
-      this.audio.addEventListener(event, () => { this.syncControls(); this.timelineChanged(); });
+      this.audio.addEventListener(event, () => {
+        // A system media key or an iOS interruption can pause without a button click.
+        if (event === 'pause' && this.audio.paused && !this.pending) {
+          this.finishLoading();
+          this.desiredPlaying = false;
+          this.playAttempt++;
+        }
+        if (event === 'playing' && !this.audio.paused) {
+          this.desiredPlaying = true;
+          this.finishLoading();
+        }
+        this.syncControls();
+        this.timelineChanged();
+      });
     }
     for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked']) {
       this.audio.addEventListener(event, () => this.syncTime());
     }
     this.audio.addEventListener('loadedmetadata', () => this.validateMedia());
+    this.audio.addEventListener('waiting', () => {
+      if (!this.audio.paused && !this.audio.seeking && this.audio.getAttribute('src')) this.watchLoading(25_000);
+    });
     this.audio.addEventListener('ended', () => {
       if (this.lyricLoop || this.mode === 'repeat') {
         this.seek(this.lyricLoop?.start ?? 0);
         void this.play();
-      } else if (this.index + 1 < this.songs.length || (this.mode === 'shuffle' && this.songs.length > 1)) this.next();
+      } else if (this.index + 1 < this.entries.length || (this.mode === 'shuffle' && this.entries.length > 1)) this.next();
       else {
         this.desiredPlaying = false;
         this.syncControls();
       }
     });
     this.audio.addEventListener('error', () => {
-      if (!this.audio.getAttribute('src')) return;
+      if (!this.audio.getAttribute('src') || !this.audio.error) return;
+      this.finishLoading();
       this.pending = false;
       this.desiredPlaying = false;
       this.syncDownloadButton();
       this.syncControls();
-      this.notify(t('player.loadFailed'));
+      this.blockPlayback({ key: 'player.loadFailed' });
     });
+    this.syncControls();
     onLanguageChange(() => {
       this.showPlaybackBlock(this.playbackBlock);
       this.renderMediaSource();
     });
   }
 
-  get queue(): readonly Song[] { return this.songs; }
-  get current(): Song | undefined { return this.songs[this.index]; }
+  private watchLoading(timeout: number): void {
+    window.clearTimeout(this.mediaDeadline);
+    this.playButton.setAttribute('aria-busy', 'true');
+    this.mediaDeadline = window.setTimeout(() => this.stopWithError('player.timeout'), timeout);
+  }
+
+  pluginChanged(id: string): void {
+    if (this.currentMedia.pluginId === id) this.stopWithError('player.pluginChanged');
+  }
+
+  private stopWithError(key: MessageKey): void {
+    this.finishLoading();
+    this.generation++;
+    this.pending = this.desiredPlaying = false;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.showMedia();
+    this.syncControls();
+    this.blockPlayback({ key });
+  }
+
+  private finishLoading(): void {
+    window.clearTimeout(this.mediaDeadline);
+    this.playButton.removeAttribute('aria-busy');
+  }
+
+  get queue(): readonly LibraryEntry[] { return this.entries; }
+  get current(): Song | undefined { return this.entries[this.index]?.song; }
   get currentIndex(): number { return this.index; }
   get elapsed(): number { return this.audio.currentTime || 0; }
   get isPlaying(): boolean { return !this.audio.paused && !this.audio.ended && this.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA; }
@@ -118,28 +182,82 @@ export class Player {
 
   centerLyrics(): void { this.lyricsPanel.centerActive(); }
 
-  playFrom(songs: readonly Song[], index: number): void {
+  playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
     if (!songs[index]) return;
-    this.songs = [...songs];
+    this.entries = songs.map(song => ({ song, addedAt: 0, fromAccount }));
     this.select(index);
     this.queueChanged();
   }
 
-  shuffleFrom(songs: readonly Song[]): void {
+  shuffleFrom(songs: readonly Song[], fromAccount = false): void {
     if (!songs.length) return;
     this.mode = 'shuffle';
-    this.playFrom(songs, Math.floor(Math.random() * songs.length));
+    this.playFrom(songs, Math.floor(Math.random() * songs.length), fromAccount);
   }
 
-  enqueue(song: Song): void {
-    this.songs.push(song);
+  enqueue(song: Song, fromAccount = false): void {
+    this.entries.push({ song, addedAt: 0, fromAccount });
     this.queueChanged();
     this.syncControls();
     this.notify(t('player.addedToQueue', { title: song.title }));
   }
 
+  signOut(): void {
+    const current = this.entries[this.index];
+    if (current?.song.source === 'netease') this.showPlaybackBlock();
+    const remaining = this.entries.filter(entry => !entry.fromAccount);
+    if (remaining.length === this.entries.length) return;
+    this.entries = remaining;
+    if (current?.fromAccount) {
+      // Stop a private track, including any in-flight stream or lyric request.
+      // Do not start a different track on sign-out.
+      this.reset();
+    } else if (current) {
+      this.index = this.entries.indexOf(current);
+      this.trackChanged(true);
+    }
+    this.syncControls();
+    this.queueChanged();
+  }
+
+  removeAt(index: number): void {
+    if (!this.entries[index]) return;
+    this.entries.splice(index, 1);
+    if (index === this.index) {
+      if (this.entries.length) {
+        const next = Math.min(index, this.entries.length - 1);
+        void this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
+      } else this.reset();
+    } else if (index < this.index) {
+      this.index--;
+      this.trackChanged(true);
+    }
+    this.syncControls();
+    this.queueChanged();
+  }
+
+  private reset(): void {
+    this.index = -1;
+    this.generation++;
+    this.finishLoading();
+    this.pending = this.desiredPlaying = false;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.showMedia();
+    this.showPlaybackBlock();
+    this.lyricsPanel.showStatus('ui.lyricsOnPlay');
+    localize(get('now-title'), 'ui.chooseTrack');
+    localize(get('player-title'), 'ui.notPlaying');
+    clearLocalization(get('now-album'));
+    for (const id of ['now-artist', 'now-album', 'player-artist']) get(id).textContent = '';
+    for (const id of ['now-cover', 'player-cover']) setImage(get<HTMLImageElement>(id));
+    this.syncTime();
+    this.trackChanged();
+  }
+
   select(index: number): void {
-    const song = this.songs[index];
+    const song = this.entries[index]?.song;
     if (!song) return;
     void this.load(song, index);
   }
@@ -149,7 +267,7 @@ export class Player {
     if (!this.pending && this.playbackBlock?.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM') this.select(this.index);
   }
 
-  private async load(song: Song, index: number): Promise<void> {
+  private async load(song: Song, index: number, autoplay = true): Promise<void> {
     const generation = ++this.generation;
     const loginVersion = this.loginVersion;
     if (this.playbackBlock && (this.playbackBlock.song.id !== song.id || this.playbackBlock.song.source !== song.source)) {
@@ -157,7 +275,9 @@ export class Player {
     }
     this.index = index;
     this.pending = true;
-    this.desiredPlaying = true;
+    if (this.playbackBlock) this.showPlaybackBlock(this.playbackBlock);
+    this.desiredPlaying = autoplay;
+    this.watchLoading(60_000);
     this.showMedia();
     this.audio.pause();
     this.audio.removeAttribute('src');
@@ -168,11 +288,15 @@ export class Player {
     clearLocalization(playerTitle);
     title.textContent = song.title;
     get('now-artist').textContent = song.artist;
-    get('now-album').textContent = song.album;
+    if (song.source === 'demo') localize(get('now-album'), 'app.demoTracks');
+    else {
+      clearLocalization(get('now-album'));
+      get('now-album').textContent = song.album;
+    }
     playerTitle.textContent = song.title;
     get('player-artist').textContent = song.artist;
-    setImage(get<HTMLImageElement>('now-cover'), song.cover);
-    setImage(get<HTMLImageElement>('player-cover'), song.cover);
+    setImage(get<HTMLImageElement>('now-cover'), coverFor(song));
+    setImage(get<HTMLImageElement>('player-cover'), coverFor(song));
     this.lyricsPanel.showStatus('lyrics.loading');
     this.syncTime();
     this.syncControls();
@@ -191,19 +315,21 @@ export class Player {
       const result = await this.api.stream(song.source, song.id);
       if (generation !== this.generation) return;
       if (!result.ok) {
+        this.finishLoading();
         this.pending = false;
         if (result.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM' && loginVersion !== this.loginVersion) {
-          this.select(index);
+          this.select(this.index);
           return;
         }
         this.desiredPlaying = false;
-        this.showPlaybackBlock({ song, code: result.code, message: result.message, loginVersion });
+        this.showPlaybackBlock({ song, code: result.code, message: result.message });
         this.syncControls();
         return;
       }
       if (!result.url) throw new Error(t('player.noSource'));
       this.showPlaybackBlock();
       this.showMedia(song.source, result.media);
+      this.watchLoading(25_000);
       this.audio.src = result.url;
       if (this.expectedDurationMs === undefined) {
         this.pending = false;
@@ -211,38 +337,51 @@ export class Player {
       }
     } catch (error) {
       if (generation !== this.generation) return;
+      this.finishLoading();
       this.pending = false;
       this.desiredPlaying = false;
-      if (this.playbackBlock?.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM' && this.playbackBlock.loginVersion !== this.loginVersion) {
-        this.showPlaybackBlock({
-          ...this.playbackBlock, code: 'FULL_STREAM_UNAVAILABLE',
-          message: { key: 'player.signedInNoSource' },
-        });
-      }
-      this.notify(errorMessage(error, t('player.streamFailed')));
+      this.blockPlayback(errorDetail(error) || { key: 'player.streamFailed' });
     }
     if (generation === this.generation) this.syncControls();
   }
 
+  private blockPlayback(message: PlaybackBlock['message']): void {
+    const song = this.current;
+    if (song) this.showPlaybackBlock({ song, code: 'FULL_STREAM_UNAVAILABLE', message });
+  }
+
   private showPlaybackBlock(block?: PlaybackBlock): void {
+    if (!block && document.activeElement?.closest('.playback-actions')) {
+      this.playButton.focus({ preventScroll: true });
+    }
+    const changed = this.playbackBlock !== block;
     this.playbackBlock = block;
+    const retrying = Boolean(block && this.pending);
     const loginRequired = block?.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM';
     for (const prefix of ['', 'library-']) {
       get(prefix + 'playback-status').hidden = !block;
       const status = get(prefix + 'playback-status-text');
-      const detail = block?.message;
+      const detail = retrying ? { key: 'player.retrying' as const } : block?.message;
       if (detail && typeof detail !== 'string') localize(status, detail.key);
       else {
         clearLocalization(status);
         status.textContent = detail ? translateApiMessage(detail, t('player.noSource')) : '';
       }
-      get(prefix + 'playback-login').hidden = !loginRequired;
+      const login = get<HTMLButtonElement>(prefix + 'playback-login');
+      login.hidden = !loginRequired;
+      login.disabled = retrying;
+      const retry = get<HTMLButtonElement>(prefix + 'playback-retry');
+      retry.setAttribute('aria-disabled', String(retrying));
+    }
+    // The compact layouts have no room for the full status bar.
+    if (changed && block && document.documentElement.dataset.windowMode !== 'normal') {
+      this.notify(get('library-playback-status-text').textContent || t('player.noSource'));
     }
   }
 
   private showMedia(source?: SongSource, media?: Extract<StreamResult, { ok: true }>['media']): void {
     get('now-media').hidden = source === undefined;
-    this.currentMedia = { source, providerName: media?.providerName };
+    this.currentMedia = { source, providerName: media?.providerName, pluginId: media?.pluginId };
     this.renderMediaSource();
     const attribution = get('now-attribution');
     message(attribution, media?.attribution);
@@ -269,6 +408,7 @@ export class Player {
   private validateMedia(): void {
     const song = this.current;
     if (!song || !this.audio.currentSrc || this.audio.currentSrc !== this.audio.src) return;
+    if (!this.desiredPlaying || this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.finishLoading();
     const expected = this.expectedDurationMs;
     if (expected === undefined) {
       this.syncDownloadButton();
@@ -278,12 +418,7 @@ export class Player {
     const tolerance = Math.max(2_500, expected * 0.02);
     this.pending = false;
     if (!Number.isFinite(duration) || duration <= 0 || Math.abs(duration - expected) > tolerance) {
-      this.desiredPlaying = false;
-      this.audio.removeAttribute('src');
-      this.audio.load();
-      this.showMedia();
-      this.showPlaybackBlock({ song, code: 'DURATION_MISMATCH', message: { key: 'player.durationMismatch' }, loginVersion: this.loginVersion });
-      this.syncControls();
+      this.stopWithError('player.durationMismatch');
       return;
     }
     this.syncDownloadButton();
@@ -298,7 +433,7 @@ export class Player {
     const generation = this.generation;
     this.downloadGeneration = generation;
     this.syncDownloadButton();
-    localizedMessage(this.downloadStatus, 'player.chooseSaveLocation');
+    localizedMessage(this.downloadStatus, 'player.saving');
     try {
       const result = await this.api.download(token);
       if (generation === this.generation) {
@@ -353,6 +488,7 @@ export class Player {
     if (!this.audio.paused || this.desiredPlaying) {
       this.desiredPlaying = false;
       this.audio.pause();
+      this.finishLoading();
       this.syncControls();
       return;
     }
@@ -361,20 +497,24 @@ export class Player {
   }
 
   private next(): void {
-    if (this.mode === 'shuffle' && this.songs.length > 1) {
-      const next = Math.floor(Math.random() * (this.songs.length - 1));
+    if (this.mode === 'shuffle' && this.entries.length > 1) {
+      const next = Math.floor(Math.random() * (this.entries.length - 1));
       this.select(next >= this.index ? next + 1 : next);
     } else this.select(this.index + 1);
   }
 
   private async play(): Promise<void> {
-    const generation = this.generation;
     this.desiredPlaying = true;
     this.syncControls();
+    if (this.pending) return;
+    const generation = this.generation;
+    const attempt = ++this.playAttempt;
+    if (this.audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) this.watchLoading(25_000);
     try {
       await this.audio.play();
     } catch (error) {
-      if (generation !== this.generation || !this.desiredPlaying) return;
+      if (generation !== this.generation || attempt !== this.playAttempt || !this.desiredPlaying) return;
+      this.finishLoading();
       this.desiredPlaying = false;
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
         this.notify(t('player.playFailed'));
@@ -385,7 +525,7 @@ export class Player {
 
   private seek(time: number): void {
     const duration = this.audio.duration;
-    if (!Number.isFinite(duration) || duration <= 0) return;
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return;
     this.audio.currentTime = Math.min(duration, Math.max(0, time));
     this.syncTime();
   }
@@ -397,12 +537,17 @@ export class Player {
       this.audio.currentTime = this.lyricLoop.start;
     }
     const elapsed = this.elapsed;
-    this.seekInput.disabled = !hasDuration;
-    this.seekInput.max = String(duration || 1);
+    if (this.seekInput.disabled === hasDuration) this.seekInput.disabled = !hasDuration;
+    const max = String(duration || 1);
+    if (this.seekInput.max !== max) this.seekInput.max = max;
     this.seekInput.value = String(elapsed);
     this.seekInput.style.setProperty('--fill', (duration ? Math.min(100, elapsed / duration * 100) : 0) + '%');
-    get('current-time').textContent = formatTime(elapsed);
-    get('duration').textContent = formatTime(duration);
+    const current = formatTime(elapsed);
+    const total = formatTime(duration);
+    if (get('current-time').textContent !== current) get('current-time').textContent = current;
+    if (get('duration').textContent !== total) get('duration').textContent = total;
+    const progress = current + ' / ' + total;
+    if (this.seekInput.getAttribute('aria-valuetext') !== progress) this.seekInput.setAttribute('aria-valuetext', progress);
     this.lyricsPanel.sync(elapsed);
     this.timelineChanged();
   }
@@ -410,14 +555,13 @@ export class Player {
   private syncControls(): void {
     const active = this.desiredPlaying || (!this.audio.paused && !this.audio.ended);
     const label = active ? 'ui.pause' : 'ui.play';
-    this.playButton.disabled = this.songs.length === 0;
+    this.playButton.disabled = this.entries.length === 0;
     this.playButton.dataset.playing = String(active);
-    this.playButton.textContent = active ? 'Ⅱ' : '▶︎';
     localizeAttribute(this.playButton, 'title', label);
     localizeAttribute(this.playButton, 'aria-label', label);
     this.previousButton.disabled = this.index < 0;
-    this.nextButton.disabled = this.index >= this.songs.length - 1 &&
-      (this.mode !== 'shuffle' || this.songs.length < 2);
+    this.nextButton.disabled = this.index >= this.entries.length - 1 &&
+      (this.mode !== 'shuffle' || this.entries.length < 2);
     const mode = get<HTMLButtonElement>('play-mode');
     const modes = { linear: 'player.sequential', shuffle: 'ui.shuffle', repeat: 'player.repeatOne' } as const;
     mode.dataset.mode = this.mode;

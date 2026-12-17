@@ -18,14 +18,13 @@ function label(playlist: Playlist): string {
     type="button"
     class="playlist-select"
     :title="label(playlist)"
-    :aria-label="label(playlist)"
     @click="emit('select', playlist)"
   >
-    <CoverArt class="playlist-art" :url="playlist.cover" symbol="♫" />
+    <CoverArt class="playlist-art" :url="playlist.source === 'demo' ? './demo-morning.webp' : playlist.cover" />
     <span class="track-text">
       <span class="track-title">{{ label(playlist) }}</span>
       <span class="track-subtitle">{{ t(playlist.trackCount === 1 ? 'app.oneTrack' : 'app.trackCount', { count: playlist.trackCount }) }}</span>
     </span>
-    <span class="playlist-arrow" aria-hidden="true">›</span>
+    <span class="playlist-arrow" aria-hidden="true"></span>
   </button>
 </template>

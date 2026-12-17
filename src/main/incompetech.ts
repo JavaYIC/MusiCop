@@ -60,6 +60,7 @@ export class IncompetechProvider {
       durationMs: track.durationMs,
       downloadAllowed: true,
       providerId: 'incompetech',
+      providerKind: 'builtin',
       providerName: 'Incompetech',
       attribution: `“${track.title}” · ${ARTIST} (incompetech.com) · CC BY 4.0`,
       licenseUrl: LICENSE_URL,

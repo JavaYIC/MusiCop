@@ -10,17 +10,18 @@
 </head>
 <body>
   <main class="lyrics-widget" aria-label="桌面歌词" data-i18n-aria-label="lyrics.desktop">
-    <div class="toolbar" aria-label="桌面歌词控制" data-i18n-aria-label="lyrics.desktopControls">
+    <h1 data-i18n="lyrics.desktopTitle">MusiCop · 桌面歌词</h1>
+    <div class="toolbar" role="group" aria-label="桌面歌词控制" data-i18n-aria-label="lyrics.desktopControls">
       <span class="drag-handle" aria-hidden="true"></span>
-      <span class="clock" aria-hidden="true">◷</span>
-      <button type="button" id="offset-minus" title="歌词提前 0.1 秒" aria-label="歌词提前 0.1 秒" data-i18n-aria-label="lyrics.offsetEarlier" data-i18n-title="lyrics.offsetEarlier">−</button>
+      <span class="clock" aria-hidden="true"></span>
+      <button type="button" id="offset-minus" title="歌词提前 0.1 秒" aria-label="歌词提前 0.1 秒" data-i18n-aria-label="lyrics.offsetEarlier" data-i18n-title="lyrics.offsetEarlier"></button>
       <output id="offset" aria-label="桌面歌词时间微调" data-i18n-aria-label="lyrics.offsetLabel" data-i18n="lyrics.zeroSeconds">0.0 秒</output>
-      <button type="button" id="offset-plus" title="歌词延后 0.1 秒" aria-label="歌词延后 0.1 秒" data-i18n-aria-label="lyrics.offsetLater" data-i18n-title="lyrics.offsetLater">+</button>
-      <button type="button" id="offset-reset" title="恢复播放页时间" aria-label="恢复播放页时间" data-i18n-aria-label="lyrics.resetOffset" data-i18n-title="lyrics.resetOffset">↺</button>
-      <button type="button" id="hide-lyrics" title="隐藏桌面歌词" aria-label="隐藏桌面歌词" data-i18n-aria-label="lyrics.closeDesktop" data-i18n-title="lyrics.closeDesktop">×</button>
+      <button type="button" id="offset-plus" title="歌词延后 0.1 秒" aria-label="歌词延后 0.1 秒" data-i18n-aria-label="lyrics.offsetLater" data-i18n-title="lyrics.offsetLater"></button>
+      <button type="button" id="offset-reset" title="恢复播放页时间" aria-label="恢复播放页时间" data-i18n-aria-label="lyrics.resetOffset" data-i18n-title="lyrics.resetOffset"></button>
+      <button type="button" id="hide-lyrics" title="隐藏桌面歌词" aria-label="隐藏桌面歌词" data-i18n-aria-label="lyrics.closeDesktop" data-i18n-title="lyrics.closeDesktop"></button>
     </div>
     <div class="lyric-card" id="lyric-card">
-      <span class="waiting" id="waiting" aria-label="等待歌词" data-i18n-aria-label="lyrics.waiting"><i></i><i></i><i></i></span>
+      <span class="waiting" id="waiting" role="status" aria-label="等待歌词" data-i18n-aria-label="lyrics.waiting"><i></i><i></i><i></i></span>
       <p class="line" id="line" hidden></p>
       <p class="translation" id="translation" hidden></p>
     </div>

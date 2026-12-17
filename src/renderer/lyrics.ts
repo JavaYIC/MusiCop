@@ -2,10 +2,7 @@ import type { Lyrics } from '../shared/contracts.js';
 import { get, localizedMessage, message } from './dom.js';
 import type { MessageKey } from './i18n.js';
 
-interface TimedLine {
-  time: number;
-  text: string;
-}
+import { alignLyrics, readLrc } from '../shared/lyrics.js';
 
 export interface DisplayLyric {
   text: string;
@@ -14,32 +11,6 @@ export interface DisplayLyric {
 }
 
 const emptyLine: DisplayLyric = { text: '', translation: '', pronunciation: '' };
-const offsetPattern = /^\[offset\s*:\s*([+-]?\d+)\]$/im;
-const metadataPattern = /^\[[a-z]+:[^\]]*\]\s*$/i;
-
-function readLrc(lrc: string): { timed: TimedLine[]; plain: string[] } {
-  const lines = lrc.split(/\r?\n/);
-  const offset = Number(lrc.match(offsetPattern)?.[1] ?? 0) / 1000;
-  const timed: TimedLine[] = [];
-  const plain: string[] = [];
-  for (const value of lines) {
-    const line = value.trim();
-    if (!line || metadataPattern.test(line)) continue;
-    const pattern = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
-    const stamps = [...line.matchAll(pattern)];
-    const text = line.replace(pattern, '').trim();
-    if (!stamps.length) {
-      if (text) plain.push(text);
-      continue;
-    }
-    for (const stamp of stamps) {
-      const fraction = stamp[3] ? Number(`0.${stamp[3]}`) : 0;
-      const time = Math.max(0, Number(stamp[1]) * 60 + Number(stamp[2]) + fraction + offset);
-      timed.push({ time, text });
-    }
-  }
-  return { timed: timed.sort((a, b) => a.time - b.time), plain };
-}
 
 export class LyricsPanel {
   private readonly status = get('lyrics-message');
@@ -56,6 +27,16 @@ export class LyricsPanel {
     private readonly seek: (time: number) => void,
     private readonly repeatLine: (range?: { start: number; end: number }) => void,
   ) {
+    this.updateToggles();
+    this.scroll.addEventListener('keydown', event => {
+      if (!(event.target instanceof HTMLButtonElement)) return;
+      const offset = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+      if (!offset) return;
+      event.preventDefault();
+      let next = this.elements.indexOf(event.target) + offset;
+      while (this.elements[next]?.matches(':disabled')) next += offset;
+      this.elements[next]?.focus();
+    });
     get('lyric-translation-toggle').addEventListener('click', () => {
       this.translated = !this.translated;
       this.updateToggles();
@@ -93,8 +74,8 @@ export class LyricsPanel {
     this.times = timed.map((line) => line.time);
     this.active = -1;
     this.looping = -1;
-    const closestTranslation = this.align(primary.timed.length ? translation.timed : []);
-    const closestPronunciation = this.align(pronunciation.timed);
+    const closestTranslation = alignLyrics(primary.timed.length ? translation.timed : []);
+    const closestPronunciation = alignLyrics(pronunciation.timed);
     this.lines = timed.length ? timed.map((line) => ({
       text: line.text,
       translation: closestTranslation(line.time),
@@ -105,7 +86,10 @@ export class LyricsPanel {
     }));
     this.elements = this.lines.map((line, index) => this.makeLine(line, index, this.times[index]));
 
-    this.scroll.replaceChildren(...this.elements);
+    const fragment = document.createDocumentFragment();
+    for (const element of this.elements) fragment.append(element);
+    this.scroll.replaceChildren(fragment);
+    this.scroll.querySelector('button:enabled')?.setAttribute('tabindex', '0');
     message(this.status);
     this.scroll.hidden = false;
     this.scroll.scrollTop = 0;
@@ -114,7 +98,7 @@ export class LyricsPanel {
   }
 
   activeAt(time: number): DisplayLyric {
-    return this.lines[this.indexAt(time)] ?? this.lines.find(line => !this.times.length && line.text) ?? emptyLine;
+    return this.lines[this.times.length ? this.indexAt(time) : 0] ?? emptyLine;
   }
 
   private indexAt(time: number): number {
@@ -138,18 +122,11 @@ export class LyricsPanel {
     const line = this.elements[index];
     line?.classList.add('active');
     line?.setAttribute('aria-current', 'true');
-    this.centerActive();
-  }
-
-  private align(lines: TimedLine[]): (time: number) => string {
-    let index = 0;
-    return (time) => {
-      while (lines[index + 1] && Math.abs(lines[index + 1].time - time) < Math.abs(lines[index].time - time)) {
-        index += 1;
-      }
-      const match = lines[index];
-      return match && Math.abs(match.time - time) <= 0.25 ? match.text : '';
-    };
+    if (line instanceof HTMLButtonElement && !line.disabled) {
+      this.scroll.querySelector('button[tabindex="0"]')?.setAttribute('tabindex', '-1');
+      line.tabIndex = 0;
+    }
+    if (!this.scroll.querySelector('button:focus-visible')) this.centerActive();
   }
 
   private updateToggles(): void {
@@ -169,6 +146,7 @@ export class LyricsPanel {
     line.textContent = entry.text || '\u00a0';
     if (line instanceof HTMLButtonElement && time !== undefined) {
       line.type = 'button';
+      line.tabIndex = index === 0 ? 0 : -1;
       if (entry.text) line.addEventListener('click', (event) => {
         const end = this.times[index + 1] ?? Number.POSITIVE_INFINITY;
         this.elements[this.looping]?.classList.remove('looping');

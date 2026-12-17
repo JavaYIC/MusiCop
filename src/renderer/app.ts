@@ -1,15 +1,19 @@
 import { computed, createApp, h, nextTick, shallowRef, type VNode } from 'vue';
-import type { Account, DesktopCommand, DesktopOffsetChange, LibraryEntry, Playlist, PluginInfo, RendererMusicApi, Song } from '../shared/contracts.js';
+import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
 import { AppearanceController } from './appearance.js';
+import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
 import SidebarPlaylists from './components/SidebarPlaylists.vue';
-import TrackList from './components/TrackList.vue';
-import { errorDetail, formatTime, get, message, setImage } from './dom.js';
+import { trackLists } from './track-list.js';
+import { PlaylistCache } from './playlist-cache.js';
+import { bindSearch } from './search-history.js';
+import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
 import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { Library, songKey } from './library.js';
 import { Login } from './login.js';
 import { Player } from './player.js';
+import { flushSaves, SaveQueue } from './save-queue.js';
 import { mountUpdater } from './update.js';
 
 declare global {
@@ -28,7 +32,7 @@ type Route =
 const api = window.music;
 const root = document.documentElement;
 const searchInput = get<HTMLInputElement>('search-input');
-const searchHistory = get('search-history');
+const playSamples = get<HTMLButtonElement>('play-samples');
 const playlistFilter = get<HTMLInputElement>('playlist-filter');
 const playlistTracks = get('playlist-tracks');
 const refreshButton = get<HTMLButtonElement>('refresh-playlists');
@@ -37,13 +41,12 @@ const shufflePlaylist = get<HTMLButtonElement>('playlist-shuffle');
 const locateButton = get<HTMLButtonElement>('playlist-locate');
 const playlistPin = get<HTMLButtonElement>('playlist-pin');
 const queueDialog = get<HTMLDialogElement>('queue-dialog');
-const actionDialog = get<HTMLDialogElement>('action-dialog');
-const actionBody = get('action-body');
+const actions = shallowRef<InstanceType<typeof PlaylistActions>>();
 const installButton = get<HTMLButtonElement>('install-plugin');
 const routes: Route[] = [{ view: 'home' }];
 const viewIds = ['search', 'playlists', 'collection', 'recent', 'plugins'] as const;
-const trackCache = new Map<string, Song[]>();
-const apiMessages = new Map<string, { raw: string; error: boolean; prefix?: MessageKey }>();
+const trackCache = new PlaylistCache();
+const apiMessages = new Map<string, { raw: string; error: boolean }>();
 let elapsedRoute = 0;
 let routeIndex = 0;
 let route: Route = routes[0];
@@ -51,22 +54,56 @@ const playlistList = shallowRef<readonly Playlist[]>([]);
 const pluginList = shallowRef<readonly PluginInfo[]>([]);
 let detailEntries: LibraryEntry[] = [];
 let homeSongs: Song[] | undefined;
-let account: Account | null = null;
 let pluginBusy = false;
 let noticeTimer: number | undefined;
-let locateTimer: number | undefined;
+let visibleTracks: LibraryEntry[] = [];
+let detailDuration = 0;
+let locatedIndex = -1;
+let pluginRequest = 0;
 let lastPlayed = '';
 let desktopSnapshot = '';
-let menuTarget: HTMLElement | undefined;
 
 const state = await api.uiState();
+const storageBanner = get('storage-warning');
+const storageRetry = get<HTMLButtonElement>('retry-storage');
+const failedSaves = new Set<string>();
+let changedWhileReadOnly = false;
+function storageChanged(section: string, failed: boolean): void {
+  if (failed) failedSaves.add(section);
+  else failedSaves.delete(section);
+  storageBanner.hidden = !failedSaves.size;
+  if (failedSaves.size) localize(get('storage-message'), 'app.unsaved');
+  else notify(t('app.saved'));
+}
+const appearanceWrites = new SaveQueue<UiAppearance>(value => api.saveAppearance(value),
+  failed => storageChanged('appearance', failed));
+const libraryWrites = new SaveQueue<UserLibrary>(value => api.saveLibrary(value),
+  failed => storageChanged('library', failed));
+async function flushChanges(): Promise<boolean> {
+  const saved = await flushSaves(appearanceWrites, libraryWrites);
+  return saved && !changedWhileReadOnly;
+}
+api.onBeforeClose?.(flushChanges);
+storageRetry.addEventListener('click', async () => {
+  storageRetry.disabled = true;
+  try { await flushChanges(); }
+  finally { storageRetry.disabled = false; }
+});
 const appearances = new AppearanceController(state.appearance, (appearance) => {
-  void api.saveAppearance(appearance).catch(() => notify(t('app.saveAppearanceFailed')));
+  if (state.storageStatus === 'unavailable') changedWhileReadOnly = true;
+  else appearanceWrites.submit(appearance);
   publishTimeline();
 });
 const language = shallowRef(getLanguage());
-const library = new Library(api, libraryChanged, () => notify(t('app.saveLibraryFailed')));
-library.value = state.library;
+if (state.storageStatus === 'unavailable') {
+  storageBanner.hidden = false;
+  storageRetry.hidden = true;
+  localize(get('storage-message'), 'app.storageUnavailable');
+} else if (state.storageStatus === 'recovered') notify(t('app.storageRecovered'));
+const library = new Library(state.library, value => {
+  if (state.storageStatus === 'unavailable') changedWhileReadOnly = true;
+  else libraryWrites.submit(value);
+}, libraryChanged, () => notify(t('app.limitReached')));
 const likedEntries = shallowRef(library.value.liked);
 const likedKeys = computed(() => new Set(likedEntries.value.map(({ song }) => songKey(song))));
 const playhead = shallowRef<{ key?: string; index: number }>({ index: -1 });
@@ -75,15 +112,38 @@ const pinnedPlaylists = shallowRef(library.value.pinned);
 const activeLocalPlaylist = shallowRef<string>();
 const activePinnedPlaylist = shallowRef<string>();
 const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
+const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';
+const fromAccount = () => login.connected && remote(route);
 const login = new Login(api, () => {
-  void updateAccount();
+  if (!login.connected) player.signOut();
   playlistList.value = [];
-  for (const key of trackCache.keys()) if (key.startsWith('netease:')) trackCache.delete(key);
-  if (route.view === 'remote' && route.playlist.source === 'netease') navigate({ view: 'playlists' });
-  else if (route.view === 'playlists') renderRoute();
+  trackCache.clear();
+  if (remote(route)) {
+    route = routes[routeIndex] = { view: 'playlists' };
+  }
+  pruneHistory(remote);
+  if (route.view === 'playlists') renderRoute();
+  else updateNavigation();
 }, notify, () => player.retryAfterLogin());
 
+const searchHistory = bindSearch(library, query => navigate({ view: 'search', query }));
+const mountTrackList = trackLists({
+  current: () => playhead.value,
+  liked: () => likedKeys.value,
+  language: () => language.value,
+  select: (index, entries, queue) => {
+    if (queue) player.select(index);
+    else player.playFrom(entries.map(({ song }) => song), index, fromAccount());
+  },
+  favorite: song => library.toggleLiked(song),
+  enqueue: song => player.enqueue(song, fromAccount()),
+  options: (song, trigger) => actions.value?.open({
+    kind: 'track', song, listId: route.view === 'local' ? route.id : undefined,
+  }, trigger),
+  remove: index => player.removeAt(index),
+});
 const searchRows = mountTrackList('search-results');
+const homeRecentRows = mountTrackList('home-recent-results');
 const playlistRows = mountTrackList('playlist-tracks');
 const favoriteRows = mountTrackList('collection-results');
 const recentRows = mountTrackList('recent-results');
@@ -98,7 +158,7 @@ mountView('plugins-results', () => h(PluginList, {
   language: language.value,
   onUninstall: uninstallPlugin,
 }));
-mountView('sidebar-local-playlists', () => h(SidebarPlaylists, {
+for (const id of ['sidebar-local-playlists', 'catalog-local']) mountView(id, () => h(SidebarPlaylists, {
   items: localPlaylists.value,
   activeId: activeLocalPlaylist.value,
   kind: 'lists',
@@ -120,35 +180,6 @@ function mountView(id: string, render: () => VNode): void {
   createApp({ render }).mount(get(id));
 }
 
-function mountTrackList(id: string, queue = false) {
-  const content = shallowRef<{ entries: readonly LibraryEntry[]; limit: number }>({ entries: [], limit: 100 });
-  const host = get(id);
-  const select = (index: number) => {
-    if (queue) player.select(index);
-    else player.playFrom(content.value.entries.map(({ song }) => song), index);
-  };
-  const favorite = (song: Song) => { library.toggleLiked(song); };
-  const enqueue = (song: Song) => player.enqueue(song);
-  const more = () => { content.value = { ...content.value, limit: content.value.limit + 100 }; };
-  mountView(id, () => h(TrackList, {
-    entries: content.value.entries,
-    limit: content.value.limit,
-    currentKey: playhead.value.key,
-    currentIndex: queue ? playhead.value.index : -1,
-    likedKeys: likedKeys.value,
-    language: language.value,
-    queue,
-    onSelect: select,
-    onFavorite: favorite,
-    onEnqueue: enqueue,
-    onMore: more,
-  }));
-  return (entries: readonly LibraryEntry[], dates = false, limit = 100) => {
-    host.dataset.dates = String(dates);
-    content.value = { entries, limit };
-  };
-}
-
 function notify(text: string): void {
   window.clearTimeout(noticeTimer);
   message(get('notice'), text);
@@ -158,6 +189,8 @@ function notify(text: string): void {
 function showText(id: string, key?: MessageKey, error = false): void {
   apiMessages.delete(id);
   const element = get(id);
+  element.classList.toggle('empty-state', !!key && ['app.searchEmpty', 'app.noDemoTracks', 'app.collectionEmpty',
+    'app.recentEmpty', 'app.queueEmpty', 'app.playlistEmpty', 'app.noPlugins', 'app.noPlaylistMatches'].includes(key));
   if (key) {
     localize(element, key);
     element.hidden = false;
@@ -168,11 +201,12 @@ function showText(id: string, key?: MessageKey, error = false): void {
   }
 }
 
-function showApiText(id: string, raw: string, error: boolean, prefix?: MessageKey): void {
-  apiMessages.set(id, { raw, error, prefix });
+function showApiText(id: string, raw: string, error: boolean): void {
+  apiMessages.set(id, { raw, error });
   const element = get(id);
+  element.classList.remove('empty-state');
   clearLocalization(element);
-  message(element, [prefix ? t(prefix) : '', translateApiMessage(raw)].filter(Boolean).join(' '), error);
+  message(element, translateApiMessage(raw), error);
 }
 
 function showApiError(id: string, error: unknown, fallback: MessageKey): void {
@@ -186,8 +220,12 @@ function asEntries(songs: readonly Song[]): LibraryEntry[] {
 }
 
 function fireWindow(command: DesktopCommand): void {
+  const previous = root.dataset.windowMode;
   if (['normal', 'classic', 'strip', 'cover', 'wide'].includes(command)) root.dataset.windowMode = command;
-  void api.desktopCommand(command).catch(() => notify(t('app.windowFailed')));
+  void api.desktopCommand(command).catch(() => {
+    if (root.dataset.windowMode === command) root.dataset.windowMode = previous;
+    notify(t('app.windowFailed'));
+  });
 }
 
 function openMini(): void {
@@ -196,33 +234,40 @@ function openMini(): void {
 }
 
 function toggleNow(open: boolean): void {
+  if (open && root.dataset.windowMode !== 'normal') fireWindow('normal');
+  get('now-title').setAttribute('aria-level', open ? '1' : '2');
   root.dataset.presentation = open ? 'now' : 'library';
-  if (open) requestAnimationFrame(() => player.centerLyrics());
+  if (open) {
+    get('close-now').focus({ preventScroll: true });
+    requestAnimationFrame(() => player.centerLyrics());
+  }
   publishTimeline();
 }
 
 function publishTimeline(): void {
   const song = player.current;
-  root.dataset.playbackActive = String(player.isPlaying);
+  const playing = player.isPlaying;
+  if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
+  const settings = appearances.current;
   const line = player.lyricAt();
   const inline = get('inline-lyric');
-  const showInline = Boolean(song && line.text && appearances.value.inlineLyrics);
+  const showInline = Boolean(song && line.text && settings.inlineLyrics);
   if (inline.textContent !== line.text) inline.textContent = line.text;
   inline.hidden = !showInline;
-  if (song && player.isPlaying && songKey(song) !== lastPlayed) {
+  if (song && playing && songKey(song) !== lastPlayed) {
     lastPlayed = songKey(song);
     library.play(song);
   }
 
-  const offsetMs = appearances.value.desktopOffsetMs;
-  const desktopLine = player.lyricAt(offsetMs);
+  const offsetMs = settings.desktopOffsetMs;
+  const desktopLine = offsetMs === 0 ? line : player.lyricAt(offsetMs);
   const snapshot = {
     title: song?.title ?? '',
     line: desktopLine.text,
     translation: desktopLine.translation,
     offsetMs,
     theme: appearances.theme,
-    accent: appearances.value.accent,
+    accent: root.style.getPropertyValue('--accent') || settings.accent,
     language: getLanguage(),
   };
   const value = JSON.stringify(snapshot);
@@ -232,12 +277,14 @@ function publishTimeline(): void {
   }
 }
 
-function trackChanged(): void {
-  lastPlayed = '';
+function trackChanged(keepHistory = false): void {
+  if (!keepHistory) lastPlayed = '';
   const song = player.current;
-  appearances.setArtwork(song?.cover);
+  appearances.setArtwork(coverFor(song));
+  root.dataset.hasTrack = String(Boolean(song));
   playhead.value = { key: song ? songKey(song) : undefined, index: player.currentIndex };
   updateFavorite();
+  updateLocator();
   publishTimeline();
 }
 
@@ -253,27 +300,14 @@ function updateFavorite(): void {
   get<HTMLButtonElement>('main-add-playlist').disabled = !song;
 }
 
-function actionButton(label: string, css: string, invoke: () => void): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = css;
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.addEventListener('click', invoke);
-  return button;
-}
-
-function translatedAction(key: MessageKey, css: string, invoke: () => void, textKey = key): HTMLButtonElement {
-  const button = actionButton(t(key), css, invoke);
-  localize(button, textKey);
-  localizeAttribute(button, 'title', key);
-  localizeAttribute(button, 'aria-label', key);
-  return button;
-}
-
 function renderQueue(): void {
-  showText('queue-message', player.queue.length ? undefined : 'app.queueEmpty');
-  queueRows(asEntries(player.queue));
+  if (!queueDialog.open) return;
+  const count = player.queue.length;
+  showText('queue-message', count ? undefined : 'app.queueEmpty');
+  const label = get('queue-count');
+  label.hidden = !count;
+  localize(label, count === 1 ? 'app.oneTrack' : 'app.trackCount', { count });
+  queueRows(player.queue.slice(), false, player.currentIndex, true);
 }
 
 function updateNavigation(): void {
@@ -296,7 +330,8 @@ function updateNavigation(): void {
 function navigate(next: Route): void {
   if (JSON.stringify(route) !== JSON.stringify(next)) {
     routes.splice(routeIndex + 1, routes.length, next);
-    routeIndex += 1;
+    if (routes.length > 100) routes.shift();
+    routeIndex = routes.length - 1;
   }
   route = next;
   renderRoute();
@@ -310,12 +345,40 @@ function stepRoute(delta: number): void {
   renderRoute();
 }
 
+function pruneHistory(remove: (entry: Route) => boolean): void {
+  for (let index = routes.length - 1; index >= 0; index--) {
+    if (index === routeIndex || !remove(routes[index])) continue;
+    routes.splice(index, 1);
+    if (index < routeIndex) routeIndex--;
+  }
+}
+
 function renderRoute(): void {
   const ticket = ++elapsedRoute;
   toggleNow(false);
   updateNavigation();
   renderSidebar();
+  get('search-retry').hidden = true;
+  get('playlist-detail-retry').hidden = true;
+  get('search-results').removeAttribute('aria-busy');
+  playlistTracks.removeAttribute('aria-busy');
   get('search-view').parentElement?.scrollTo(0, 0);
+  if (route.view !== 'remote' && route.view !== 'local' && !get('playlist-detail').hidden) {
+    // Release the previous list's rows and metadata, including private tracks
+    // when leaving an account playlist. A return visit reuses the bounded cache.
+    get('playlist-detail').hidden = true;
+    detailEntries = visibleTracks = [];
+    detailDuration = 0;
+    locatedIndex = -1;
+    playlistRows([]);
+    const title = get('playlist-title');
+    clearLocalization(title);
+    clearLocalization(title, 'title');
+    title.textContent = title.title = title.dataset.creator = '';
+    get('playlist-meta').textContent = '';
+    setImage(get<HTMLImageElement>('playlist-art'));
+    playlistFilter.value = '';
+  }
   if (route.view === 'home') void showHome(ticket);
   if (route.view === 'search') void runSearch(route.query, ticket);
   if (route.view === 'playlists') void listPlaylists(ticket);
@@ -323,11 +386,12 @@ function renderRoute(): void {
   if (route.view === 'local') showLocal(route.id);
   if (route.view === 'collection' || route.view === 'recent') renderPersonal(route.view);
   if (route.view === 'plugins') void listPlugins();
-  hideSearchHistory();
+  searchHistory.close();
 }
 
 function renderSidebar(): void {
   localPlaylists.value = library.value.lists;
+  get('no-local-lists').hidden = localPlaylists.value.length > 0;
   pinnedPlaylists.value = library.value.pinned;
   activeLocalPlaylist.value = route.view === 'local' ? route.id : undefined;
   activePinnedPlaylist.value = route.view === 'remote' ? route.playlist.id : undefined;
@@ -335,14 +399,26 @@ function renderSidebar(): void {
 }
 
 function readResults(songs: Song[]): void {
+  playSamples.hidden = route.view !== 'home' || !songs.length;
   searchRows(asEntries(songs));
+}
+
+function updateHomeRecent(): void {
+  const recent = library.value.recent;
+  get('home-recent').hidden = route.view !== 'home' || !recent.length;
+  if (route.view === 'home') homeRecentRows(recent.slice(0, 5));
 }
 
 async function showHome(ticket: number): Promise<void> {
   searchInput.value = '';
+  get('search-view').dataset.home = 'true';
+  updateHomeRecent();
   localize(get('search-heading'), 'app.demoTracks');
   get('show-sample').hidden = true;
   if (homeSongs) { readResults(homeSongs); showText('search-message', homeSongs.length ? undefined : 'app.noDemoTracks'); return; }
+  readResults([]);
+  showText('search-message', 'app.tracksLoading');
+  get('search-results').setAttribute('aria-busy', 'true');
   try {
     const songs = await api.playlistTracks('demo', 'offline');
     homeSongs = songs;
@@ -350,25 +426,38 @@ async function showHome(ticket: number): Promise<void> {
     readResults(songs);
     showText('search-message', songs.length ? undefined : 'app.noDemoTracks');
   } catch (error) {
-    if (ticket === elapsedRoute) showApiError('search-message', error, 'app.loadDemoFailed');
+    if (ticket !== elapsedRoute) return;
+    showApiError('search-message', error, 'app.loadDemoFailed');
+    get('search-retry').hidden = false;
+  } finally {
+    if (ticket === elapsedRoute) get('search-results').removeAttribute('aria-busy');
   }
 }
 
 async function runSearch(query: string, ticket: number): Promise<void> {
   searchInput.value = query;
+  get('search-view').dataset.home = 'false';
+  get('home-recent').hidden = true;
   localize(get('search-heading'), 'app.searchResults');
   get('show-sample').hidden = false;
   readResults([]);
   showText('search-message', 'app.searching');
+  get('search-results').setAttribute('aria-busy', 'true');
   try {
     const result = await api.search(query);
     if (ticket !== elapsedRoute) return;
     readResults(result.songs);
     const empty = result.songs.length ? undefined : 'app.searchEmpty';
-    if (result.onlineNotice) showApiText('search-message', result.onlineNotice, false, empty);
-    else showText('search-message', empty);
+    if (result.onlineNotice) {
+      showApiText('search-message', result.onlineNotice, !result.songs.length);
+      get('search-retry').hidden = false;
+    } else showText('search-message', empty);
   } catch (error) {
-    if (ticket === elapsedRoute) showApiError('search-message', error, 'app.searchFailed');
+    if (ticket !== elapsedRoute) return;
+    showApiError('search-message', error, 'app.searchFailed');
+    get('search-retry').hidden = false;
+  } finally {
+    if (ticket === elapsedRoute) get('search-results').removeAttribute('aria-busy');
   }
 }
 
@@ -378,17 +467,25 @@ async function listPlaylists(ticket: number): Promise<void> {
   get('playlist-login').hidden = login.connected;
   refreshButton.hidden = !login.connected;
   refreshButton.disabled = true;
+  get('playlist-results').setAttribute('aria-busy', 'true');
   showText('playlist-message', playlistList.value.length ? undefined : 'app.playlistsLoading');
   try {
     const { items, onlineNotice } = await api.playlists();
     if (ticket !== elapsedRoute) return;
     playlistList.value = items;
-    if (onlineNotice) showApiText('playlist-message', onlineNotice, true);
-    else showText('playlist-message', login.connected ? undefined : 'app.playlistsLoginPrompt');
+    if (onlineNotice) {
+      refreshButton.hidden = false;
+      showApiText('playlist-message', onlineNotice, true);
+    } else showText('playlist-message', login.connected ? undefined : 'app.playlistsLoginPrompt');
   } catch (error) {
-    if (ticket === elapsedRoute) showApiError('playlist-message', error, 'app.playlistsFailed');
+    if (ticket !== elapsedRoute) return;
+    showApiError('playlist-message', error, 'app.playlistsFailed');
+    refreshButton.hidden = false;
   } finally {
-    if (ticket === elapsedRoute) refreshButton.disabled = false;
+    if (ticket === elapsedRoute) {
+      refreshButton.disabled = false;
+      get('playlist-results').removeAttribute('aria-busy');
+    }
   }
 }
 
@@ -397,57 +494,73 @@ function setPlaylistHeader(name: string, cover?: string, creator?: string, demo 
   get('playlist-detail').hidden = false;
   refreshButton.hidden = true;
   const title = get('playlist-title');
-  if (demo) localize(title, 'app.demoTracks');
-  else {
+  if (demo) {
+    localize(title, 'app.demoTracks');
+    localizeAttribute(title, 'title', 'app.demoTracks');
+  } else {
     clearLocalization(title);
-    title.textContent = name;
+    clearLocalization(title, 'title');
+    title.textContent = title.title = name;
   }
   title.dataset.creator = creator ?? '';
   setImage(get<HTMLImageElement>('playlist-art'), cover);
   playlistFilter.value = '';
-  detailEntries = [];
-  renderDetail();
+  setDetail([]);
 }
 
 async function showRemote(playlist: Playlist, ticket: number): Promise<void> {
   const demo = playlist.source === 'demo' && playlist.id === 'offline';
-  setPlaylistHeader(playlist.name, playlist.cover, playlist.creator ?? (demo ? 'MusiCop' : undefined), demo);
+  setPlaylistHeader(playlist.name, demo ? './demo-morning.webp' : playlist.cover, playlist.creator ?? (demo ? 'MusiCop' : undefined), demo);
   playlistPin.hidden = playlist.source !== 'netease';
   updatePin();
   const key = playlist.source + ':' + playlist.id;
   const cached = trackCache.get(key);
-  if (cached) { detailEntries = asEntries(cached); renderDetail(); }
+  playlistTracks.setAttribute('aria-busy', 'true');
+  if (cached) setDetail(asEntries(cached));
   else showText('playlist-detail-message', 'app.tracksLoading');
   try {
-    const tracks = await api.playlistTracks(playlist.source, playlist.id);
-    if (trackCache.size >= 40) trackCache.delete(trackCache.keys().next().value!);
-    trackCache.set(key, tracks);
+    const tracks = demo && homeSongs ? homeSongs :
+      await trackCache.read(key, () => api.playlistTracks(playlist.source, playlist.id));
     if (elapsedRoute !== ticket) return;
-    detailEntries = asEntries(tracks);
-    renderDetail();
+    trackCache.set(key, tracks);
+    setDetail(asEntries(tracks), Boolean(cached));
   } catch (error) {
-    if (elapsedRoute === ticket) showApiError('playlist-detail-message', error, 'app.playlistFailed');
+    if (elapsedRoute !== ticket) return;
+    showApiError('playlist-detail-message', error, 'app.playlistFailed');
+    get('playlist-detail-retry').hidden = false;
+  } finally {
+    if (elapsedRoute === ticket) playlistTracks.removeAttribute('aria-busy');
   }
 }
 
 function showLocal(id: string): void {
   const list = library.playlist(id);
-  if (!list) { navigate({ view: 'playlists' }); return; }
-  setPlaylistHeader(list.name, list.entries[0]?.song.cover);
+  if (!list) {
+    route = routes[routeIndex] = { view: 'playlists' };
+    renderRoute();
+    return;
+  }
+  setPlaylistHeader(list.name, coverFor(list.entries[0]?.song));
   playlistPin.hidden = false;
   localizeAttribute(playlistPin, 'title', 'app.managePlaylist');
   localizeAttribute(playlistPin, 'aria-label', 'app.managePlaylist');
   clearLocalization(playlistPin);
-  playlistPin.textContent = '⋯';
+  playlistPin.textContent = '';
   playlistPin.removeAttribute('aria-pressed');
-  detailEntries = list.entries;
-  renderDetail();
+  setDetail(list.entries);
 }
 
-function renderPersonal(view: 'collection' | 'recent'): void {
+function renderPersonal(view: 'collection' | 'recent', preserve = false): void {
   const entries = view === 'collection' ? library.value.liked : library.value.recent;
   showText(view + '-message', entries.length ? undefined : view === 'collection' ? 'app.collectionEmpty' : 'app.recentEmpty');
-  (view === 'collection' ? favoriteRows : recentRows)(entries, true);
+  (view === 'collection' ? favoriteRows : recentRows)(entries, true, -1, preserve);
+}
+
+function setDetail(entries: LibraryEntry[], preserve = false): void {
+  detailEntries = entries;
+  detailDuration = entries.reduce((sum, entry) => sum + entry.song.durationMs, 0);
+  updatePlaylistMeta();
+  renderDetail(preserve);
 }
 
 function filtered(): LibraryEntry[] {
@@ -457,16 +570,17 @@ function filtered(): LibraryEntry[] {
 }
 
 function updatePlaylistMeta(): void {
-  const duration = detailEntries.reduce((sum, entry) => sum + entry.song.durationMs, 0);
+  const duration = detailDuration;
   const creator = route.view === 'local' ? t('app.ownPlaylist') : get('playlist-title').dataset.creator;
   const count = t(detailEntries.length === 1 ? 'app.oneTrack' : 'app.trackCount', { count: detailEntries.length });
   get('playlist-meta').textContent = [creator, count, duration ? formatTime(duration / 1000) : '']
     .filter(Boolean).join(language.value.startsWith('en') ? ', ' : '，');
 }
 
-function renderDetail(limit?: number): void {
-  const visible = filtered();
-  updatePlaylistMeta();
+function renderDetail(preserve = false): void {
+  const visible = visibleTracks = filtered();
+  updateLocator();
+  playlistFilter.disabled = !detailEntries.length;
   playPlaylist.disabled = !visible.length;
   shufflePlaylist.disabled = !visible.length;
   playPlaylist.hidden = detailEntries.length === 0;
@@ -475,7 +589,7 @@ function renderDetail(limit?: number): void {
   get('playlist-headers').dataset.dates = String(route.view === 'local');
   showText('playlist-detail-message', visible.length ? undefined :
     playlistFilter.value.trim() ? 'app.noPlaylistMatches' : 'app.playlistEmpty');
-  playlistRows(visible, route.view === 'local', limit);
+  playlistRows(visible, route.view === 'local', -1, preserve);
 }
 
 function updatePin(): void {
@@ -487,7 +601,7 @@ function updatePin(): void {
   localizeAttribute(playlistPin, 'title', label);
   localizeAttribute(playlistPin, 'aria-label', label);
   clearLocalization(playlistPin);
-  playlistPin.textContent = saved ? '★' : '☆';
+  playlistPin.textContent = '';
 }
 
 function libraryChanged(): void {
@@ -495,178 +609,137 @@ function libraryChanged(): void {
   renderSidebar();
   updateNavigation();
   updateFavorite();
-  if (route.view === 'collection' || route.view === 'recent') renderPersonal(route.view);
+  if (route.view === 'home') updateHomeRecent();
+  if (route.view === 'collection' || route.view === 'recent') renderPersonal(route.view, true);
   if (route.view === 'remote') updatePin();
-}
-
-function updateHistoryMenu(): void {
-  searchHistory.replaceChildren();
-  if (!library.value.searchHistory.length) return;
-  const heading = document.createElement('p');
-  localize(heading, 'app.recentSearches');
-  searchHistory.append(heading);
-  for (const query of library.value.searchHistory) {
-    const item = actionButton(query, 'search-history-item', () => submitSearch(query));
-    item.textContent = query;
-    searchHistory.append(item);
-  }
-  searchHistory.hidden = false;
-}
-
-function hideSearchHistory(): void { searchHistory.hidden = true; }
-
-function submitSearch(input: string): void {
-  const query = input.trim();
-  if (!query) return;
-  library.rememberSearch(query);
-  navigate({ view: 'search', query });
-  searchInput.blur();
-}
-
-function dialogOpen(title: MessageKey, contents: HTMLElement[], trigger?: HTMLElement): void {
-  menuTarget = trigger;
-  localize(get('action-heading'), title);
-  actionBody.replaceChildren(...contents);
-  if (!actionDialog.open) actionDialog.showModal();
-}
-
-function playlistName(song?: Song, existing?: string): void {
-  const list = existing ? library.playlist(existing) : undefined;
-  const form = document.createElement('form');
-  form.className = 'action-form';
-  const label = document.createElement('label');
-  localize(label, 'app.playlistName');
-  const input = document.createElement('input');
-  input.id = 'new-list-name';
-  input.required = true;
-  input.maxLength = 48;
-  input.value = list?.name ?? '';
-  label.htmlFor = input.id;
-  const submit = document.createElement('button');
-  submit.type = 'submit';
-  submit.className = 'primary-button';
-  localize(submit, list ? 'app.save' : 'app.create');
-  form.append(label, input, submit);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const name = input.value.trim();
-    if (!name) return;
-    actionDialog.close();
-    if (list) { library.rename(list.id, name); showLocal(list.id); }
-    else {
-      const id = library.create(name, song);
-      if (!song) navigate({ view: 'local', id });
-      else notify(t('app.addedToPlaylist', { name }));
+  if (route.view === 'local') {
+    const list = library.playlist(route.id);
+    if (list && detailEntries !== list.entries) {
+      setImage(get<HTMLImageElement>('playlist-art'), coverFor(list.entries[0]?.song));
+      setDetail(list.entries, true);
     }
-  });
-  dialogOpen(list ? 'app.renamePlaylist' : 'app.newPlaylist', [form], document.activeElement as HTMLElement | undefined);
-  input.focus();
+  }
 }
 
-function addToPlaylist(): void {
-  const song = player.current;
-  if (!song) return;
-  const buttons = library.value.lists.map(list => {
-    const item = actionButton(list.name, 'action-choice', () => {
-      actionDialog.close();
-      notify(library.add(list.id, song) ? t('app.addedToPlaylist', { name: list.name }) : t('app.playlistAlreadyContains'));
-    });
-    item.textContent = list.name;
-    return item;
-  });
-  const create = translatedAction('app.newPlaylist', 'action-choice', () => playlistName(song), 'app.createPlaylistChoice');
-  dialogOpen('app.addToPlaylist', [...buttons, create], get('main-add-playlist'));
-}
-
-function managePlaylist(id: string): void {
-  const rename = translatedAction('app.renamePlaylist', 'action-choice', () => playlistName(undefined, id));
-  const remove = translatedAction('app.removePlaylist', 'action-choice action-danger', () => {
-    const list = library.playlist(id);
-    if (!list || !window.confirm(t('app.confirmRemovePlaylist', { name: list.name }))) return;
+mountView('playlist-actions-dialog', () => h(PlaylistActions, {
+  ref: actions,
+  lists: localPlaylists.value,
+  language: language.value,
+  onEnqueue: song => player.enqueue(song, fromAccount()),
+  onAdd: (list, song) => {
+    const added = library.add(list.id, song);
+    if (added !== undefined) notify(added ? t('app.addedToPlaylist', { name: list.name }) : t('app.playlistAlreadyContains'));
+  },
+  onCreate: (name, song) => {
+    const id = library.create(name, song);
+    if (!id) return;
+    if (song) notify(t('app.addedToPlaylist', { name }));
+    else navigate({ view: 'local', id });
+  },
+  onRename: (id, name) => {
+    library.rename(id, name);
+    const title = get('playlist-title');
+    title.textContent = title.title = name;
+  },
+  onRemoveList: id => {
     library.remove(id);
-    actionDialog.close();
-    navigate({ view: 'playlists' });
-  });
-  dialogOpen('app.managePlaylist', [rename, remove], playlistPin);
-}
-
-async function updateAccount(): Promise<void> {
-  try { account = await api.account(); } catch { account = null; }
-  const button = get('account-button');
-  if (account?.name) localizeAttribute(button, 'aria-label', 'app.account', { name: account.name });
-  else localizeAttribute(button, 'aria-label', 'app.signIn');
-}
+    route = routes[routeIndex] = { view: 'playlists' };
+    pruneHistory(entry => entry.view === 'local' && entry.id === id);
+    renderRoute();
+    get('catalog-create').focus({ preventScroll: true });
+  },
+  onRemoveTrack: (id, song) => {
+    library.removeTrack(id, song);
+    void nextTick(() => (playlistFilter.disabled ? playlistPin : playlistFilter).focus({ preventScroll: true }));
+  },
+}));
 
 async function uninstallPlugin(plugin: PluginInfo): Promise<void> {
   if (pluginBusy || !window.confirm(t('app.confirmUninstallPlugin', { name: plugin.name }))) return;
   pluginBusy = true;
   installButton.disabled = true;
-  try { await api.uninstallPlugin(plugin.id); await listPlugins(); }
-  catch (error) { showApiError('plugins-message', error, 'app.uninstallPluginFailed'); }
+  try {
+    if (await api.uninstallPlugin(plugin.id)) player.pluginChanged(plugin.id);
+    await listPlugins();
+  } catch (error) { showApiError('plugins-message', error, 'app.uninstallPluginFailed'); }
   finally { pluginBusy = false; installButton.disabled = false; }
 }
 
 async function listPlugins(): Promise<void> {
+  const ticket = ++pluginRequest;
   try {
     const items = await api.plugins();
+    if (ticket !== pluginRequest) return;
     pluginList.value = items;
     showText('plugins-message', items.length ? undefined : 'app.noPlugins');
   } catch (error) {
-    showApiError('plugins-message', error, 'app.readPluginsFailed');
+    if (ticket === pluginRequest) showApiError('plugins-message', error, 'app.readPluginsFailed');
   }
 }
 
-get('search-form').addEventListener('submit', event => { event.preventDefault(); submitSearch(searchInput.value); });
-searchInput.addEventListener('focus', updateHistoryMenu);
-get('search-form').parentElement?.addEventListener('focusout', event => {
-  if (!(event.relatedTarget instanceof Node) || !get('search-form').parentElement?.contains(event.relatedTarget)) {
-    hideSearchHistory();
-  }
-});
+playSamples.addEventListener('click', () => { if (homeSongs) player.playFrom(homeSongs, 0); });
+get('open-recent').addEventListener('click', () => navigate({ view: 'recent' }));
+for (const id of ['catalog-create', 'new-playlist']) {
+  const button = get(id);
+  button.addEventListener('click', () => actions.value?.open({ kind: 'name' }, button));
+}
 get('show-sample').addEventListener('click', () => navigate({ view: 'home' }));
 get('nav-search').addEventListener('click', () => navigate({ view: 'home' }));
 get('title-home').addEventListener('click', () => navigate({ view: 'home' }));
 for (const view of ['playlists', 'collection', 'recent', 'plugins'] as const) {
   get('nav-' + view).addEventListener('click', () => navigate({ view }));
 }
-get('new-playlist').addEventListener('click', () => playlistName());
+get('search-retry').addEventListener('click', renderRoute);
+get('playlist-detail-retry').addEventListener('click', () => {
+  const filter = playlistFilter.value;
+  renderRoute();
+  if (filter) {
+    playlistFilter.value = filter;
+    if (detailEntries.length) renderDetail();
+  }
+});
 get('nav-back').addEventListener('click', () => stepRoute(-1));
 get('nav-forward').addEventListener('click', () => stepRoute(1));
-get('playlist-back').addEventListener('click', () => stepRoute(-1));
+get('playlist-back').addEventListener('click', () => {
+  if (routes[routeIndex - 1]?.view === 'playlists') stepRoute(-1);
+  else navigate({ view: 'playlists' });
+});
 refreshButton.addEventListener('click', () => { void listPlaylists(elapsedRoute); });
 get('playlist-login').addEventListener('click', () => login.open());
 get('playback-login').addEventListener('click', () => login.open());
 get('library-playback-login').addEventListener('click', () => login.open());
 playlistFilter.addEventListener('input', () => renderDetail());
-playPlaylist.addEventListener('click', () => player.playFrom(filtered().map(entry => entry.song), 0));
-shufflePlaylist.addEventListener('click', () => player.shuffleFrom(filtered().map(entry => entry.song)));
+playPlaylist.addEventListener('click', () => player.playFrom(visibleTracks.map(entry => entry.song), 0, fromAccount()));
+shufflePlaylist.addEventListener('click', () => player.shuffleFrom(visibleTracks.map(entry => entry.song), fromAccount()));
 playlistPin.addEventListener('click', () => {
-  if (route.view === 'local') managePlaylist(route.id);
+  if (route.view === 'local') {
+    const list = library.playlist(route.id);
+    if (list) actions.value?.open({ kind: 'manage', list }, playlistPin);
+  }
   if (route.view === 'remote' && route.playlist.source === 'netease') {
     const active = library.togglePin(route.playlist);
     updatePin();
-    notify(t(active ? 'app.pinnedPlaylist' : 'app.unpinnedPlaylist'));
+    if (active !== undefined) notify(t(active ? 'app.pinnedPlaylist' : 'app.unpinnedPlaylist'));
   }
 });
-get('playlist-detail').addEventListener('pointermove', () => {
-  const current = player.current;
-  locateButton.hidden = !current || !filtered().some(item => songKey(item.song) === songKey(current));
-  window.clearTimeout(locateTimer);
-  locateTimer = window.setTimeout(() => { locateButton.hidden = true; }, 3000);
-});
+function updateLocator(): void {
+  const key = playhead.value.key;
+  locatedIndex = key && (route.view === 'local' || route.view === 'remote')
+    ? visibleTracks.findIndex(item => songKey(item.song) === key) : -1;
+  locateButton.hidden = locatedIndex < 0;
+}
 locateButton.addEventListener('click', async () => {
-  const song = player.current;
-  if (!song) return;
-  const index = filtered().findIndex(item => songKey(item.song) === songKey(song));
-  if (index < 0) return;
-  if (index >= 100) {
-    renderDetail(index + 12);
-    await nextTick();
-  }
-  playlistTracks.querySelector('.playing')?.scrollIntoView({ block: 'center' });
+  if (locatedIndex < 0) return;
+  playlistRows(visibleTracks, route.view === 'local', locatedIndex, true);
+  await nextTick();
+  const active = playlistTracks.querySelector<HTMLButtonElement>('.playing .track-select');
+  active?.focus({ preventScroll: true });
+  active?.scrollIntoView({ block: 'center' });
 });
 get('main-favorite').addEventListener('click', () => { if (player.current) library.toggleLiked(player.current); });
-get('main-add-playlist').addEventListener('click', addToPlaylist);
+get('main-add-playlist').addEventListener('click', () => {
+  if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
+});
 get('toggle-lyrics').addEventListener('click', () => {
   const toggle = get('toggle-lyrics');
   const hidden = appearances.value.playerDisplay !== 'cover';
@@ -675,10 +748,11 @@ get('toggle-lyrics').addEventListener('click', () => {
   localize(toggle, hidden ? 'app.showLyrics' : 'app.hideLyrics');
   if (!hidden) requestAnimationFrame(() => player.centerLyrics());
 });
-get('action-close').addEventListener('click', () => actionDialog.close());
-actionDialog.addEventListener('close', () => menuTarget?.focus());
 get('show-now').addEventListener('click', () => toggleNow(true));
-get('close-now').addEventListener('click', () => toggleNow(false));
+get('close-now').addEventListener('click', () => {
+  toggleNow(false);
+  get('show-now').focus({ preventScroll: true });
+});
 get('window-mini').addEventListener('click', openMini);
 get('now-mini').addEventListener('click', openMini);
 get('mini-layout').addEventListener('click', () => {
@@ -715,7 +789,11 @@ installButton.addEventListener('click', async () => {
   installButton.disabled = true;
   try {
     const installed = await api.installPlugin();
-    if (installed) { await listPlugins(); notify(t('app.installedPlugin', { name: installed.name })); }
+    if (installed) {
+      player.pluginChanged(installed.id);
+      await listPlugins();
+      notify(t('app.installedPlugin', { name: installed.name }));
+    }
   } catch (error) {
     showApiError('plugins-message', error, 'app.installPluginFailed');
   } finally {
@@ -723,18 +801,27 @@ installButton.addEventListener('click', async () => {
     installButton.disabled = false;
   }
 });
-get('show-queue').addEventListener('click', () => { renderQueue(); queueDialog.showModal(); });
+get('show-queue').addEventListener('click', async () => {
+  queueDialog.showModal();
+  renderQueue();
+  await nextTick();
+  get('queue-results').querySelector('.playing')?.scrollIntoView({ block: 'center' });
+});
+queueDialog.addEventListener('close', () => queueRows([]));
 get('close-queue').addEventListener('click', () => queueDialog.close());
 document.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if (event.isComposing || event.defaultPrevented) return;
+  const modal = document.querySelector('dialog[open]');
+  if (!modal && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
+    if (root.dataset.windowMode !== 'normal') fireWindow('normal');
+    toggleNow(false);
     searchInput.focus();
     searchInput.select();
   }
-  const modal = document.querySelector('dialog[open]');
   if (event.key === 'Escape' && !modal) {
-    if (!searchHistory.hidden) hideSearchHistory();
-    else if (root.dataset.presentation === 'now') toggleNow(false);
+    if (searchHistory.open) searchHistory.close();
+    else if (root.dataset.presentation === 'now') get('close-now').click();
   }
   const interactive = event.target instanceof HTMLElement &&
     event.target.closest('input, textarea, button, select, [contenteditable="true"]');
@@ -745,16 +832,28 @@ document.addEventListener('keydown', event => {
 });
 
 root.dataset.windowMode = 'normal';
+root.dataset.hasTrack = 'false';
 root.dataset.presentation = 'library';
+api.onWindowState?.(({ maximized, lyricsVisible, mode }) => {
+  root.dataset.windowMode = mode;
+  root.dataset.maximized = String(maximized);
+  const label = maximized ? 'ui.restoreWindow' : 'ui.maximize';
+  localizeAttribute(get('window-maximize'), 'aria-label', label);
+  localizeAttribute(get('window-maximize'), 'title', label);
+  get('desktop-lyrics-toggle').setAttribute('aria-pressed', String(lyricsVisible));
+});
 updateNavigation();
 renderSidebar();
 updateFavorite();
 mountUpdater(api, notify);
 onLanguageChange(next => {
   language.value = next;
+  window.clearTimeout(noticeTimer);
+  message(get('notice'));
   if (route.view === 'local' || route.view === 'remote') updatePlaylistMeta();
-  for (const [id, item] of apiMessages) showApiText(id, item.raw, item.error, item.prefix);
+  for (const [id, item] of apiMessages) showApiText(id, item.raw, item.error);
   publishTimeline();
 });
-await Promise.allSettled([showHome(elapsedRoute), login.initialize(), updateAccount()]);
+await showHome(elapsedRoute);
+void login.initialize();
 root.dataset.ready = 'true';

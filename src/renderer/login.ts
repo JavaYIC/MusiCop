@@ -1,6 +1,6 @@
 import type { Account, MusicApi } from '../shared/contracts.js';
 import { errorMessage, get, localizedMessage, message, setImage } from './dom.js';
-import { clearLocalization, localize, t } from './i18n.js';
+import { clearLocalization, localize, localizeAttribute, t } from './i18n.js';
 
 export class Login {
   private readonly dialog = get<HTMLDialogElement>('account-dialog');
@@ -11,6 +11,7 @@ export class Login {
   private readonly loginStatus = get('login-status');
   private account: Account | null = null;
   private accountVersion = 0;
+  private restoring = true;
   private sessionId: string | undefined;
   private qrVersion = 0;
   private pollTimer: number | undefined;
@@ -21,6 +22,8 @@ export class Login {
     private readonly notify: (text: string) => void,
     private readonly onLoginConfirmed: () => void,
   ) {
+    this.resetPrompt();
+    localizeAttribute(get('account-button'), 'aria-label', 'app.signIn');
     get('account-button').addEventListener('click', () => this.open());
     get('close-account').addEventListener('click', () => this.dialog.close());
     this.dialog.addEventListener('close', () => { this.stopQr(); });
@@ -31,12 +34,20 @@ export class Login {
   get connected(): boolean { return Boolean(this.account); }
 
   async initialize(): Promise<void> {
+    this.restoring = true;
+    this.resetPrompt();
     const version = this.accountVersion;
     try {
       const account = await this.api.account();
       if (version === this.accountVersion) this.updateAccount(account);
     } catch (error) {
       if (version === this.accountVersion) this.notify(errorMessage(error, t('login.loadingAccountFailed')));
+    } finally {
+      this.restoring = false;
+      this.resetPrompt();
+      if (this.dialog.open && document.activeElement === this.dialog) {
+        (this.account ? this.signOutButton : this.startButton).focus();
+      }
     }
   }
 
@@ -61,11 +72,14 @@ export class Login {
     this.account = account;
     const name = get('account-name');
     const avatar = get('account-avatar');
+    const button = get('account-button');
+    if (account) localizeAttribute(button, 'aria-label', 'app.account', { name: account.name });
+    else localizeAttribute(button, 'aria-label', 'app.signIn');
     if (account) {
       clearLocalization(name);
       name.textContent = account.name;
     } else localize(name, 'ui.signIn');
-    avatar.textContent = account?.name.slice(0, 1) || '♪';
+    avatar.textContent = account?.name.slice(0, 1) || '';
     if (account?.avatar) {
       const image = document.createElement('img');
       image.alt = '';
@@ -83,12 +97,17 @@ export class Login {
     this.sessionId = undefined;
     this.qrWrap.hidden = true;
     setImage(this.qrImage);
-    localizedMessage(this.loginStatus, 'login.generateHelp');
+    this.resetPrompt();
+  }
+
+  private resetPrompt(): void {
+    localizedMessage(this.loginStatus, this.restoring ? 'login.restoring' : 'login.generateHelp');
     localize(this.startButton, 'login.generate');
-    this.startButton.disabled = false;
+    this.startButton.disabled = this.restoring;
   }
 
   private async startQr(): Promise<void> {
+    if (this.restoring || this.account) return;
     this.stopQr();
     const version = this.qrVersion;
     this.startButton.disabled = true;

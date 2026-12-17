@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { isIP } from 'node:net';
 import { join } from 'node:path';
 import type { PluginInfo, ResolvedAudio, Song } from '../shared/contracts.js';
 import { publicHttpsUrl, readPublicJson } from './public-https.js';
@@ -8,6 +7,7 @@ import { publicHttpsUrl, readPublicJson } from './public-https.js';
 export class PluginError extends Error {}
 
 interface PluginTrack {
+  providerName: string;
   track: Song;
   lyrics: string;
   url: string;
@@ -37,8 +37,6 @@ const trackIdPattern = /^[a-z0-9][a-z0-9_-]*$/u;
 const neteaseIdPattern = /^[1-9][0-9]{0,19}$/u;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9a-z-]+(?:\.[0-9a-z-]+)*)?(?:\+[0-9a-z-]+(?:\.[0-9a-z-]+)*)?$/iu;
 const fileNamePattern = /^catalog-([a-z0-9]+(?:[.-][a-z0-9]+)*)\.json$/u;
-const publicHostPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/u;
-const localHostSuffix = /\.(?:localhost|local|internal|home|lan|onion|intranet|arpa|example|invalid|test)$/u;
 
 function manifestObject(value: unknown, fields: string[], context: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -73,10 +71,8 @@ function streamUrl(value: unknown): string {
   if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\//i.test(value) || /[\s\\]/u.test(value)) {
     throw new PluginError('歌曲地址必须为有效的公网 HTTPS URL。');
   }
-  const url = URL.parse(value);
-  const host = url?.hostname.replace(/\.$/u, '') ?? '';
-  if (!url || url.username || url.password || url.port || url.hash || isIP(host) ||
-      !publicHostPattern.test(host) || localHostSuffix.test(host)) {
+  const url = publicHttpsUrl(value);
+  if (!url) {
     throw new PluginError('歌曲地址必须使用公网域名和默认 HTTPS 端口。');
   }
   return url.href;
@@ -112,6 +108,7 @@ function parseTracks(rows: unknown, id: string, name: string): PluginTrack[] {
       trackIds.add(trackId);
 
       return {
+        providerName: name,
         track: {
           id: `${id}:${trackId}`,
           source: 'plugin',
@@ -177,7 +174,7 @@ function parsePlugin(value: unknown): Plugin {
     mediaOrigins.add(url.origin);
   }
 
-  return { info: { id, name, version, type, trackCount: 0 }, endpoint, mediaOrigins };
+  return { info: { id, name, version, type, resolverOrigin: endpoint.origin, trackCount: 0 }, endpoint, mediaOrigins };
 }
 
 async function resolveTrack(
@@ -208,6 +205,7 @@ async function resolveTrack(
     attribution: entry.attribution === undefined ? undefined : label(entry.attribution, '署名', 320),
     licenseUrl: entry.licenseUrl === undefined ? undefined : resolverUrl(entry.licenseUrl, '授权说明地址').href,
     providerId: plugin.info.id,
+    providerKind: 'plugin',
     providerName: plugin.info.name,
   };
 }
@@ -252,7 +250,10 @@ export class PluginCatalog {
   private installed: Promise<Map<string, Plugin>> | undefined;
   private pendingWrites: Promise<void> = Promise.resolve();
 
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    private readonly revoke: (id: string) => void = () => {},
+  ) {}
 
   async list(): Promise<PluginInfo[]> {
     const plugins = await this.load();
@@ -260,7 +261,10 @@ export class PluginCatalog {
       .sort((first, second) => first.name.localeCompare(second.name, 'zh-CN'));
   }
 
-  async install(filePath: string): Promise<PluginInfo> {
+  async install(
+    filePath: string,
+    confirm: (next: PluginInfo, previous?: PluginInfo) => Promise<boolean>,
+  ): Promise<PluginInfo | null> {
     const bytes = await readManifest(filePath).catch((error: unknown) => {
       if (error instanceof PluginError) throw error;
       throw new PluginError('无法读取插件文件，请确认文件可以打开。');
@@ -269,16 +273,19 @@ export class PluginCatalog {
 
     return this.write(async () => {
       const plugins = await this.load();
+      const previous = plugins.get(plugin.info.id)?.info;
+      if ((previous || plugin.info.type === 'resolver') && !await confirm(plugin.info, previous)) return null;
       const target = this.pluginPath(plugin.info.id);
       const staging = join(this.directory, `${randomUUID()}.tmp`);
       try {
-        await writeFile(staging, bytes, { flag: 'wx' });
+        await writeFile(staging, bytes, { flag: 'wx', mode: 0o600, flush: true });
         await rename(staging, target);
       } catch {
         await rm(staging, { force: true }).catch(() => undefined);
         throw new PluginError('无法保存插件，请检查本地存储后重试。');
       }
       plugins.set(plugin.info.id, plugin);
+      if (previous) this.revoke(plugin.info.id);
       return plugin.info;
     });
   }
@@ -294,7 +301,9 @@ export class PluginCatalog {
       } catch {
         throw new PluginError('无法移除插件，请检查本地存储后重试。');
       }
-      return plugins.delete(id);
+      plugins.delete(id);
+      this.revoke(id);
+      return true;
     });
   }
 

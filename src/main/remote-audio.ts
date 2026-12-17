@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow } from 'electron';
+import { dialog, type BrowserWindow, type SaveDialogOptions, type SaveDialogReturnValue } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, rename, rm } from 'node:fs/promises';
@@ -36,6 +36,7 @@ interface Entry {
   song: Song;
   url: URL;
   expires: number;
+  revoked?: AbortController;
 }
 
 export class AudioSourceError extends Error {}
@@ -90,7 +91,26 @@ async function fileIdentity(destination: string): Promise<string | null> {
 
 export class RemoteAudio {
   private readonly entries = new Map<string, Entry>();
-  private downloadOpen = false;
+  private readonly pluginScopes = new Map<string, AbortController>();
+  private transfer?: { cancel(): Promise<void> };
+
+  get activeDownload() { return this.transfer; }
+
+  constructor(
+    private readonly selectDestination: (owner: BrowserWindow, options: SaveDialogOptions) => Promise<SaveDialogReturnValue>
+      = (owner, options) => dialog.showSaveDialog(owner, options),
+  ) {}
+
+  revokePlugin(id: string): void {
+    // A long transfer can outlive its entry in the bounded playback cache.
+    const scope = this.pluginScopes.get(id);
+    if (!scope) return;
+    this.pluginScopes.delete(id);
+    scope.abort();
+    for (const [token, entry] of this.entries) {
+      if (entry.revoked === scope) this.entries.delete(token);
+    }
+  }
 
   register(song: Song, media: ResolvedAudio): StreamResult {
     const url = publicHttpsUrl(media.url);
@@ -100,12 +120,18 @@ export class RemoteAudio {
     for (const [key, entry] of this.entries) {
       if (entry.expires <= now || this.entries.size >= 128) this.entries.delete(key);
     }
-    this.entries.set(token, { media, song, url, expires: now + lifetimeMs });
+    let revoked: AbortController | undefined;
+    if (media.providerKind === 'plugin') {
+      revoked = this.pluginScopes.get(media.providerId) ?? new AbortController();
+      this.pluginScopes.set(media.providerId, revoked);
+    }
+    this.entries.set(token, { media, song, url, expires: now + lifetimeMs, revoked });
     return {
       ok: true,
       url: 'app://player/stream/' + token,
       media: {
         providerName: media.providerName,
+        pluginId: revoked ? media.providerId : undefined,
         durationMs: media.durationMs || undefined,
         attribution: media.attribution,
         licenseUrl: media.licenseUrl,
@@ -118,12 +144,18 @@ export class RemoteAudio {
     const entry = this.entries.get(token);
     if (!entry || entry.expires <= Date.now()) return new Response(null, { status: 404 });
     const range = request.headers.get('range') ?? undefined;
-    if (range && !/^bytes=(?:\d{1,15}-\d{0,15}|-\d{1,15})$/.test(range)) {
-      return new Response(null, { status: 416 });
+    if (range) {
+      const parts = /^bytes=(\d{0,15})-(\d{0,15})$/.exec(range);
+      if (!parts || (!parts[1] && !Number(parts[2])) ||
+          (parts[1] && parts[2] && Number(parts[1]) > Number(parts[2]))) {
+        return new Response(null, { status: 416 });
+      }
     }
     let incoming: IncomingMessage | undefined;
     try {
-      incoming = await openPublicHttps(entry.url, { signal: request.signal, range });
+      const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
+      incoming = await openPublicHttps(entry.url, { signal, range });
+      signal.throwIfAborted();
       const status = incoming.statusCode ?? 502;
       if (status === 416) {
         const total = incoming.headers['content-range'];
@@ -159,32 +191,51 @@ export class RemoteAudio {
     if (!entry || entry.expires <= Date.now() || !entry.media.downloadAllowed) {
       throw new AudioSourceError('下载地址已失效，请重新播放这首歌。');
     }
-    if (this.downloadOpen) throw new AudioSourceError('已有一首歌正在下载。');
-    this.downloadOpen = true;
+    if (this.transfer) throw new AudioSourceError('已有一首歌正在下载。');
+    const controller = new AbortController();
+    const signal = entry.revoked ? AbortSignal.any([controller.signal, entry.revoked.signal]) : controller.signal;
+    const saving = this.save(owner, entry, language, signal);
+    this.transfer = {
+      async cancel() {
+        controller.abort();
+        // The original caller receives any save error. Closing must also wait
+        // for the pipeline and its temporary file cleanup to finish.
+        await saving.catch(() => {});
+      },
+    };
     try {
-      return await this.save(owner, entry, language);
+      return await saving;
+    } catch (error) {
+      if (controller.signal.aborted) return 'cancelled';
+      throw error;
     } finally {
-      this.downloadOpen = false;
+      this.transfer = undefined;
     }
   }
 
-  private async save(owner: BrowserWindow, entry: Entry, language: Language): Promise<'saved' | 'cancelled'> {
+  private async save(owner: BrowserWindow, entry: Entry, language: Language, cancellation: AbortSignal): Promise<'saved' | 'cancelled'> {
     const knownExtension = path.extname(entry.url.pathname).toLowerCase();
     const knownType = Object.hasOwn(audioTypes, knownExtension)
       ? audioTypes[knownExtension]
-      : await this.probeType(entry.url);
+      : await this.probeType(entry.url, cancellation);
+    this.checkGrant(entry, cancellation);
     const expectedExtension = extensionByType.get(knownType);
-    const chosen = await dialog.showSaveDialog(owner, {
+    const chosen = await this.selectDestination(owner, {
       title: language === 'en' ? 'Download track' : '下载歌曲',
       defaultPath: filenameFor(entry.song, knownType, language),
       filters: expectedExtension ? [{ name: language === 'en' ? 'Audio' : '音频', extensions: [expectedExtension.slice(1)] }] : undefined,
     });
     if (chosen.canceled || !chosen.filePath) return 'cancelled';
 
+    this.checkGrant(entry, cancellation);
     const destination = chosen.filePath;
+    if (audioTypes[path.extname(destination).toLowerCase()] !== knownType) {
+      throw new AudioSourceError('请选择与音频格式一致的文件扩展名。');
+    }
     const existing = await fileIdentity(destination);
     const temporary = path.join(path.dirname(destination), '.musicop-' + randomUUID() + '.tmp');
-    const signal = AbortSignal.timeout(5 * 60 * 1000);
+    const deadline = AbortSignal.timeout(5 * 60 * 1000);
+    const signal = AbortSignal.any([cancellation, deadline]);
     let response: IncomingMessage | undefined;
     try {
       response = await openPublicHttps(entry.url, { signal });
@@ -202,6 +253,7 @@ export class RemoteAudio {
       if (existing !== await fileIdentity(destination)) {
         throw new AudioSourceError('下载目标在保存期间发生了变化，请重新选择。');
       }
+      this.checkGrant(entry, cancellation);
       await rename(temporary, destination);
       return 'saved';
     } catch (error) {
@@ -213,8 +265,14 @@ export class RemoteAudio {
     }
   }
 
-  private async probeType(url: URL): Promise<string> {
-    const response = await openPublicHttps(url, { range: 'bytes=0-0' });
+  private checkGrant(entry: Entry, cancellation: AbortSignal): void {
+    if (cancellation.aborted || entry.expires <= Date.now()) {
+      throw new AudioSourceError('下载地址已失效，请重新播放这首歌。');
+    }
+  }
+
+  private async probeType(url: URL, signal?: AbortSignal): Promise<string> {
+    const response = await openPublicHttps(url, { range: 'bytes=0-0', signal });
     try {
       if (response.statusCode !== 200 && response.statusCode !== 206) {
         throw new AudioSourceError('音源暂时不可下载。');

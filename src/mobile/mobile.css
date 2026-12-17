@@ -34,6 +34,24 @@
 [data-platform="ios"] .sidebar,
 [data-platform="ios"] .lyrics-scroll { overscroll-behavior: contain; }
 
+[data-platform="ios"] #search-shortcut { display: none; }
+@media (min-width: 741px) {
+  [data-platform="ios"] .search-anchor { width: clamp(330px, 40vw, 480px); }
+}
+[data-platform="ios"] .primary-button, [data-platform="ios"] .secondary-button,
+[data-platform="ios"] .action-choice, [data-platform="ios"] .row-remove { min-height: 42px; }
+[data-platform="ios"] .track-row .icon-button { min-height: 42px; }
+[data-platform="ios"] .track-list, [data-platform="ios"] .track-header { --row-action: 40px; }
+[data-platform="ios"] #seek { height: 28px; }
+:root[data-platform="ios"][data-presentation="now"] .player { grid-template-columns: 34px 40px minmax(158px, 1fr) max-content max-content 38px; }
+[data-platform="ios"] .appearance-swatch { width: 28px; height: 28px; }
+[data-platform="ios"] .appearance-menu { max-height: calc(100dvh - var(--header-height) - 12px); }
+[data-platform="ios"] .appearance-menu[data-open='true'] .appearance-menu-body { overflow-y: auto; }
+[data-platform="ios"] .title-tools .account-button { min-height: 40px; }
+[data-platform="ios"] .appearance-anchor { z-index: 1; }
+[data-platform="ios"] .notice { bottom: 8px; }
+[data-platform="ios"] .playback-actions .text-button { min-height: 40px; min-width: 44px; }
+
 @media (max-width: 740px) {
   :root[data-platform="ios"] {
     --header-height: calc(100px + env(safe-area-inset-top, 0px));
@@ -41,8 +59,8 @@
   }
 
   [data-platform="ios"] .app-shell {
-    grid-template: var(--header-height) 47px minmax(0, 1fr) var(--footer-height) / minmax(0, 1fr);
-    grid-template-areas: "title" "side" "workspace" "player";
+    grid-template: var(--header-height) 49px minmax(0, 1fr) auto var(--footer-height) / minmax(0, 1fr);
+    grid-template-areas: "title" "side" "workspace" "feedback" "player";
   }
 
   [data-platform="ios"] .titlebar {
@@ -60,11 +78,29 @@
   [data-platform="ios"] .titlebar .icon-button,
   [data-platform="ios"] .titlebar .account-button { min-height: 40px; }
   [data-platform="ios"] .history-controls .icon-button { min-width: 27px; }
-  [data-platform="ios"] #account-name { max-inline-size: 12ch; }
+  [data-platform="ios"] #account-name { display: none; }
+  [data-platform="ios"] .titlebar .icon-button { min-width: 40px; }
+  [data-platform="ios"] .appearance-menu { position: fixed; top: calc(50px + env(safe-area-inset-top)); right: 10px; }
+  [data-platform="ios"] .appearance-dialog { width: min(540px, calc(100vw - 24px)); }
+  [data-platform="ios"] .appearance-dialog-header { padding: 6px 10px 6px 16px; }
+  [data-platform="ios"] .appearance-dialog-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  [data-platform="ios"] .appearance-dialog-nav {
+    display: flex;
+    gap: 4px;
+    padding: 6px 10px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+  [data-platform="ios"] .appearance-tab { flex: none; min-height: 40px; }
+  [data-platform="ios"] .appearance-dialog-content { padding: 14px 16px 20px; }
+  [data-platform="ios"] .appearance-section-heading { display: none; }
+  [data-platform="ios"] .appearance-section { gap: 12px; }
 
   [data-platform="ios"] .sidebar {
     padding: 4px 10px;
     border-block: 1px solid var(--line);
+    border-inline-end: 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -74,31 +110,51 @@
   [data-platform="ios"] .sidebar-playlists:empty,
   [data-platform="ios"] .sidebar .nav-label { display: none; }
   [data-platform="ios"] .sidebar .nav-group { display: contents; }
-  [data-platform="ios"] .sidebar .nav-button { width: auto; gap: 3px; padding-inline: 8px; }
-  [data-platform="ios"] .sidebar .nav-icon { flex-basis: 16px; width: 16px; }
-  [data-platform="ios"] .sidebar .nav-group-heading { padding: 0; }
+  [data-platform="ios"] .sidebar .nav-button { flex: none; width: auto; gap: 5px; padding-inline: 10px; font-size: 13px; }
+  [data-platform="ios"] .sidebar .sidebar-list-button { max-width: 160px; }
+  [data-platform="ios"] .sidebar .nav-icon { flex-basis: 16px; width: 16px; --icon-size: 16px; }
+  [data-platform="ios"] .sidebar .nav-group-heading { padding: 0; order: 1; }
+  [data-platform="ios"] .sidebar-playlists { order: 2; }
+  [data-platform="ios"] .sidebar .nav-button:not(.sidebar-list-button) {
+    justify-content: center;
+    width: calc((100vw - 72px) / 4);
+    padding-inline: 3px;
+    gap: 4px;
+  }
+  [data-platform="ios"] .sidebar .nav-button:has(.mobile-nav-text) span:nth-child(2) { display: none; }
+  [data-platform="ios"] .mobile-nav-text { display: inline; }
+  [data-platform="ios"] #new-playlist { min-width: 38px; min-height: 40px; }
+  [data-platform="ios"] .nav .sidebar-playlists { margin-inline-start: 14px; }
 
   [data-platform="ios"] .workspace { display: block; overflow: hidden; }
   [data-platform="ios"]:not([data-presentation="now"]) .workspace .now-playing { display: none; }
   [data-platform="ios"] .library { height: 100%; scrollbar-gutter: auto; }
-  [data-platform="ios"] .view { padding: 17px 11px 24px; }
+  [data-platform="ios"] .view { padding: 18px 15px 24px; }
+  [data-platform="ios"] .view-header { margin-bottom: 16px; }
+  [data-platform="ios"] .primary-button { padding-inline: 11px; }
+  [data-platform="ios"] .section-heading h2 { font-size: 17px; }
   [data-platform="ios"] .view h1 { font-size: clamp(23px, 6vw, 35px); }
   [data-platform="ios"] .playlist-hero { min-height: 104px; gap: 13px; }
-  [data-platform="ios"] .playlist-hero-art { width: min(26vw, 105px); }
+  [data-platform="ios"] .playlist-hero-art { flex-basis: min(26vw, 105px); }
   [data-platform="ios"] .playlist-actions { flex-wrap: wrap; }
   [data-platform="ios"] .track-header { display: none; }
-  [data-platform="ios"] .track-list .track-row .track-number,
-  [data-platform="ios"] .track-list .track-row .track-date,
-  [data-platform="ios"] .track-list .track-row .track-album { display: none; }
-  [data-platform="ios"] .track-list .track-row .track-select {
-    grid-template-columns: 36px minmax(0, 1fr) 37px;
-    min-height: 50px;
-    gap: 6px;
+  [data-platform="ios"] .track-list, [data-platform="ios"] #queue-results {
+    --columns: var(--art-size) minmax(0, 1fr) 36px;
+    --row-action: 40px;
+    --row-inset: 2px;
+    --cell-gap: 8px;
   }
-  [data-platform="ios"] .track-list .track-row:has(.row-favorite) {
-    grid-template-columns: minmax(0, 1fr) 36px 36px;
-  }
-  [data-platform="ios"] .track-row .icon-button { min-height: 44px; }
+  [data-platform="ios"] .track-row :is(.track-number, .track-album, .track-date, .add-queue) { display: none; }
+  [data-platform="ios"] .library .track-row { grid-template-columns: minmax(0, 1fr) repeat(2, var(--row-action)); }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results { gap: 12px; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results .track-title { font-size: 14px; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results .track-row { grid-template-rows: auto 50px 42px; }
+  [data-platform="ios"] .library .view-message { font-size: 14px; }
+  [data-platform="ios"] .playback-overlay { font-size: 12px; }
+  [data-platform="ios"] .library-playback-status { padding: 7px 12px; gap: 2px 6px; flex-wrap: wrap; text-align: center; }
+  [data-platform="ios"] .playlist-actions .primary-button, [data-platform="ios"] .playlist-actions .secondary-button { padding-inline: 8px; }
+  [data-platform="ios"] .dialog { padding: 14px; }
+  [data-platform="ios"] .dialog-header { top: -14px; }
 
   [data-platform="ios"] .player {
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -111,7 +167,10 @@
   [data-platform="ios"] .transport .icon-button,
   [data-platform="ios"] .queue-button { min-width: 31px; min-height: 42px; }
   [data-platform="ios"] .player .play-button { width: 42px; height: 42px; flex-basis: 42px; }
-  [data-platform="ios"] .mini-cover { width: 39px; }
+  [data-platform="ios"] .mini-cover { width: 41px; height: 41px; flex-basis: 41px; }
+  [data-platform="ios"] .player-leading { gap: 5px; }
+  [data-platform="ios"] .player-options { gap: 0; }
+  [data-platform="ios"] .transport .icon-button { padding: 2px; }
   [data-platform="ios"] .cover-expand { opacity: 1; }
   [data-platform="ios"] .player .timeline { width: 100%; }
   [data-platform="ios"] .player-actions { display: none; }
@@ -123,9 +182,9 @@
   [data-platform="ios"][data-presentation="now"] {
     --header-height: calc(50px + env(safe-area-inset-top, 0px));
   }
-  [data-platform="ios"][data-presentation="now"] .app-shell {
-    grid-template: var(--header-height) minmax(0, 1fr) var(--footer-height) / minmax(0, 1fr);
-    grid-template-areas: "title" "workspace" "player";
+  :root[data-platform="ios"][data-presentation="now"][data-window-mode="normal"] .app-shell {
+    grid-template: var(--header-height) minmax(0, 1fr) auto var(--footer-height) / minmax(0, 1fr);
+    grid-template-areas: "title" "workspace" "feedback" "player";
   }
   [data-platform="ios"][data-presentation="now"] .titlebar {
     grid-template: 47px / minmax(0, 1fr);
@@ -134,17 +193,103 @@
     position: static;
     margin-inline-start: auto;
   }
-  [data-platform="ios"][data-presentation="now"] .now-playing {
+  :root[data-platform="ios"][data-presentation="now"] .now-playing {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     gap: 10px;
     padding: 4px 12px 8px;
     overflow: auto;
   }
-  [data-platform="ios"][data-presentation="now"][data-player-display="cover"] .now-playing {
+  :root[data-platform="ios"][data-presentation="now"][data-player-display="cover"] .now-playing {
     grid-template-rows: minmax(0, 1fr);
   }
   [data-platform="ios"][data-presentation="now"] .artwork { width: min(48vw, 24dvh); }
   [data-platform="ios"][data-presentation="now"] .now-info { margin-block-start: 6px; }
   [data-platform="ios"][data-presentation="now"] .now-artist { margin-block-start: 4px; }
+  :root[data-platform="ios"][data-presentation="now"] .now-title { font-size: 22px; }
+  :root[data-platform="ios"][data-presentation="now"] .player {
+    grid-template: 29px 48px / max-content 1fr minmax(145px, auto) 1fr max-content;
+    grid-template-areas: "elapsed seek seek seek total" "favorite actions transport . options";
+    padding-inline: 12px;
+    gap: 0 5px;
+  }
+  :root[data-platform="ios"][data-presentation="now"] #duration::before { content: none; }
+  :root[data-platform="ios"][data-presentation="now"] .player-actions { display: flex; }
+  :root[data-platform="ios"][data-presentation="now"] .lyrics-scroll { padding-block: 16px; }
+  :root[data-platform="ios"][data-presentation="now"] .lyric-line { text-align: center; }
+  [data-platform="ios"] .nav-button { flex-shrink: 0; }
 }
+@media (max-width: 379px) {
+  [data-platform="ios"] .view { padding-inline: 12px; }
+  [data-platform="ios"] .view h1 { font-size: 21px; }
+  [data-platform="ios"] .sidebar .nav-icon { display: none; }
+  [data-platform="ios"] .sidebar .nav-button { font-size: 12px; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results { gap: 8px; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results .track-duration { font-size: 10px; }
+  [data-platform="ios"][data-presentation="library"] .player .favorite-button { display: none; }
+  [data-platform="ios"] .player .transport { gap: 0; }
+  [data-platform="ios"] .titlebar .history-controls .icon-button { min-width: 31px; }
+  [data-platform="ios"] .dialog-header h2 { font-size: 17px; }
+  [data-platform="ios"] .playlist-actions .primary-button::before,
+  [data-platform="ios"] .playlist-actions #playlist-shuffle::before { display: none; }
+  :root[data-platform="ios"][data-presentation="now"] .artwork { width: min(38vw, 19dvh); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  :root[data-platform="ios"] { --header-height: calc(48px + env(safe-area-inset-top, 0px)); --footer-height: calc(70px + env(safe-area-inset-bottom, 0px)); }
+  :root[data-platform="ios"][data-presentation="library"] .app-shell {
+    grid-template: var(--header-height) minmax(0,1fr) auto var(--footer-height) / 138px minmax(0,1fr);
+    grid-template-areas: "title title" "side workspace" "side feedback" "player player";
+  }
+  [data-platform="ios"][data-presentation="library"] .titlebar {
+    grid-template: 48px / 138px minmax(0,1fr) auto;
+    grid-template-areas: "brand search tools";
+  }
+  [data-platform="ios"] .brand-name { font-size: 17px; }
+  [data-platform="ios"] .brand-mark { width: 25px; height: 25px; flex-basis: 25px; }
+  [data-platform="ios"] .title-search { padding-inline: 6px; }
+  [data-platform="ios"] .search-anchor { width: 100%; }
+  [data-platform="ios"] .sidebar { overflow-y: auto; overflow-x: hidden; padding: 6px; }
+  [data-platform="ios"] .sidebar .nav, [data-platform="ios"] .sidebar .sidebar-playlists { display: grid; grid-template-columns: minmax(0,1fr); width: 100%; }
+  [data-platform="ios"] .sidebar .nav-group-heading { display: flex; padding: 0; }
+  [data-platform="ios"] .sidebar .nav-button, [data-platform="ios"] .sidebar .nav-button:not(.sidebar-list-button) { width: 100%; padding: 5px; font-size: 13px; justify-content: start; }
+  [data-platform="ios"] .sidebar .nav-group, [data-platform="ios"] .nav .sidebar-playlists { margin: 0; }
+  [data-platform="ios"][data-presentation="library"] .player {
+    grid-template: 36px 20px / minmax(0,1fr) minmax(170px,1.5fr) minmax(0,1fr);
+    grid-template-areas: "leading transport options" "leading timeline options";
+  }
+  :root[data-platform="ios"][data-presentation="now"] .now-playing {
+    grid-template-columns: minmax(130px, 37%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    padding: 4px 18px;
+    gap: 18px;
+  }
+  :root[data-platform="ios"][data-presentation="now"][data-player-display="lyrics"] .now-playing { grid-template: auto minmax(0,1fr) / minmax(0,1fr); }
+  :root[data-platform="ios"][data-presentation="now"][data-player-display="cover"] .now-playing { grid-template-columns: minmax(0,1fr); }
+  :root[data-platform="ios"][data-presentation="now"] .now-title { font-size: 18px; }
+  :root[data-platform="ios"][data-presentation="now"] .artwork { width: min(90px, 22dvh); }
+  :root[data-platform="ios"][data-presentation="now"] .now-album { display: none; }
+  :root[data-platform="ios"][data-presentation="now"] .stage-song:has(#playback-status:not([hidden])) .artwork { display: none; }
+  :root[data-platform="ios"][data-presentation="now"][data-player-display="both"] .now-playing:has(#playback-status:not([hidden])) {
+    grid-template-columns: minmax(145px, 45%) minmax(0, 1fr);
+  }
+  :root[data-platform="ios"][data-presentation="now"][data-player-display="both"]:has(#playback-status:not([hidden])) .notice {
+    left: 73%;
+    max-width: 46%;
+  }
+}
+@media (max-height: 665px) and (orientation: portrait) {
+  [data-platform="ios"] .playlist-hero { min-height: 62px; margin-bottom: 12px; }
+  [data-platform="ios"] .playlist-hero-art { flex-basis: 60px; }
+  [data-platform="ios"] .playlist-meta { font-size: 12px; margin-block-start: 4px; }
+  [data-platform="ios"] #playlist-back { margin-bottom: 5px; }
+  [data-platform="ios"] #playlist-detail .playlist-filter { margin-top: 0; }
+  [data-platform="ios"] .playlist-actions :is(.primary-button,.secondary-button) { min-height: 36px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  [data-platform="ios"] #search-view[data-home="true"] { padding-block-start: 10px; }
+  [data-platform="ios"] #search-view[data-home="true"] .view-header { margin-bottom: 10px; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results .track-art { aspect-ratio: 1.55; }
+  [data-platform="ios"] #search-view[data-home="true"] #search-results .track-text { padding-block-start: 6px; }
+}
+[data-platform="ios"] .appearance-color-picker { min-width: 42px; min-height: 34px; }
+[data-platform="ios"] .appearance-color-picker::-webkit-color-swatch-wrapper { padding: 1px; }

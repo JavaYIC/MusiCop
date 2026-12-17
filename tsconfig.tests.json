@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.main.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "outDir": ".test-build"
+  },
+  "include": [
+    "src/shared/**/*.ts",
+    "src/main/ui-store.ts",
+    "src/main/update-session.ts",
+    "src/main/plugins.ts",
+    "src/main/remote-audio.ts",
+    "src/main/profile-migration.ts",
+    "src/mobile/netease.ts",
+    "src/mobile/ui-state.ts",
+    "src/renderer/save-queue.ts",
+    "src/renderer/playlist-cache.ts",
+    "src/renderer/library.ts"
+  ]
+}

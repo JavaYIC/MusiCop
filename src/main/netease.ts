@@ -1,9 +1,12 @@
 import type * as NeteaseApi from '@neteasecloudmusicapienhanced/api';
 import { safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+import { playbackMessages } from '../shared/playback.js';
+import { orderedTracks } from '../shared/playlist-tracks.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -159,14 +162,22 @@ async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [2
 export class NeteaseProvider {
   private cookie?: string;
   private profile?: Account;
+  private accountRequest?: Promise<Account | null>;
+  private readonly restored: Promise<void>;
   private pendingQr?: PendingQr;
   private qrGeneration = 0;
 
-  constructor(private readonly sessionPath: string) {
+  constructor(private readonly sessionPath: string, private readonly client = api) {
+    this.restored = this.restoreSession();
+  }
+
+  private async restoreSession(): Promise<void> {
+    const generation = this.qrGeneration;
     try {
-      if (safeStorage.isEncryptionAvailable()) {
-        this.cookie = credential(safeStorage.decryptString(readFileSync(sessionPath)));
-      }
+      const encrypted = await readFile(this.sessionPath);
+      if (!await safeStorage.isAsyncEncryptionAvailable()) return;
+      const { result } = await safeStorage.decryptStringAsync(encrypted);
+      if (generation === this.qrGeneration) this.cookie = credential(result);
     } catch {
       // Missing or unreadable credentials leave the player signed out.
     }
@@ -177,13 +188,13 @@ export class NeteaseProvider {
     const keywords = query.trim();
     if (!keywords) return [];
     if (keywords.length > 120) throw new NeteaseError('搜索内容最多支持 120 个字符。');
-    const { body } = await request(() => api().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
+    const { body } = await request(() => this.client().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
     return array(record(record(body).result).songs).map(song).filter(entry => entry !== undefined);
   }
 
   async lyrics(id: string): Promise<Lyrics> {
     const track = requireId(id);
-    const { body } = await request(() => api().lyric({ ...requestOptions, id: track }));
+    const { body } = await request(() => this.client().lyric({ ...requestOptions, id: track }));
     return {
       primary: string(record(record(body).lrc).lyric),
       translated: string(record(record(body).tlyric).lyric),
@@ -193,44 +204,40 @@ export class NeteaseProvider {
 
   async song(id: string): Promise<Song | undefined> {
     const track = requireId(id);
-    const { body } = await request(() => api().song_detail({ ...requestOptions, ids: track }));
+    const { body } = await request(() => this.client().song_detail({ ...requestOptions, ids: track }));
     return array(record(body).songs).map(song).find((item) => item?.id === track);
   }
 
   async stream(id: string): Promise<string> {
     const track = requireId(id);
+    await this.restored;
     const cookie = this.cookie;
     // The public song_url endpoint works without an extra transport key.
-    const { body } = await request(() => api().song_url({ ...requestOptions, id: track, br: 128000, cookie }));
+    const { body } = await request(() => this.client().song_url({ ...requestOptions, id: track, br: 128000, cookie }));
     if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌曲。');
     const stream = record(array(record(body).data)[0]);
     if (stream.freeTrialInfo) {
       if (!cookie) {
-        throw new NeteasePlaybackError(
-          'LOGIN_REQUIRED_FOR_FULL_STREAM',
-          '网易云给访客提供的是试听片段。扫码登录后会用你的账号重试这首歌。',
-        );
+        throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', playbackMessages.guestPreview);
       }
-      throw new NeteasePlaybackError(
-        'FULL_STREAM_UNAVAILABLE',
-        '网易云为当前账号只提供了试听片段。请在网易云音乐 App 用同一账号确认这首歌的播放权限。',
-      );
+      throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.accountPreview);
     }
     const url = cdnUrl(stream.url);
     if (!url) {
-      throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', '网易云暂未提供这首歌的完整音源。');
+      throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.unavailable);
     }
     return url;
   }
 
   async qrStart(): Promise<QrSession> {
+    await this.restored;
     const generation = ++this.qrGeneration;
     this.pendingQr = undefined;
-    const { body } = await request(() => api().login_qr_key(requestOptions));
+    const { body } = await request(() => this.client().login_qr_key(requestOptions));
     const key = string(record(record(body).data).unikey);
     if (!key) throw new NeteaseError('网易云未提供有效的扫码凭据，请刷新二维码。');
     if (generation !== this.qrGeneration) throw new NeteaseError('二维码已取消，请重新生成。');
-    const qr = await request(() => api().login_qr_create({ ...requestOptions, key, qrimg: true }));
+    const qr = await request(() => this.client().login_qr_create({ ...requestOptions, key, qrimg: true }));
     const result = record(record(qr.body).data);
     const image = string(result.qrimg);
     const destination = URL.parse(string(result.qrurl));
@@ -267,7 +274,7 @@ export class NeteaseProvider {
 
   private async pollQr(pending: PendingQr): Promise<QrStatus> {
     if (!pending.confirmedCookie) {
-      const reply = await request(() => api().login_qr_check({ ...requestOptions, key: pending.key }), [800, 801, 802, 803]);
+      const reply = await request(() => this.client().login_qr_check({ ...requestOptions, key: pending.key }), [800, 801, 802, 803]);
       if (pending !== this.pendingQr) return { status: 'expired' };
       const body = record(reply.body);
       if (body.code === 801) return { status: 'waiting' };
@@ -288,22 +295,26 @@ export class NeteaseProvider {
       this.pendingQr = undefined;
       throw new NeteaseError('网易云没有确认登录，请重新扫码。');
     }
-    this.persistSession(pending.confirmedCookie);
+    if (!await this.persistSession(pending.confirmedCookie, pending)) return { status: 'expired' };
     this.cookie = pending.confirmedCookie;
+    this.accountRequest = undefined;
     this.profile = profile;
     this.pendingQr = undefined;
     return { status: 'confirmed', account: profile };
   }
 
-  private persistSession(cookie: string): void {
+  private async persistSession(cookie: string, pending: PendingQr): Promise<boolean> {
     const temporary = `${this.sessionPath}.${randomUUID()}.tmp`;
     try {
-      if (!safeStorage.isEncryptionAvailable()) {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) {
         throw new NeteaseError('系统凭据加密暂不可用，本次登录没有保存。');
       }
+      const encrypted = await safeStorage.encryptStringAsync(cookie);
+      if (this.pendingQr !== pending || Date.now() >= pending.expiresAt) return false;
       mkdirSync(dirname(this.sessionPath), { recursive: true });
-      writeFileSync(temporary, safeStorage.encryptString(cookie), { flag: 'wx', mode: 0o600 });
+      writeFileSync(temporary, encrypted, { flag: 'wx', mode: 0o600 });
       renameSync(temporary, this.sessionPath);
+      return true;
     } catch (error) {
       if (error instanceof NeteaseError) throw error;
       throw new NeteaseError('无法保存加密登录信息，请检查应用数据目录后重试。');
@@ -314,7 +325,7 @@ export class NeteaseProvider {
 
   private async lookupAccount(cookie: string): Promise<Account | null> {
     try {
-      const { body } = await request(() => api().user_account({ ...requestOptions, cookie }));
+      const { body } = await request(() => this.client().user_account({ ...requestOptions, cookie }));
       const profile = record(record(body).profile);
       const id = neteaseId(profile.userId);
       if (!id) return null;
@@ -326,9 +337,18 @@ export class NeteaseProvider {
   }
 
   async account(): Promise<Account | null> {
+    await this.restored;
     const cookie = this.cookie;
     if (!cookie) return null;
     if (this.profile) return this.profile;
+    if (this.accountRequest) return this.accountRequest;
+    const request = this.refreshAccount(cookie);
+    this.accountRequest = request;
+    try { return await request; }
+    finally { if (request === this.accountRequest) this.accountRequest = undefined; }
+  }
+
+  private async refreshAccount(cookie: string): Promise<Account | null> {
     const profile = await this.lookupAccount(cookie);
     if (cookie !== this.cookie) return this.profile ?? null;
     if (!profile) {
@@ -353,16 +373,18 @@ export class NeteaseProvider {
     }
     this.cookie = undefined;
     this.profile = undefined;
+    this.accountRequest = undefined;
   }
 
   async playlists(): Promise<Playlist[]> {
+    await this.restored;
     const cookie = this.cookie;
     const account = await this.account();
     if (!account || !cookie || cookie !== this.cookie) return [];
     const entries = new Map<string, Playlist>();
     let offset = 0;
     while (true) {
-      const { body } = await request(() => api().user_playlist({
+      const { body } = await request(() => this.client().user_playlist({
         ...requestOptions, uid: account.id, cookie, limit: PAGE_SIZE, offset,
       }));
       if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌单。');
@@ -382,22 +404,23 @@ export class NeteaseProvider {
 
   async playlistTracks(id: string): Promise<Song[]> {
     const playlistId = requireId(id);
+    await this.restored;
     const cookie = this.cookie;
-    const entries = new Map<string, Song>();
-    let offset = 0;
-    while (true) {
-      const { body } = await request(() => api().playlist_track_all({
-        ...requestOptions, id: playlistId, cookie, limit: PAGE_SIZE, offset,
-      }));
+    const checkSession = () => {
       if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌单。');
-      const rows = array(record(body).songs);
-      const before = entries.size;
-      for (const row of rows) {
-        const entry = song(row);
-        if (entry) entries.set(entry.id, entry);
-      }
-      if (rows.length < PAGE_SIZE || entries.size === before) return [...entries.values()];
-      offset += PAGE_SIZE;
-    }
+    };
+    const { body } = await request(() => this.client().playlist_detail({ ...requestOptions, id: playlistId, cookie }));
+    checkSession();
+    const detail = record(record(body).playlist);
+    const ids = array(detail.trackIds).map(row => neteaseId(record(row).id)).filter(Boolean);
+    const songs = (rows: unknown) => array(rows).map(song).filter(item => item !== undefined);
+    const result = await orderedTracks(ids, songs(detail.tracks), 300, async batch => {
+      checkSession();
+      const reply = await request(() => this.client().song_detail({ ...requestOptions, ids: batch.join(','), cookie }));
+      checkSession();
+      return songs(record(reply.body).songs);
+    });
+    checkSession();
+    return result;
   }
 }

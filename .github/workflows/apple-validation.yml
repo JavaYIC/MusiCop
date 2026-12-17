@@ -9,6 +9,7 @@ on:
       - 'ios/**'
       - 'scripts/**'
       - 'src/**'
+      - 'tests/**'
       - 'capacitor.config.json'
       - 'package.json'
       - 'package-lock.json'
@@ -42,6 +43,7 @@ jobs:
         run: |
           xcodebuild -version
           npm run typecheck
+          npm test
           npm run ios:sync
       - name: Select and boot an iPhone
         shell: bash

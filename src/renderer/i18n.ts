@@ -1,3 +1,4 @@
+import { playbackMessages } from '../shared/playback.js';
 import { appMessages } from './components/messages.js';
 import { messages } from './messages.js';
 
@@ -135,9 +136,10 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   '搜索内容最多支持 120 个字符。': 'Search terms can be up to 120 characters.',
   '登录状态已变更，请重新打开歌曲。': 'Your sign-in status changed. Open the track again.',
   '登录状态已变更，请重新打开歌单。': 'Your sign-in status changed. Open the playlist again.',
-  '网易云给访客提供的是试听片段。扫码登录后会用你的账号重试这首歌。': 'NetEase only offers a preview to guests. Sign in with a QR code to try this track with your account.',
-  '网易云为当前账号只提供了试听片段。请在网易云音乐 App 用同一账号确认这首歌的播放权限。': 'NetEase only offers a preview for this account. Check playback access with the same account in the NetEase Cloud Music app.',
-  '网易云暂未提供这首歌的完整音源。': 'The full track is currently unavailable from NetEase.',
+  [playbackMessages.guestPreview]: 'NetEase offers guests a preview. No alternate source is available. Sign in to try with your account.',
+  [playbackMessages.accountPreview]: 'NetEase offers this account a preview. No alternate source is available.',
+  [playbackMessages.unavailable]: 'No full track is available right now.',
+  [playbackMessages.network]: 'Could not reach the source. Check your connection and try again.',
   '网易云未提供有效的扫码凭据，请刷新二维码。': 'NetEase did not return a valid sign-in code. Generate a new QR code.',
   '二维码已取消，请重新生成。': 'The QR code was canceled. Generate a new one.',
   '网易云二维码生成失败，请重试。': 'Could not generate the NetEase QR code. Try again.',
@@ -154,6 +156,7 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   '下载地址已失效，请重新播放这首歌。': 'The download link expired. Play the track again.',
   '已有一首歌正在下载。': 'A track is already downloading.',
   '音源没有返回完整的下载文件。': 'The source did not return the complete file.',
+  '请选择与音频格式一致的文件扩展名。': 'Choose a file extension that matches the audio format.',
   '下载时发现音频格式已变更。': 'The source changed the audio format during download.',
   '下载文件不完整，请重试。': 'The download is incomplete. Try again.',
   '下载目标在保存期间发生了变化，请重新选择。': 'The destination changed while saving. Choose it again.',
@@ -167,6 +170,8 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   '无法移除插件，请检查本地存储后重试。': 'Could not remove the plugin. Check local storage and try again.',
   '无法打开本地插件目录。': 'Could not open the local plugin folder.',
   '当前版本支持 apiVersion 为 1 的 catalog 和 resolver 插件。': 'This version supports catalog and resolver plugins with apiVersion 1.',
+  '请等歌曲下载完成后再重试升级。': 'Wait for your track to finish downloading, then retry the update.',
+  '请先保存本机更改，再重试升级。': 'Save your local changes before retrying the update.',
   '更新失败，请重试。': 'Update failed. Try again.',
 };
 
@@ -174,7 +179,7 @@ export function translateApiMessage(value: string, fallback = 'The operation fai
   if (current === 'zh-CN' || !/[\u3400-\u9fff]/u.test(value)) return value;
   const translated = knownApiMessages[value];
   if (translated) return translated;
-  const notices = value.split(/(?<=。)\s+/u);
+  const notices = value.replace(/。\s+/gu, '。\n').split('\n');
   if (notices.length > 1) return [...new Set(notices.map(notice => translateApiMessage(notice, fallback)))].join(' ');
   return fallback;
 }

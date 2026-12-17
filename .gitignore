@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-mobile/
+.test-build/
 release/
 *.log
 .env
@@ -8,3 +9,9 @@ release/
 *.pfx
 *.p12
 netease-session.bin
+netease-session.bin.*.tmp
+ui-state.json
+ui-state.json.bak
+ui-state.json.damaged-*
+.ui-*.tmp*
+desktop-windows.json

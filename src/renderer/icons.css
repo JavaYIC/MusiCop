@@ -1,0 +1,97 @@
+/* Tabler's SVGs are inlined at build time; masks inherit all theme and focus colors. */
+#nav-search .nav-icon { --glyph: url('@tabler/icons/outline/home.svg?inline'); }
+#nav-recent .nav-icon { --glyph: url('@tabler/icons/outline/history.svg?inline'); }
+#nav-plugins .nav-icon { --glyph: url('@tabler/icons/outline/puzzle.svg?inline'); }
+#nav-collection .nav-icon, .row-favorite, .favorite-button { --glyph: url('@tabler/icons/outline/heart.svg?inline'); }
+[aria-pressed="true"].row-favorite, [aria-pressed="true"].favorite-button { --glyph: url('@tabler/icons/filled/heart.svg?inline'); }
+#nav-playlists .nav-icon { --glyph: url('@tabler/icons/outline/library.svg?inline'); }
+.sidebar-list-button .nav-icon, .queue-button { --glyph: url('@tabler/icons/outline/playlist.svg?inline'); }
+#new-playlist { --glyph: url('@tabler/icons/outline/plus.svg?inline'); }
+.add-queue { --glyph: url('@tabler/icons/outline/playlist-add.svg?inline'); }
+.row-options, #playlist-pin { --glyph: url('@tabler/icons/outline/dots.svg?inline'); }
+.row-remove, .close-button, #window-close, #mini-close, .appearance-close { --glyph: url('@tabler/icons/outline/x.svg?inline'); }
+#playlist-pin[aria-pressed="false"] { --glyph: url('@tabler/icons/outline/pin.svg?inline'); }
+#playlist-pin[aria-pressed="true"] { --glyph: url('@tabler/icons/filled/pin.svg?inline'); }
+#playlist-locate { --glyph: url('@tabler/icons/outline/current-location.svg?inline'); }
+.search-submit, .playlist-filter { --glyph: url('@tabler/icons/outline/search.svg?inline'); }
+#action-back, #nav-back, #playlist-back { --glyph: url('@tabler/icons/outline/chevron-left.svg?inline'); }
+#nav-forward, .playlist-arrow { --glyph: url('@tabler/icons/outline/chevron-right.svg?inline'); }
+#window-mini, #now-mini { --glyph: url('@tabler/icons/outline/picture-in-picture.svg?inline'); }
+#window-minimize { --glyph: url('@tabler/icons/outline/minus.svg?inline'); }
+#window-maximize { --glyph: url('@tabler/icons/outline/square.svg?inline'); }
+:root[data-maximized="true"] #window-maximize { --glyph: url('@tabler/icons/outline/squares.svg?inline'); }
+#app-settings, #now-settings { --glyph: url('@tabler/icons/outline/settings.svg?inline'); }
+#app-theme { --glyph: url('@tabler/icons/outline/sun-moon.svg?inline'); }
+#mini-layout { --glyph: url('@tabler/icons/outline/layout-grid.svg?inline'); }
+#mini-restore, .cover-expand { --glyph: url('@tabler/icons/outline/arrows-diagonal.svg?inline'); }
+#close-now { --glyph: url('@tabler/icons/outline/chevron-down.svg?inline'); }
+#play-mode { --glyph: url('@tabler/icons/outline/repeat.svg?inline'); }
+#play-mode[data-mode="shuffle"], #playlist-shuffle { --glyph: url('@tabler/icons/outline/arrows-shuffle.svg?inline'); }
+#play-mode[data-mode="repeat"] { --glyph: url('@tabler/icons/outline/repeat-once.svg?inline'); }
+#previous-track { --glyph: url('@tabler/icons/filled/player-skip-back.svg?inline'); }
+#next-track { --glyph: url('@tabler/icons/filled/player-skip-forward.svg?inline'); }
+#play-toggle, #play-samples, #play-playlist { --glyph: url('@tabler/icons/filled/player-play.svg?inline'); }
+#play-toggle[data-playing="true"] { --glyph: url('@tabler/icons/filled/player-pause.svg?inline'); }
+#mute { --glyph: url('@tabler/icons/outline/volume.svg?inline'); }
+#mute[aria-pressed="true"] { --glyph: url('@tabler/icons/outline/volume-off.svg?inline'); }
+#main-add-playlist { --glyph: url('@tabler/icons/outline/circle-plus.svg?inline'); }
+#download-track { --glyph: url('@tabler/icons/outline/download.svg?inline'); }
+#install-plugin { --glyph: url('@tabler/icons/outline/plus.svg?inline'); }
+#refresh-playlists { --glyph: url('@tabler/icons/outline/refresh.svg?inline'); }
+#account-avatar:empty { --glyph: url('@tabler/icons/outline/user.svg?inline'); }
+.track-art, .playlist-art { --glyph: url('@tabler/icons/outline/music.svg?inline'); }
+#collection-message { --glyph: url('@tabler/icons/outline/heart.svg?inline'); }
+#recent-message { --glyph: url('@tabler/icons/outline/history.svg?inline'); }
+#plugins-message { --glyph: url('@tabler/icons/outline/puzzle.svg?inline'); }
+#queue-message { --glyph: url('@tabler/icons/outline/playlist.svg?inline'); }
+#playlist-detail-message { --glyph: url('@tabler/icons/outline/music-search.svg?inline'); }
+#search-message { --glyph: url('@tabler/icons/outline/search.svg?inline'); }
+#open-recent { --glyph: url('@tabler/icons/outline/arrow-right.svg?inline'); }
+
+:is(.nav-icon, .row-favorite, .favorite-button, .row-options, .row-remove, .add-queue, .close-button,
+  .queue-button, .search-submit, .playlist-filter, .playlist-arrow, .cover-expand, .appearance-close,
+  .window-controls button, .track-art, .playlist-art, .account-avatar:empty)::before,
+:is(#action-back, #nav-back, #nav-forward, #playlist-back, #new-playlist, #playlist-locate, #playlist-pin, #window-mini,
+  #now-mini, #app-settings, #now-settings, #app-theme, #mini-layout, #mini-restore, #mini-close, #close-now,
+  #play-mode, #previous-track, #next-track, #play-toggle, #play-samples, #play-playlist, #playlist-shuffle,
+  #mute, #main-add-playlist, #download-track, #install-plugin, #refresh-playlists)::before,
+.empty-state::before, #open-recent::after {
+  content: "";
+  display: block;
+  flex: none;
+  width: var(--icon-size, 18px);
+  height: var(--icon-size, 18px);
+  background-color: currentColor;
+  -webkit-mask: var(--glyph) center / contain no-repeat;
+  mask: var(--glyph) center / contain no-repeat;
+  pointer-events: none;
+}
+
+:is(.primary-button, .secondary-button, .text-button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  --icon-size: 16px;
+}
+.window-controls button { display: grid; place-items: center; --icon-size: 14px; }
+#window-maximize { --icon-size: 12px; }
+.nav-icon, .playlist-arrow { display: grid; place-items: center; }
+.cover-expand { --icon-size: 13px; }
+#app-theme, #app-settings, #now-settings, #window-mini, #now-mini, .queue-button, #play-mode, #mute { --icon-size: 19px; }
+#play-toggle { --icon-size: 21px; }
+#play-toggle:not([data-playing="true"])::before { transform: translateX(1px); }
+#play-toggle[aria-busy="true"] { position: relative; }
+#play-toggle[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--accent);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: loading-turn 900ms linear infinite;
+}
+@keyframes loading-turn { to { transform: rotate(360deg); } }
+@media (forced-colors: active) {
+  button::before, .nav-icon::before { forced-color-adjust: none; color: ButtonText; }
+}

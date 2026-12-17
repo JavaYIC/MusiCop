@@ -1,3 +1,4 @@
+import type { Song } from '../shared/contracts.js';
 import { clearLocalization, localize, translateApiMessage, type MessageKey, type MessageParams } from './i18n.js';
 
 export function get<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -13,25 +14,18 @@ export function setImage(image: HTMLImageElement, url?: string): void {
   else image.removeAttribute('src');
 }
 
-export function artwork(className: string, text: string, url?: string): HTMLSpanElement {
-  const element = document.createElement('span');
-  element.className = className;
-  element.setAttribute('aria-hidden', 'true');
-  element.textContent = text;
-  if (url) {
-    const image = document.createElement('img');
-    image.alt = '';
-    image.loading = 'lazy';
-    setImage(image, url);
-    element.append(image);
-  }
-  return element;
+export function coverFor(song?: Song): string | undefined {
+  if (song?.source === 'demo' && /^(morning|shore|lantern)$/.test(song.id)) return './demo-' + song.id + '.webp';
+  return song?.cover;
 }
 
 export function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const wholeSeconds = Math.floor(seconds);
-  return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`;
+  const minutes = Math.floor(wholeSeconds / 60);
+  const time = String(wholeSeconds % 60).padStart(2, '0');
+  if (minutes < 60) return `${minutes}:${time}`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${time}`;
 }
 
 export function message(element: HTMLElement, text?: string, error = false): void {

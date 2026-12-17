@@ -8,6 +8,7 @@ const emit = defineEmits<{ uninstall: [plugin: PluginInfo] }>();
 function details(plugin: PluginInfo): string {
   const kind = t(plugin.type === 'resolver' ? 'app.resolverPlugin' : 'app.catalogPlugin');
   const elements = [plugin.version, kind];
+  if (plugin.resolverOrigin) elements.push(plugin.resolverOrigin);
   if (plugin.trackCount) elements.push(t(plugin.trackCount === 1 ? 'app.onePluginTrack' : 'app.pluginTrackCount', { count: plugin.trackCount }));
   return elements.join(' · ');
 }

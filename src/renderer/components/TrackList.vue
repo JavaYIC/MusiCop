@@ -8,18 +8,21 @@ import TrackRow from './TrackRow.vue';
 const props = defineProps<{
   entries: readonly LibraryEntry[];
   limit: number;
+  start: number;
   queue: boolean;
   currentKey: string | undefined;
   currentIndex: number;
   likedKeys: ReadonlySet<string>;
   language: string;
 }>();
-const emit = defineEmits<{ select: [index: number]; favorite: [song: Song]; enqueue: [song: Song]; more: [] }>();
+const emit = defineEmits<{ select: [index: number]; favorite: [song: Song]; enqueue: [song: Song];
+  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; }>();
 
 const dateFormat = computed(() => new Intl.DateTimeFormat(props.language, { dateStyle: 'short' }));
 const visible = computed(() => {
   const occurrences = new Map<string, number>();
-  return props.entries.slice(0, props.limit).map((entry, index) => {
+  return props.entries.slice(props.start, props.limit).map((entry, position) => {
+    const index = props.start + position;
     const identity = songKey(entry.song);
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);
@@ -29,6 +32,9 @@ const visible = computed(() => {
 </script>
 
 <template>
+  <div v-if="start > 0" role="listitem">
+    <button class="secondary-button load-tracks" type="button" @click="emit('earlier')">{{ t('app.earlier') }}</button>
+  </div>
   <TrackRow
     v-for="row in visible"
     :key="row.key"
@@ -41,13 +47,10 @@ const visible = computed(() => {
     @select="emit('select', row.index)"
     @favorite="emit('favorite', row.entry.song)"
     @enqueue="emit('enqueue', row.entry.song)"
+    @options="emit('options', row.entry.song, $event)"
+    @remove="emit('remove', row.index)"
   />
-  <button
-    v-if="entries.length > limit"
-    type="button"
-    class="secondary-button load-tracks"
-    :title="t('app.moreTracks')"
-    :aria-label="t('app.moreTracks')"
-    @click="emit('more')"
-  >{{ t('app.more') }}</button>
+  <div v-if="entries.length > limit" role="listitem">
+    <button type="button" class="secondary-button load-tracks" @click="emit('more')">{{ t('app.moreTracks') }}</button>
+  </div>
 </template>

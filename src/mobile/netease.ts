@@ -1,5 +1,6 @@
 import { toDataURL } from 'qrcode';
 import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+import { orderedTracks } from '../shared/playlist-tracks.js';
 
 type JsonObject = Record<string, unknown>;
 type Params = Record<string, string>;
@@ -7,17 +8,18 @@ type Params = Record<string, string>;
 export interface NeteaseRequest {
   url: string;
   authenticated: boolean;
+  candidateId?: string;
 }
 
 export interface NeteaseReply {
   status: number;
   data: unknown;
-  cookie?: string;
+  candidateId?: string;
 }
 
 export interface NeteaseSession {
   request(options: NeteaseRequest): Promise<NeteaseReply>;
-  set(options: { cookie: string }): Promise<void>;
+  set(options: { candidateId: string }): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -122,19 +124,23 @@ export class MobileNetease {
   private cachedAccount: Account | null | undefined;
   private accountRequest?: Promise<Account | null>;
   private sessionMutation = Promise.resolve();
+  private sessionVersion = 0;
   private readonly songsById = new Map<string, Song>();
 
   constructor(private readonly session: NeteaseSession, private readonly allowsLogin: boolean) {}
 
-  private async get(path: string, params: Params = {}, authenticated = false): Promise<NeteaseReply & { data: JsonObject }> {
+  private async get(path: string, params: Params = {}, authenticated = false, candidateId?: string): Promise<NeteaseReply & { data: JsonObject }> {
     const url = new URL(path, origin);
     url.search = new URLSearchParams(params).toString();
+    const version = this.sessionVersion;
+    let reply: NeteaseReply;
     try {
-      const reply = await this.session.request({ url: url.href, authenticated });
-      return { status: reply.status, data: record(reply.data), cookie: reply.cookie };
+      reply = await this.session.request({ url: url.href, authenticated, candidateId });
     } catch {
       throw new Error('网易云服务暂时无法连接，请稍后重试。');
     }
+    if (authenticated && version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
+    return { status: reply.status, data: record(reply.data), candidateId: reply.candidateId };
   }
 
   private async json(path: string, params: Params, authenticated = false): Promise<JsonObject> {
@@ -211,33 +217,29 @@ export class MobileNetease {
   }
 
   private async checkQr(pending: PendingQr): Promise<QrStatus> {
-    const { status, data, cookie } = await this.get('/api/login/qrcode/client/login', { type: '1', key: pending.key });
+    const { status, data, candidateId } = await this.get('/api/login/qrcode/client/login', { type: '1', key: pending.key });
     if (this.qr !== pending || Date.now() >= pending.expiresAt) return { status: 'expired' };
     if (status !== 200) throw new Error('暂时无法确认扫码状态。');
     if (data.code === 801) return { status: 'waiting' };
     if (data.code === 802) return { status: 'scanned' };
     if (data.code === 800) { this.qr = undefined; return { status: 'expired' }; }
-    if (data.code !== 803 || !cookie) throw new Error('网易云没有返回有效登录信息，请重新扫码。');
+    if (data.code !== 803 || !candidateId) throw new Error('网易云没有返回有效登录信息，请重新扫码。');
 
     return this.mutateSession(async () => {
       if (this.qr !== pending || Date.now() >= pending.expiresAt) return { status: 'expired' };
       try {
         await this.accountRequest?.catch(() => null);
         if (this.qr !== pending) return { status: 'expired' };
-        await this.session.set({ cookie });
-        const signedIn = await this.fetchAccount();
-        if (this.qr !== pending) {
-          await this.session.clear();
-          this.cachedAccount = null;
-          return { status: 'expired' };
-        }
+        const signedIn = await this.fetchAccount(candidateId);
+        if (this.qr !== pending || Date.now() >= pending.expiresAt) return { status: 'expired' };
         if (!signedIn) throw new Error();
+        await this.session.set({ candidateId });
+        this.sessionVersion++;
+        this.songsById.clear();
         this.cachedAccount = signedIn;
         if (this.qr === pending) this.qr = undefined;
         return { status: 'confirmed', account: signedIn };
       } catch {
-        this.cachedAccount = undefined;
-        await this.session.clear().catch(() => {});
         throw new Error('未能保存网易云登录状态，请重新扫码。');
       }
     });
@@ -259,8 +261,8 @@ export class MobileNetease {
     return this.accountRequest;
   }
 
-  private async fetchAccount(): Promise<Account | null> {
-    const reply = await this.get('/api/nuser/account/get', {}, true);
+  private async fetchAccount(candidateId?: string): Promise<Account | null> {
+    const reply = await this.get('/api/nuser/account/get', {}, true, candidateId);
     if ([301, 401].includes(reply.status) || [301, 401].includes(Number(reply.data.code))) return null;
     if (reply.status !== 200 || reply.data.code !== 200) throw new Error('暂时无法读取网易云账号。');
     return account(reply.data.profile);
@@ -273,6 +275,8 @@ export class MobileNetease {
     await this.mutateSession(async () => {
       await this.accountRequest?.catch(() => null);
       try { await this.session.clear(); } catch { throw new Error('暂时无法退出网易云账号，请重试。'); }
+      this.sessionVersion++;
+      this.songsById.clear();
       this.cachedAccount = null;
     });
   }
@@ -288,14 +292,17 @@ export class MobileNetease {
     if (!user) return [];
     const result = new Map<string, Playlist>();
     let offset = 0;
-    for (let page = 0; page < 8; page++) {
+    const version = this.sessionVersion;
+    while (true) {
+      if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
       const data = await this.json('/api/user/playlist', { uid: user.id, limit: '100', offset: String(offset) }, true);
       const rows = list(data.playlist);
+      const before = result.size;
       for (const row of rows) {
         const item = playlist(row);
         if (item) result.set(item.id, item);
       }
-      if (data.more !== true || !rows.length) break;
+      if (data.more === false || result.size === before || (!data.more && rows.length < 100)) break;
       offset += rows.length;
     }
     return [...result.values()];
@@ -304,18 +311,17 @@ export class MobileNetease {
   async playlistTracks(id: string): Promise<Song[]> {
     const key = requiredId(id);
     const signedIn = Boolean(await this.account().catch(() => null));
+    const version = this.sessionVersion;
     const data = await this.json('/api/v6/playlist/detail', { id: key, n: '0' }, signedIn);
     const playlist = record(data.playlist);
     const ids = [...new Set(list(playlist.trackIds).map(item => neteaseId(record(item).id))
       .filter((value): value is string => value !== undefined))];
-    if (!ids.length) return this.remember(songRows(playlist.tracks));
-
-    const byId = new Map<string, Song>();
-    for (let offset = 0; offset < ids.length; offset += trackBatchSize) {
-      const batch = ids.slice(offset, offset + trackBatchSize);
+    const tracks = await orderedTracks(ids, songRows(playlist.tracks), trackBatchSize, async batch => {
+      if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
       const detail = await this.json('/api/song/detail/', { ids: `[${batch.join(',')}]` }, signedIn);
-      for (const item of songRows(detail.songs)) byId.set(item.id, item);
-    }
-    return this.remember(ids.map(trackId => byId.get(trackId)).filter((item): item is Song => item !== undefined));
+      return songRows(detail.songs);
+    });
+    if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
+    return this.remember(tracks);
   }
 }

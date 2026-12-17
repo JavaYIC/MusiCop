@@ -18,9 +18,9 @@ final class AppSmokeTests: XCTestCase {
         }
 
         guard check(app.webViews.firstMatch.waitForExistence(timeout: 30), "The native player WebView did not launch.") else { return }
-        let original = button(app, labels: ["播放 晨间来信，MusiCop", "Play 晨间来信, MusiCop"])
+        let original = demoTrack(app, english: nil)
         guard check(original.waitForExistence(timeout: 60), "The bundled track was not accessible.") else { return }
-        let wasEnglish = original.label == "Play 晨间来信, MusiCop"
+        let wasEnglish = original.label.hasPrefix("Play")
 
         let settings = button(app, labels: [wasEnglish ? "Settings" : "设置"])
         let initialClose = button(app, labels: [wasEnglish ? "Close" : "关闭"])
@@ -40,7 +40,7 @@ final class AppSmokeTests: XCTestCase {
         let localizedSettings = button(app, labels: [wasEnglish ? "设置" : "Settings"])
         guard check(localizedSettings.waitForExistence(timeout: 15), "The application toolbar did not switch languages.") else { return }
 
-        let localizedTrack = button(app, labels: [wasEnglish ? "播放 晨间来信，MusiCop" : "Play 晨间来信, MusiCop"])
+        let localizedTrack = demoTrack(app, english: !wasEnglish)
         guard tap(localizedTrack, "The library did not switch languages or the localized track was not selectable.") else { return }
         let pause = button(app, labels: ["Pause", "暂停"])
         guard check(pause.waitForExistence(timeout: 12), "The track did not enter playback.") else { return }
@@ -58,6 +58,18 @@ final class AppSmokeTests: XCTestCase {
         guard tap(button(app, labels: ["Open Now Playing", "打开播放页"]), "Now Playing could not open.") else { return }
         let lyric = button(app, labels: ["信箱里藏着一束光"])
         XCTAssertTrue(lyric.waitForExistence(timeout: 10), "The bundled lyric did not render.")
+    }
+
+    // The accessible name now includes the visible track duration. Match the
+    // playback action, title and artist independently of localized punctuation.
+    @MainActor
+    private func demoTrack(_ root: XCUIElement, english: Bool?) -> XCUIElement {
+        let actions = english.map { [$0 ? "Play" : "播放"] } ?? ["Play", "播放"]
+        let matches = actions.map { action in
+            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                        argumentArray: [action, "晨间来信", "MusiCop"])
+        }
+        return root.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates: matches)).firstMatch
     }
 
     @MainActor

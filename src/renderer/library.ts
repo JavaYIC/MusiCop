@@ -1,17 +1,16 @@
-import type { LibraryEntry, MusicApi, Playlist, Song, UserLibrary } from '../shared/contracts.js';
+import type { LibraryEntry, Playlist, Song, UserLibrary } from '../shared/contracts.js';
+import { libraryLimits } from '../shared/ui-state.js';
 
 export function songKey(song: Song): string {
   return song.source + ':' + song.id;
 }
 
 export class Library {
-  private pending = Promise.resolve();
-  value: UserLibrary = { liked: [], recent: [], lists: [], pinned: [], searchHistory: [] };
-
   constructor(
-    private readonly api: MusicApi,
+    public value: UserLibrary,
+    private readonly persist: (snapshot: UserLibrary) => void,
     private readonly changed: () => void,
-    private readonly saveFailed: () => void,
+    private readonly atLimit: () => void,
   ) {}
 
   liked(song: Song): boolean {
@@ -21,6 +20,7 @@ export class Library {
   toggleLiked(song: Song): boolean {
     const key = songKey(song);
     const liked = !this.liked(song);
+    if (liked && this.value.liked.length >= libraryLimits.tracks) { this.atLimit(); return false; }
     const entries = liked ? [this.entry(song), ...this.value.liked]
       : this.value.liked.filter(entry => songKey(entry.song) !== key);
     this.save({ liked: entries });
@@ -30,15 +30,20 @@ export class Library {
   play(song: Song): void {
     const key = songKey(song);
     const entries = this.value.recent.filter(entry => songKey(entry.song) !== key);
-    this.save({ recent: [this.entry(song), ...entries].slice(0, 100) });
+    this.save({ recent: [this.entry(song), ...entries].slice(0, libraryLimits.recent) });
   }
 
   rememberSearch(query: string): void {
-    const history = this.value.searchHistory.filter(entry => entry !== query);
-    this.save({ searchHistory: [query, ...history].slice(0, 12) });
+    if (this.value.searchHistory[0] === query) return;
+    const normalized = query.toLowerCase();
+    const history = this.value.searchHistory.filter(entry => entry.toLowerCase() !== normalized);
+    this.save({ searchHistory: [query, ...history].slice(0, libraryLimits.history) });
   }
 
-  create(name: string, song?: Song): string {
+  clearSearches(): void { this.save({ searchHistory: [] }); }
+
+  create(name: string, song?: Song): string | undefined {
+    if (this.value.lists.length >= libraryLimits.lists) { this.atLimit(); return; }
     const id = crypto.randomUUID();
     this.save({ lists: [...this.value.lists, { id, name, entries: song ? [this.entry(song)] : [] }] });
     return id;
@@ -54,12 +59,23 @@ export class Library {
     this.save({ lists: this.value.lists.filter(list => list.id !== id) });
   }
 
-  add(id: string, song: Song): boolean {
+  add(id: string, song: Song): boolean | undefined {
     const list = this.playlist(id);
     if (!list || list.entries.some(entry => songKey(entry.song) === songKey(song))) return false;
+    if (list.entries.length >= libraryLimits.tracks) { this.atLimit(); return; }
     this.save({ lists: this.value.lists.map(item =>
       item.id === id ? { ...item, entries: [...item.entries, this.entry(song)] } : item) });
     return true;
+  }
+
+  removeTrack(id: string, song: Song): void {
+    const list = this.playlist(id);
+    if (!list) return;
+    const key = songKey(song);
+    const entries = list.entries.filter(entry => songKey(entry.song) !== key);
+    if (entries.length !== list.entries.length) {
+      this.save({ lists: this.value.lists.map(item => item === list ? { ...list, entries } : item) });
+    }
   }
 
   move(kind: 'lists' | 'pinned', id: string, before: string): void {
@@ -67,15 +83,16 @@ export class Library {
     const item = entries.find(entry => entry.id === id);
     if (!item || id === before) return;
     const items = entries.filter(entry => entry.id !== id);
-    const index = items.findIndex(entry => entry.id === before);
+    const index = before ? items.findIndex(entry => entry.id === before) : items.length;
     if (index < 0) return;
     items.splice(index, 0, item);
     if (kind === 'lists') this.save({ lists: items as UserLibrary['lists'] });
     else this.save({ pinned: items as UserLibrary['pinned'] });
   }
 
-  togglePin(playlist: Playlist): boolean {
+  togglePin(playlist: Playlist): boolean | undefined {
     const existing = this.value.pinned.some(item => item.id === playlist.id);
+    if (!existing && this.value.pinned.length >= libraryLimits.lists) { this.atLimit(); return; }
     this.save({ pinned: existing ? this.value.pinned.filter(item => item.id !== playlist.id)
       : [...this.value.pinned, playlist] });
     return !existing;
@@ -85,8 +102,7 @@ export class Library {
 
   private save(patch: Partial<UserLibrary>): void {
     this.value = { ...this.value, ...patch };
-    const snapshot = this.value;
+    this.persist(this.value);
     this.changed();
-    this.pending = this.pending.then(() => this.api.saveLibrary(snapshot)).catch(this.saveFailed);
   }
 }

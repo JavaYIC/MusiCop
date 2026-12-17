@@ -1,10 +1,10 @@
 :root {
   color-scheme: dark;
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
-  --card: rgba(24, 27, 39, 0.96);
+  --card: rgb(27 27 25 / 96%);
   --border: rgba(255, 255, 255, 0.12);
-  --ink: #f4f2ff;
-  --soft: #b9b8ce;
+  --ink: #f4f4f1;
+  --soft: #c0bfbb;
   --hover: rgba(255, 255, 255, 0.12);
   --accent: #a4aedf;
 }
@@ -13,8 +13,8 @@
   color-scheme: light;
   --card: rgba(255, 255, 255, 0.96);
   --border: rgba(27, 31, 51, 0.15);
-  --ink: #222637;
-  --soft: #54596f;
+  --ink: #21201c;
+  --soft: #585850;
   --hover: rgba(37, 40, 63, 0.09);
   --accent: #666fa1;
 }
@@ -28,6 +28,15 @@ html, body {
   margin: 0;
   overflow: hidden;
   background: transparent;
+}
+
+h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .lyrics-widget {
@@ -58,7 +67,7 @@ html, body {
   opacity: 0;
   transform: translateY(3px);
   pointer-events: none;
-  transition: opacity 160ms ease, transform 160ms ease;
+  transition: transform 160ms ease-out;
 }
 
 .lyrics-widget:hover .toolbar, .lyrics-widget:focus-within .toolbar {
@@ -77,15 +86,24 @@ html, body {
   clip-path: inset(7px 4px);
 }
 
-.clock {
-  color: var(--soft);
-  font-size: 16px;
-  line-height: 1;
+.clock { --glyph: url('@tabler/icons/outline/clock.svg?inline'); color: var(--soft); }
+#offset-plus { --glyph: url('@tabler/icons/outline/plus.svg?inline'); }
+#offset-minus { --glyph: url('@tabler/icons/outline/minus.svg?inline'); }
+#offset-reset { --glyph: url('@tabler/icons/outline/restore.svg?inline'); }
+#hide-lyrics { --glyph: url('@tabler/icons/outline/x.svg?inline'); }
+.toolbar .clock, .toolbar button::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  background: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
 }
 
 .toolbar output {
   min-width: 52px;
-  color: var(--soft);
+  color: var(--ink);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: center;

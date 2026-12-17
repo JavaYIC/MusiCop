@@ -1,5 +1,7 @@
 import type { LibraryEntry, Playlist, UiAppearance, UiState, UserLibrary } from './contracts.js';
 
+export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
+
 const initialAppearance: UiAppearance = {
   theme: 'system',
   playerTheme: 'app',
@@ -66,36 +68,54 @@ export function normalizeAppearance(value: unknown): UiAppearance {
   };
 }
 
-function entries(value: unknown, limit = 12000): LibraryEntry[] {
+// Older profiles may omit fields. Present rows must be recoverable before we
+// let another write rotate the original over the last good backup.
+type ReadMode = 'stored' | 'normalize';
+
+function rows(value: unknown, limit: number, mode: ReadMode): unknown[] {
+  if (value === undefined) return [];
+  if (mode === 'stored' && (!Array.isArray(value) || value.length > limit)) {
+    throw new Error('Invalid stored library section');
+  }
   if (!Array.isArray(value)) return [];
+  return value.length <= limit ? value : value.slice(0, limit);
+}
+
+function entries(value: unknown, limit: number, mode: ReadMode): LibraryEntry[] {
   const result = new Map<string, LibraryEntry>();
-  for (const item of value.slice(0, limit)) {
+  for (const item of rows(value, limit, mode)) {
     const source = record(item);
     const song = record(source.song);
     const id = boundedText(song.id, 150);
     const title = boundedText(song.title, 240);
-    if (!id || !title || !/^[\w.:-]+$/.test(id)) continue;
-    if (song.source !== 'netease' && song.source !== 'demo' && song.source !== 'plugin') continue;
+    if (!id || !title || !/^[\w.:-]+$/.test(id) ||
+        (song.source !== 'netease' && song.source !== 'demo' && song.source !== 'plugin')) {
+      if (mode === 'stored') throw new Error('Invalid stored track');
+      continue;
+    }
     const key = song.source + ':' + id;
     if (!result.has(key)) result.set(key, {
-      addedAt: number(source.addedAt),
+      addedAt: number(source.addedAt) <= 8.64e15 ? number(source.addedAt) : 0,
       song: {
         id, title, source: song.source, artist: boundedText(song.artist, 240),
-        album: boundedText(song.album, 240), cover: artwork(song.cover), durationMs: number(song.durationMs),
+        album: boundedText(song.album, 240), cover: artwork(song.cover), durationMs: Math.min(number(song.durationMs), Number.MAX_SAFE_INTEGER),
       },
     });
   }
   return [...result.values()];
 }
 
-function pinnedLists(value: unknown): Playlist[] {
-  if (!Array.isArray(value)) return [];
+function pinnedLists(value: unknown, mode: ReadMode): Playlist[] {
   const unique = new Map<string, Playlist>();
-  for (const item of value.slice(0, 200)) {
+  for (const item of rows(value, libraryLimits.lists, mode)) {
     const data = record(item);
     const id = boundedText(data.id, 24);
     const name = boundedText(data.name, 160);
-    if (data.source !== 'netease' || !/^\d+$/.test(id) || !name || unique.has(id)) continue;
+    if (data.source !== 'netease' || !/^\d+$/.test(id) || !name) {
+      if (mode === 'stored') throw new Error('Invalid stored pin');
+      continue;
+    }
+    if (unique.has(id)) continue;
     unique.set(id, {
       id, name, source: 'netease', cover: artwork(data.cover), creator: boundedText(data.creator, 120) || undefined,
       trackCount: Math.round(number(data.trackCount)),
@@ -104,28 +124,71 @@ function pinnedLists(value: unknown): Playlist[] {
   return [...unique.values()];
 }
 
-export function normalizeLibrary(value: unknown): UserLibrary {
+export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): UserLibrary {
   const data = record(value);
-  const lists = Array.isArray(data.lists) ? data.lists : [];
   const unique = new Map<string, UserLibrary['lists'][number]>();
-  for (const item of lists.slice(0, 200)) {
+  for (const item of rows(data.lists, libraryLimits.lists, mode)) {
     const list = record(item);
     const id = boundedText(list.id, 48);
     const name = boundedText(list.name, 48);
-    if (!/^[a-z\d-]+$/i.test(id) || !name || unique.has(id)) continue;
-    unique.set(id, { id, name, entries: entries(list.entries) });
+    if (!/^[a-z\d-]+$/i.test(id) || !name || unique.has(id)) {
+      if (mode === 'stored') throw new Error('Invalid stored playlist');
+      continue;
+    }
+    unique.set(id, { id, name, entries: entries(list.entries, libraryLimits.tracks, mode) });
   }
-  const queries = Array.isArray(data.searchHistory) ? data.searchHistory : [];
+  const queries = rows(data.searchHistory, libraryLimits.history, mode);
   return {
-    liked: entries(data.liked),
-    recent: entries(data.recent, 100),
+    liked: entries(data.liked, libraryLimits.tracks, mode),
+    recent: entries(data.recent, libraryLimits.recent, mode),
     lists: [...unique.values()],
-    pinned: pinnedLists(data.pinned),
-    searchHistory: [...new Set(queries.map(item => boundedText(item, 100)).filter(Boolean))].slice(0, 12),
+    pinned: pinnedLists(data.pinned, mode),
+    searchHistory: [...new Set(queries.map(item => boundedText(item, 100)).filter(Boolean))].slice(0, libraryLimits.history),
   };
+}
+
+// Profile reads tolerate missing fields from older versions. Writes replace an
+// entire section, so never persist a partial snapshot or silently drop rows.
+export function appearanceSnapshot(value: UiAppearance): UiAppearance {
+  const clean = normalizeAppearance(value);
+  const keys = Object.keys(clean) as Array<keyof UiAppearance>;
+  if (!Array.isArray(value?.hiddenNav) || value.hiddenNav.length !== clean.hiddenNav.length ||
+      keys.some(key => key !== 'hiddenNav' && value[key] !== clean[key])) {
+    throw new Error('Invalid appearance snapshot');
+  }
+  return clean;
+}
+
+export function librarySnapshot(value: UserLibrary): UserLibrary {
+  const keys = ['liked', 'recent', 'lists', 'pinned', 'searchHistory'] as const;
+  if (keys.some(key => !Array.isArray(value?.[key])) || value.searchHistory.length > libraryLimits.history) {
+    throw new Error('Incomplete library snapshot');
+  }
+  const clean = normalizeLibrary(value);
+  if (keys.some(key => clean[key].length !== value[key].length) ||
+      clean.lists.some((list, index) => {
+        const original = value.lists[index];
+        return original.id !== list.id || !Array.isArray(original.entries) || original.entries.length !== list.entries.length;
+      })) {
+    throw new Error('Invalid library snapshot');
+  }
+  return clean;
 }
 
 export function normalizeUiState(value: unknown): UiState {
   const data = record(value);
   return { appearance: normalizeAppearance(data.appearance), library: normalizeLibrary(data.library) };
+}
+
+// Missing fields are valid in older profiles. A malformed container must never
+// be treated as an empty library and silently replaced by the next UI change.
+export function parseUiState(raw: string): UiState {
+  const data: unknown = JSON.parse(raw);
+  const validRecord = (item: unknown) => item !== null && typeof item === 'object' && !Array.isArray(item);
+  if (!validRecord(data)) throw new Error('Invalid profile');
+  const profile = record(data);
+  for (const key of ['appearance', 'library']) {
+    if (key in profile && !validRecord(profile[key])) throw new Error('Invalid profile section');
+  }
+  return { appearance: normalizeAppearance(profile.appearance), library: normalizeLibrary(profile.library, 'stored') };
 }

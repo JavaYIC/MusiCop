@@ -1,3 +1,4 @@
+import { get } from './dom.js';
 import type { UiAppearance } from '../shared/contracts.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
@@ -31,7 +32,7 @@ const hexColor = /^#[a-f0-9]{6}$/i;
 const fallbackAccent = '#dc5932';
 const sidebarLabels: Readonly<Record<string, MessageKey>> = {
   recent: 'ui.recent', plugins: 'ui.plugins', collection: 'ui.favorites', playlists: 'ui.browsePlaylists',
-  saved: 'ui.savedPlaylists', local: 'ui.localMusic',
+  saved: 'ui.savedPlaylists', local: 'app.localLists',
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, key?: MessageKey): HTMLElementTagNameMap[K] {
@@ -124,8 +125,10 @@ function colorFromArtwork(image: HTMLImageElement): string | undefined {
 
 function safeArtwork(value?: string): string | undefined {
   if (!value) return undefined;
-  const url = URL.parse(value, location.href);
-  if (!url || url.username || url.password) return undefined;
+  if (/^\.\/demo-(morning|shore|lantern)\.webp$/.test(value)) return new URL(value, location.href).href;
+  let url: URL;
+  try { url = new URL(value, location.href); } catch { return undefined; }
+  if (url.username || url.password) return undefined;
   if (url.protocol === 'https:' || (url.protocol === 'app:' && url.host === 'player')) return url.href;
   return undefined;
 }
@@ -175,6 +178,8 @@ export class AppearanceController {
     this.apply();
   }
 
+  get current(): Readonly<UiAppearance> { return this.appearance; }
+
   get value(): UiAppearance { return { ...this.appearance, hiddenNav: [...this.appearance.hiddenNav] }; }
 
   get theme(): 'light' | 'dark' {
@@ -212,6 +217,10 @@ export class AppearanceController {
   private apply(): void {
     const { coverTone, hiddenNav, inlineLyrics, lyricShadow, miniStyle, miniVariant, playerDisplay, playerTheme } = this.appearance;
     this.root.dataset.theme = this.theme;
+    this.root.classList.toggle('dark', this.theme === 'dark');
+    const lyrics = get('toggle-lyrics');
+    lyrics.setAttribute('aria-expanded', String(playerDisplay !== 'cover'));
+    localize(lyrics, playerDisplay === 'cover' ? 'app.showLyrics' : 'app.hideLyrics');
     this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme : playerTheme;
     this.root.dataset.playerDisplay = playerDisplay;
     this.root.dataset.coverTone = coverTone;
@@ -230,7 +239,7 @@ export class AppearanceController {
     const { accent, coverTone } = this.appearance;
     const accentSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
     const dark = this.theme === 'dark';
-    const appBackground = rgb(dark ? '#2d2825' : '#f1ebe2');
+    const appBackground = rgb(dark ? '#2a2a28' : '#f1f0ef');
     const focus = readableAccent(accentSeed, appBackground);
     const fillText = contrast(focus, white) > contrast(focus, black) ? '#ffffff' : '#151914';
     this.root.style.setProperty('--appearance-accent', hex(accentSeed));
@@ -238,9 +247,9 @@ export class AppearanceController {
     this.root.style.setProperty('--accent-text', fillText);
 
     const playerDark = this.root.dataset.playerTheme === 'dark';
-    const base = rgb(playerDark ? '#24201e' : '#f2ede5');
+    const base = rgb(playerDark ? '#191918' : '#f8f8f6');
     const coverSeed = this.coverColor ? rgb(this.coverColor) : accentSeed;
-    const tones = { off: 0, soft: 0.12, vivid: 0.26, tinted: 0.17 };
+    const tones = { off: 0, soft: 0.08, vivid: 0.22, tinted: 0.14 };
     const tint = coverTone === 'tinted' ? blend(coverSeed, accentSeed, 0.6) : coverSeed;
     const playerBackground = blend(base, tint, tones[coverTone]);
     const playerAccent = readableAccent(coverTone === 'off' ? accentSeed : tint, playerBackground);
@@ -305,6 +314,9 @@ export class AppearanceController {
       menu.inert = !open;
     };
     openMenu(false);
+    anchor.addEventListener('focusout', event => {
+      if (event.relatedTarget instanceof Node && !anchor.contains(event.relatedTarget)) openMenu(false);
+    });
     this.closePalette = () => openMenu(false);
     trigger.addEventListener('click', () => openMenu(menu.dataset.open !== 'true'));
     document.addEventListener('pointerdown', (event) => {
@@ -327,7 +339,6 @@ export class AppearanceController {
     heading.id = id + '-title';
     dialog.setAttribute('aria-labelledby', heading.id);
     const close = action(undefined, 'appearance-close', () => dialog.close());
-    close.textContent = '×';
     localizeAttribute(close, 'aria-label', 'ui.close');
     const top = element('header', 'appearance-dialog-header');
     top.append(heading, close);

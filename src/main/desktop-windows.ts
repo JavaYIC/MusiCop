@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type Rectangle
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange } from '../shared/contracts.js';
+import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange, DesktopWindowState } from '../shared/contracts.js';
 import { restrictWindowNavigation } from './player-window.js';
 
 const lyricsUrl = 'app://player/desktop-lyrics.html';
@@ -91,6 +91,9 @@ export class DesktopWindows {
     this.primary.on('move', this.scheduleSave);
     this.primary.on('resize', this.scheduleSave);
     this.primary.on('close', this.save);
+    this.primary.on('maximize', this.publishWindowState);
+    this.primary.on('unmaximize', this.publishWindowState);
+    this.primary.webContents.on('did-finish-load', this.publishWindowState);
     ipcMain.handle(stateChannel, (event) => this.fromLyrics(event) ? this.latest : undefined);
     ipcMain.handle(offsetChannel, (event, change: DesktopOffsetChange) => {
       if (!this.fromLyrics(event) || this.primary.isDestroyed()) return;
@@ -153,6 +156,8 @@ export class DesktopWindows {
     this.primary.removeListener('move', this.scheduleSave);
     this.primary.removeListener('resize', this.scheduleSave);
     this.primary.removeListener('close', this.save);
+    this.primary.removeListener('maximize', this.publishWindowState);
+    this.primary.removeListener('unmaximize', this.publishWindowState);
     for (const channel of [stateChannel, offsetChannel, closeChannel]) ipcMain.removeHandler(channel);
     if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) this.lyricsWindow.close();
   }
@@ -180,6 +185,7 @@ export class DesktopWindows {
     win.setMaximizable(false);
     win.setResizable(false);
     win.setAlwaysOnTop(true);
+    this.publishWindowState();
     this.scheduleSave();
   }
 
@@ -196,8 +202,19 @@ export class DesktopWindows {
     if (this.preferences.normal) win.setBounds(visibleBounds(this.preferences.normal));
     if (this.resumeMaximized) win.maximize();
     this.resumeMaximized = false;
+    this.publishWindowState();
     this.scheduleSave();
   }
+
+  private readonly publishWindowState = (): void => {
+    if (this.primary.isDestroyed() || this.primary.webContents.isDestroyed()) return;
+    const state: DesktopWindowState = {
+      maximized: this.primary.isMaximized(),
+      lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
+      mode: this.mode ?? 'normal',
+    };
+    this.primary.webContents.send('music:window-state', state);
+  };
 
   private toggleLyrics(): void {
     if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) {
@@ -241,6 +258,7 @@ export class DesktopWindows {
     window.once('closed', () => {
       if (this.lyricsWindow !== window) return;
       this.lyricsWindow = undefined;
+      this.publishWindowState();
       if (!this.primary.isDestroyed()) this.primary.webContents.setBackgroundThrottling(true);
     });
     window.webContents.once('did-finish-load', () => {
@@ -248,6 +266,7 @@ export class DesktopWindows {
     });
     window.once('ready-to-show', () => {
       if (!window.isDestroyed()) window.showInactive();
+      this.publishWindowState();
     });
     void window.loadURL(lyricsUrl).catch(() => {
       if (!window.isDestroyed()) window.close();

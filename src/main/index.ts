@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import path from 'node:path';
-import type { ApiReply, DesktopCommand, MusicApi, Song } from '../shared/contracts.js';
+import type { ApiReply, DesktopCommand, MusicApi, PluginInfo, Song } from '../shared/contracts.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
+import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
 import { resolveFishAudio } from './fish.js';
 import { IncompetechProvider } from './incompetech.js';
@@ -36,6 +37,32 @@ function safeMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+async function confirmPlugin(
+  owner: BrowserWindow, plugin: PluginInfo, previous: PluginInfo | undefined, english: boolean,
+): Promise<boolean> {
+  if (owner.isDestroyed()) return false;
+  const details = [plugin.id + ' · ' + plugin.version];
+  if (previous) {
+    details.push(english
+      ? `This replaces ${previous.name} ${previous.version} on this device. Playback and downloads from the old plugin will stop.`
+      : `将替换本机的「${previous.name}」${previous.version}，旧插件提供的播放和下载将停止。`);
+  }
+  if (plugin.resolverOrigin) {
+    details.push(english
+      ? `If a track is unavailable, this plugin can send the public track ID to ${plugin.resolverOrigin}. The service can see your IP address. No account credentials are sent.`
+      : `歌曲不可用时，插件会向 ${plugin.resolverOrigin} 查询公开歌曲编号。该服务可见你的 IP 地址。MusiCop 不会向它发送登录凭据。`);
+  }
+  const choice = await dialog.showMessageBox(owner, {
+    type: 'question',
+    message: english ? `Install ${plugin.name}?` : `安装「${plugin.name}」？`,
+    detail: details.join('\n\n'),
+    buttons: english ? ['Cancel', 'Install'] : ['取消', '安装'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return !owner.isDestroyed() && choice.response === 1;
+}
+
 function connectWindow(
   player: PlayerSession,
   remoteAudio: RemoteAudio,
@@ -45,6 +72,15 @@ function connectWindow(
 ): () => void {
   const incompetech = new IncompetechProvider();
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
+  let draining = false;
+  app.on('before-quit', event => {
+    if (!ui.saving) return;
+    event.preventDefault();
+    if (!draining) {
+      draining = true;
+      void ui.flush().then(() => { draining = false; app.quit(); });
+    }
+  });
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
   const commands: ReadonlySet<DesktopCommand> = new Set([
     'minimize', 'maximize', 'close', 'normal', 'classic', 'strip', 'cover', 'wide', 'lyrics',
@@ -52,11 +88,15 @@ function connectWindow(
   let window: BrowserWindow | null = null;
   let desktop: DesktopWindows | null = null;
   let installDialogOpen = false;
+  let prepareRestart: (() => Promise<boolean>) | undefined;
   const updates = createUpdates((state) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
         window.webContents.getURL() === playerUrl) {
       window.webContents.send('music:update-status', state);
     }
+  }, async () => {
+    const saved = await prepareRestart?.();
+    return remoteAudio.activeDownload ? 'download-active' : Boolean(saved);
   });
   const reveal = () => {
     if (window) {
@@ -65,9 +105,11 @@ function connectWindow(
       return;
     }
     window = player.createWindow();
+    prepareRestart = guardWindowClose(window, language, remoteAudio);
     desktop = new DesktopWindows(window, window.webContents.session, userData);
     desktop.setLanguage(language());
     window.once('closed', () => {
+      prepareRestart = undefined;
       desktop?.dispose();
       desktop = null;
       window = null;
@@ -154,7 +196,15 @@ function connectWindow(
       case 'plugin': {
         const track = await catalog.find(key);
         if (!track) throw new UserError('音源插件已移除。');
-        return { ok: true, url: player.allowMedia(track.url) };
+        return remoteAudio.register(track.track, {
+          url: track.url,
+          providerId: track.track.id.split(':')[0],
+          providerKind: 'plugin',
+          providerName: track.providerName,
+          // Catalog times are optional display hints, not verified stream durations.
+          durationMs: 0,
+          downloadAllowed: false,
+        });
       }
       default: throw new UserError('未知的歌曲来源。');
     }
@@ -188,13 +238,16 @@ function connectWindow(
   handle('installPlugin', async () => {
     if (!window || installDialogOpen) return null;
     installDialogOpen = true;
+    const owner = window;
     try {
-      const selection = await dialog.showOpenDialog(window, {
+      const selection = await dialog.showOpenDialog(owner, {
         title: language() === 'en' ? 'Install audio source manifest' : '安装音源清单',
         properties: ['openFile'],
         filters: [{ name: language() === 'en' ? 'Audio source manifest' : '音源清单', extensions: ['json'] }],
       });
-      return selection.canceled ? null : await catalog.install(selection.filePaths[0]);
+      if (selection.canceled || !selection.filePaths[0] || owner.isDestroyed()) return null;
+      return await catalog.install(selection.filePaths[0], (next, previous) =>
+        confirmPlugin(owner, next, previous, language() === 'en'));
     } finally {
       installDialogOpen = false;
     }
@@ -204,10 +257,10 @@ function connectWindow(
   handle('updateStatus', async () => updates.status());
   handle('installUpdate', async () => updates.install());
   handle('saveAppearance', async (appearance) => {
-    ui.saveAppearance(appearance);
+    await ui.saveAppearance(appearance);
     desktop?.setLanguage(language());
   });
-  handle('saveLibrary', async (library) => { ui.saveLibrary(library); });
+  handle('saveLibrary', library => ui.saveLibrary(library));
   handle('desktopCommand', async (command) => {
     if (!commands.has(command)) throw new UserError('不支持该窗口操作。');
     desktop?.command(command);
@@ -239,7 +292,10 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit();
   });
   void app.whenReady().then(async () => {
-    Menu.setApplicationMenu(null);
+    // Native edit / app roles keep macOS shortcuts such as Cmd+V and Cmd+Q.
+    Menu.setApplicationMenu(process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+      : null);
     if (process.platform === 'win32') app.setAppUserModelId('io.github.javayic.musicop');
     const userData = app.getPath('userData');
     if (process.platform === 'win32' && app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
@@ -250,7 +306,7 @@ if (!app.requestSingleInstanceLock()) {
       new PlayerSession(remoteAudio),
       remoteAudio,
       new NeteaseProvider(path.join(userData, 'netease-session.bin')),
-      new PluginCatalog(path.join(userData, 'plugins')),
+      new PluginCatalog(path.join(userData, 'plugins'), id => remoteAudio.revokePlugin(id)),
       userData,
     );
     revealWindow();

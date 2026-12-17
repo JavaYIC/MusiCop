@@ -1,0 +1,330 @@
+import { strict as assert } from 'node:assert';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, webkit } from 'playwright-core';
+import { accessibilityAudit } from './accessibility.mjs';
+
+const auditPage = await accessibilityAudit();
+
+const root = fileURLToPath(new URL('../dist-mobile/', import.meta.url));
+const types = { '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html', '.ico': 'image/x-icon',
+  '.wav': 'audio/wav', '.webp': 'image/webp' };
+const server = createServer(async (request, response) => {
+  try {
+    const name = new URL(request.url, 'http://127.0.0.1').pathname.slice(1) || 'index.html';
+    if (!/^(demo\/)?[\w.-]+$/.test(name) || !types[path.extname(name)]) throw new Error();
+    const bytes = await readFile(path.join(root, name));
+    const headers = { 'Content-Type': types[path.extname(name)], 'Accept-Ranges': 'bytes' };
+    const range = request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Math.min(bytes.length - 1, Number(range[2] || bytes.length - 1));
+      if (start > end) return response.writeHead(416).end();
+      response.writeHead(206, { ...headers, 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length,
+        'Content-Length': end - start + 1 }).end(bytes.subarray(start, end + 1));
+    } else response.writeHead(200, { ...headers, 'Content-Length': bytes.length }).end(bytes);
+  } catch { response.writeHead(404).end(); }
+});
+
+const capture = process.argv.find(arg => arg.startsWith('--screens='))?.slice(10);
+const engine = process.argv.includes('--webkit') ? webkit : chromium;
+const channel = process.argv.find(arg => arg.startsWith('--channel='))?.slice(10);
+const sizes = [[320,568], [375,667], [390,844], [430,932], [667,375], [844,390], [768,1024], [1024,768]];
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const url = 'http://127.0.0.1:' + server.address().port;
+let browser;
+try {
+  browser = await engine.launch({
+    headless: true,
+    ...(engine === chromium && { channel, args: ['--mute-audio'] }),
+  });
+  if (capture) await mkdir(capture, { recursive: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'zh-CN',
+    isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10_000);
+  const errors = [];
+  const layoutErrors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(response.status() + ' ' + new URL(response.url()).pathname);
+  });
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text().slice(0, 160));
+  });
+  await page.addInitScript(() => {
+    // The credential and public HTTP bridges use local fixtures. Bundles, WAVs, Vue views
+    // and local storage are exercised in a clean browser context.
+    window.webkit ??= {};
+    window.webkit.messageHandlers ??= { bridge: {} };
+    // Delay the initial account lookup to verify sign-in cannot race a restore.
+    const restored = new Promise(resolve => { window.resumeAccount = resolve; });
+    if (sessionStorage.accountChecked) window.resumeAccount();
+    sessionStorage.accountChecked = '1';
+    let signedIn = false;
+    let verified = false;
+    const candidate = 'qa-candidate';
+    window.Capacitor = {
+      PluginHeaders: [
+        { name: 'MusiCopCredentials', methods: ['request', 'set', 'clear'].map(name => ({ name, rtype: 'promise' })) },
+        { name: 'CapacitorHttp', methods: [{ name: 'get', rtype: 'promise' }] },
+      ],
+      nativePromise: async (plugin, method, options) => {
+        if (plugin === 'CapacitorHttp' && method === 'get') {
+          window.alternateAttempts = (window.alternateAttempts ?? 0) + 1;
+          return { status: 200, data: JSON.stringify({ code: 404, data: null }) };
+        }
+        if (plugin !== 'MusiCopCredentials') throw new Error('Unexpected bridge call');
+        if (method === 'set' && verified && options.candidateId === candidate) { signedIn = true; return; }
+        if (method === 'clear') { verified = signedIn = false; return; }
+        if (method !== 'request') throw new Error('Unexpected method');
+        const api = new URL(options.url);
+        if (api.origin !== 'https://music.163.com') throw new Error('Unexpected destination');
+        if (api.pathname === '/api/login/qrcode/unikey') return { status: 200, data: { code: 200, unikey: 'qa-key-for-ui' } };
+        if (api.pathname === '/api/login/qrcode/client/login') return { status: 200, data: { code: 803 }, candidateId: candidate };
+        if (api.pathname === '/api/nuser/account/get') {
+          await restored;
+          if (options.authenticated && options.candidateId === candidate) verified = true;
+          if (!verified && !signedIn) return { status: 401, data: { code: 401 } };
+          return { status: 200, data: { code: 200, profile: { userId: 602, nickname: 'Fixture' } } };
+        }
+        if (api.pathname === '/api/user/playlist' && options.authenticated && signedIn) {
+          return { status: 200, data: { code: 200, playlist: [{ id: 601, name: 'Fixture playlist', trackCount: 1 }], more: false } };
+        }
+        if (api.pathname === '/api/v6/playlist/detail' && options.authenticated && signedIn) {
+          return { status: 200, data: { code: 200, playlist: { tracks: [{ id: 610, name: 'Private track', dt: 24000 }] } } };
+        }
+        if (api.pathname === '/api/song/lyric') return { status: 200, data: { code: 200, lrc: { lyric: '[00:00.00]Fixture' } } };
+        if (api.pathname === '/api/song/enhance/player/url') {
+          if (options.authenticated !== signedIn) throw new Error('Account request mismatch');
+          window.playbackAttempts = (window.playbackAttempts ?? 0) + 1;
+          if (window.networkFailure) throw new Error('Offline');
+          return { status: 200, data: { code: 200, data: [{ code: 200, freeTrialInfo: { end: 30 } }] } };
+        }
+        if (api.pathname === '/api/cloudsearch/pc') {
+          return { status: 200, data: { code: 200, result: { songs: [{ id: 6001, name: 'A very long test title · 测试歌曲',
+            ar: [{ name: 'Fixture artist' }], al: { name: 'Album' }, dt: 24_000 }] } } };
+        }
+        throw new Error('Unexpected path');
+      },
+    };
+  });
+  async function inspect(label) {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const { width, height } = page.viewportSize();
+    const name = engine.name() + '-' + width + 'x' + height + '-' + label;
+    const audit = await page.evaluate(() => {
+      const issues = [];
+      if (document.documentElement.scrollWidth > innerWidth + 1) issues.push('document overflow');
+      for (const node of document.querySelectorAll('.app-shell, .titlebar, .library, .view, .player, .playlist-actions, .track-list, .now-playing, .library-playback-status, .playback-status, dialog[open], .appearance-dialog-content')) {
+        if (node.offsetWidth && node.scrollWidth > node.clientWidth + 2) issues.push((node.id || node.className) + ' width ' + node.scrollWidth + '/' + node.clientWidth);
+      }
+      const selector = document.querySelector('dialog[open]') ? 'dialog[open] button' :
+        '.titlebar button, .player button, .view-header button, .track-row button, .playlist-actions button, .playback-actions button';
+      for (const control of document.querySelectorAll(selector)) {
+        const bounds = control.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) continue;
+        if (bounds.left < -1 || bounds.right > innerWidth + 1) issues.push('off screen ' + (control.id || control.className));
+        if (!document.querySelector('dialog[open]') && control.closest('.player') && bounds.bottom > innerHeight + 1) issues.push('player overflow ' + control.id);
+        if (control.tagName === 'BUTTON' && !control.textContent.trim() && !control.getAttribute('aria-label')) issues.push('no label ' + control.id);
+      }
+      const toast = document.querySelector('#notice').getBoundingClientRect();
+      for (const button of document.querySelectorAll('.playback-actions button')) {
+        const rect = button.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        const host = button.closest('.stage-song, .library-playback-status').getBoundingClientRect();
+        if (rect.top < Math.max(0, host.top) - 1 || rect.bottom > Math.min(innerHeight, host.bottom) + 1) {
+          issues.push('clipped playback action ' + button.id);
+        }
+        if (toast.width && rect.top < toast.bottom && rect.bottom > toast.top && rect.left < toast.right && rect.right > toast.left) {
+          issues.push('notice overlaps playback action ' + button.id);
+        }
+      }
+      return [...new Set(issues)];
+    });
+    if (audit.length) { console.warn(name, audit); layoutErrors.push([name, audit]); }
+    await auditPage.run(page, name, layoutErrors);
+    if (capture) {
+      // Playwright WebKit injects an inline stylesheet on page.screenshot, blocked
+      // by the app's CSP. Capture its accessibility tree without weakening CSP.
+      await writeFile(path.join(capture, name + '.aria.yml'), await page.locator('body').ariaSnapshot());
+      if (engine === chromium) await page.screenshot({ path: path.join(capture, name + '.png'), caret: 'initial' });
+    }
+  }
+  const ready = () => page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
+  await page.goto(url);
+  await ready().catch(error => { console.error(errors); throw error; });
+  assert.equal(await page.locator('html').getAttribute('data-platform'), 'ios');
+  for (const id of ['window-close', 'nav-plugins', 'app-update', 'window-mini', 'desktop-lyrics-toggle']) {
+    assert.ok(await page.locator('#' + id).isHidden(), id + ' should be hidden');
+  }
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('#search-results img')).filter(img => img.naturalWidth > 0).length === 3);
+  assert.match(await page.locator('#play-toggle').evaluate(node => getComputedStyle(node, '::before').webkitMaskImage), /data:image\/svg/);
+  assert.ok(await page.getByRole('button', { name: /^播放.*晨间来信.*MusiCop/ }).first().isVisible());
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('home');
+    await page.locator('#app-settings').tap();
+    await inspect('settings');
+    await page.locator('#appearance-settings-dialog .appearance-close').tap();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#account-button').tap();
+  assert.ok(await page.locator('#start-login').isDisabled());
+  await page.locator('#close-account').tap();
+  await page.locator('#account-button').tap();
+  assert.ok(await page.locator('#start-login').isDisabled());
+  await page.evaluate(() => window.resumeAccount());
+  await page.locator('#start-login').tap();
+  await page.waitForFunction(() => document.querySelector('#qr-image').naturalWidth > 0);
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#account-name').textContent(), 'Fixture');
+  await page.locator('#nav-playlists').tap();
+  await page.locator('#playlist-results').getByText('Fixture playlist', { exact: true }).tap();
+  await page.locator('#playlist-tracks').getByText('Private track', { exact: true }).waitFor();
+  await inspect('account-playlist');
+  await page.locator('#playlist-tracks .track-select').tap();
+  await page.locator('#library-playback-status').waitFor();
+  assert.match(await page.locator('#library-playback-status-text').innerText(), /当前账号.*试听.*备用音源/);
+  assert.ok(await page.locator('#library-playback-login').isHidden());
+  assert.equal(await page.evaluate(() => window.alternateAttempts), 2);
+  await inspect('account-preview');
+  await page.locator('#nav-search').tap();
+  assert.equal(await page.locator('#playlist-tracks .track-row').count(), 0);
+  // Mixing in a local track must not make it part of the account queue.
+  await page.locator('#search-results .row-options').first().tap();
+  await page.locator('#action-body .action-choice').nth(1).tap();
+  await page.locator('#account-button').tap();
+  await page.locator('#sign-out').tap();
+  await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#playlist-results').getByText('Fixture playlist', { exact: true }).waitFor({ state: 'detached' });
+  await page.locator('#nav-back').tap();
+  await page.locator('#playlist-catalog').waitFor();
+  assert.ok(await page.locator('#playlist-detail').isHidden());
+  assert.equal(await page.locator('#playlist-title').textContent(), '');
+  assert.equal(await page.getByText('Private track', { exact: true }).count(), 0);
+  assert.ok(await page.locator('#library-playback-status').isHidden());
+  assert.ok(await page.locator('#audio').evaluate(a => a.paused && !a.getAttribute('src')));
+  await page.locator('#show-queue').tap();
+  assert.equal(await page.locator('#queue-results .track-row').count(), 1);
+  assert.equal(await page.locator('#queue-results .track-row').getAttribute('data-source'), 'demo');
+  await page.locator('#close-queue').tap();
+  await page.locator('#nav-search').tap();
+  if (capture) await page.locator('#notice').waitFor({ state: 'hidden' });
+  await page.locator('#search-results .track-select').first().tap();
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#audio');
+    return audio.duration === 24 && audio.currentTime > 0.1 && !audio.paused;
+  }).catch(async error => {
+    console.error('Audio probe', await page.locator('#audio').evaluate(node => [node.readyState, node.networkState, node.error?.message]), errors);
+    throw error;
+  });
+  await page.locator('#play-toggle').tap();
+  await page.waitForFunction(() => document.querySelector('#audio').paused);
+  await page.locator('#show-now').tap();
+  await page.locator('#lyrics-scroll .lyric-line.active').waitFor();
+  await page.locator('#lyrics-scroll .lyric-line').nth(1).tap();
+  await page.waitForFunction(() => document.querySelector('#audio').currentTime >= 6);
+  await page.locator('#play-toggle').tap();
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('now');
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#close-now').tap();
+  await page.locator('#show-queue').tap();
+  assert.equal(await page.locator('#queue-results .track-row').count(), 3);
+  await page.locator('#queue-results .row-remove').last().tap();
+  assert.equal(await page.locator('#queue-results .track-row').count(), 2);
+  await inspect('queue');
+  await page.locator('#close-queue').tap();
+  await page.locator('#search-input').fill('Fixture');
+  await page.locator('#search-input').press('Enter');
+  await page.locator('[data-song-id="6001"] .track-select').waitFor();
+  await inspect('search');
+  await page.locator('#search-results .row-options').first().tap();
+  await page.locator('#action-body .action-choice').first().tap();
+  await page.locator('#action-body .action-choice').first().tap();
+  await page.locator('#action-back').tap();
+  await page.locator('#action-body .action-choice').first().tap();
+  await page.locator('#new-list-name').fill('我的歌单');
+  await page.locator('#action-body .primary-button').tap();
+  await page.locator('#nav-playlists').tap();
+  await page.locator('#catalog-local .nav-button').first().tap();
+  await page.locator('#playlist-tracks .track-select').waitFor();
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('playlist');
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#app-settings').tap();
+  await page.locator('#appearance-settings-dialog').getByText('English', { exact: true }).tap();
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  await page.locator('#appearance-settings-dialog').getByText('Dark', { exact: true }).first().tap();
+  await inspect('dark-settings');
+  await page.reload();
+  await ready();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await page.waitForFunction(() => document.querySelector('#search-input').placeholder === 'Song, artist, or album');
+  assert.equal(await page.locator('label[for="search-input"]').textContent(), 'Song, artist, or album');
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.waitForFunction(() => document.querySelector('#search-input').placeholder === 'Search songs, artists, or albums');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.getByRole('button', { name: /^Play.*晨间来信.*MusiCop/ }).first().isVisible());
+  await inspect('dark-home');
+  await page.locator('#nav-playlists').tap();
+  await page.locator('#catalog-local .nav-button').filter({ hasText: '我的歌单' }).tap();
+  await page.locator('#playlist-tracks .row-options').tap();
+  await page.locator('#action-body .action-danger').tap();
+  await inspect('confirm');
+  await page.locator('#action-cancel').tap();
+  await page.locator('#action-close').tap();
+  assert.equal(await page.locator('#playlist-tracks .track-select').count(), 1);
+  await page.locator('#playlist-tracks .row-options').tap();
+  await page.locator('#action-body .action-danger').tap();
+  await page.locator('#action-confirm').tap();
+  await page.locator('#playlist-detail-message').waitFor();
+  assert.equal(await page.locator('#playlist-tracks .track-select').count(), 0);
+  await page.locator('#playlist-pin').tap();
+  await page.locator('#action-body .action-danger').tap();
+  await page.locator('#action-confirm').tap();
+  await page.locator('#no-local-lists').waitFor();
+  assert.equal(await page.locator('#catalog-local .nav-button').count(), 0);
+  await page.locator('#search-input').fill('Fixture');
+  await page.locator('#search-input').press('Enter');
+  await page.locator('#search-results [data-song-id="6001"] .track-select').tap();
+  await page.locator('#library-playback-login').waitFor();
+  assert.match(await page.locator('#library-playback-status-text').innerText(), /guests.*preview.*alternate/);
+  assert.equal(await page.evaluate(() => window.alternateAttempts), 2);
+  for (const [width, height] of [[320,568], [390,844], [667,375], [768,1024]]) {
+    await page.setViewportSize({ width, height });
+    await inspect('guest-preview');
+    await page.locator('#show-now').tap();
+    await inspect('preview-now');
+    await page.locator('#close-now').tap();
+  }
+  await page.evaluate(() => { window.networkFailure = true; });
+  await page.locator('#library-playback-retry').tap();
+  await page.locator('#library-playback-status-text').filter({ hasText: 'Check your connection' }).waitFor();
+  assert.ok(await page.locator('#library-playback-login').isHidden());
+  await page.evaluate(() => { window.networkFailure = false; });
+  await page.locator('#show-now').tap();
+  await page.locator('#playback-retry').tap();
+  await page.locator('#playback-login').waitFor();
+  assert.equal(await page.evaluate(() => window.playbackAttempts), 3);
+  assert.equal(await page.evaluate(() => window.alternateAttempts), 6);
+  await page.locator('#close-now').tap();
+  await page.locator('#nav-search').tap();
+  await page.locator('#search-results .track-select').first().tap();
+  await page.waitForFunction(() => document.querySelector('#audio').currentTime > 0.1);
+  await page.locator('#play-toggle').tap();
+  assert.ok(await page.locator('#library-playback-status').isHidden());
+  auditPage.report();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(layoutErrors, []);
+  console.log(engine.name(), 'mobile QR/account fixture, audio, lyrics, queue, search fixture, local library, settings and layouts passed:', sizes.length, 'viewports');
+} finally {
+  try { await browser?.close(); } finally { await new Promise(resolve => server.close(resolve)); }
+}

@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import type { RendererMusicApi, StreamResult } from '../shared/contracts.js';
+import { playbackMessages } from '../shared/playback.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { MobileNetease } from './netease.js';
 import type { NeteaseRequest, NeteaseSession } from './netease.js';
@@ -32,7 +33,6 @@ const browserSession: NeteaseSession = {
   async set() { throw new Error('扫码登录仅在 iOS 应用中可用。'); },
   async clear() {},
 };
-
 
 export function createMobileMusicApi(services: MobileServices = {}): RendererMusicApi {
   const ios = Capacitor.getPlatform() === 'ios';
@@ -71,9 +71,11 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
         return { ok: true, url: alternate.href, media: { providerName: 'Fish', durationMs: track.durationMs } };
       }
       if (direct?.preview && !signedIn) {
-        return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: '网易云给访客提供的是试听片段。扫码登录后会用你的账号重试这首歌。' };
+        return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: playbackMessages.guestPreview };
       }
-      return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '网易云暂未提供这首歌的完整音源。' };
+      const message = !direct ? playbackMessages.network
+        : direct.preview ? playbackMessages.accountPreview : playbackMessages.unavailable;
+      return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message };
     },
     async download() { return 'cancelled'; },
     qrStart: () => netease.qrStart(),

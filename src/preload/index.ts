@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ApiReply, DesktopOffsetChange, MusicApi, RendererMusicApi, UpdateState } from '../shared/contracts.js';
+import type { ApiReply, DesktopOffsetChange, DesktopWindowState, MusicApi, RendererMusicApi, UpdateState } from '../shared/contracts.js';
 
 async function call<Key extends keyof MusicApi>(
   method: Key,
@@ -10,7 +10,23 @@ async function call<Key extends keyof MusicApi>(
   return reply.value;
 }
 
+let flush: (() => Promise<boolean>) | undefined;
+ipcRenderer.on('music:prepare-close', async (_event, id: string) => {
+  let saved = true;
+  try { if (flush) saved = await flush(); }
+  catch { saved = false; }
+  ipcRenderer.send('music:close-ready', id, saved);
+});
+
+let windowState: DesktopWindowState | undefined;
+const windowListeners = new Set<(state: DesktopWindowState) => void>();
+ipcRenderer.on('music:window-state', (_event, state: DesktopWindowState) => {
+  windowState = state;
+  for (const listener of windowListeners) listener(state);
+});
+
 const music: RendererMusicApi = {
+  onBeforeClose: listener => { flush = listener; },
   search: (query) => call('search', query),
   lyrics: (source, id) => call('lyrics', source, id),
   stream: (source, id) => call('stream', source, id),
@@ -32,6 +48,11 @@ const music: RendererMusicApi = {
   publishDesktopLyrics: (state) => call('publishDesktopLyrics', state),
   updateStatus: () => call('updateStatus'),
   installUpdate: () => call('installUpdate'),
+  onWindowState: listener => {
+    windowListeners.add(listener);
+    if (windowState) listener(windowState);
+    return () => { windowListeners.delete(listener); };
+  },
   onUpdateStatus: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, state: UpdateState) => listener(state);
     ipcRenderer.on('music:update-status', receive);

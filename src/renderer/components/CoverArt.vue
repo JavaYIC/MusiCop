@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue';
 
-defineProps<{ url?: string; symbol: string }>();
+defineProps<{ url?: string }>();
 const failedUrl = shallowRef<string>();
 </script>
 
 <template>
   <span aria-hidden="true">
-    {{ symbol }}
-    <img v-if="url && url !== failedUrl" :key="url" :src="url" alt="" loading="lazy" @error="failedUrl = url" />
+    <img v-if="url && url !== failedUrl" :key="url" :src="url" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failedUrl = url" />
   </span>
 </template>

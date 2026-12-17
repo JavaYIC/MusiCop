@@ -4,14 +4,15 @@ import type { IncomingMessage } from 'node:http';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
-  if (typeof value !== 'string' || value.length > 4096) return undefined;
+  if (typeof value !== 'string' || value.length > 4096 || !/^https:\/\//i.test(value) ||
+      /[\s\\#\u0000-\u001f\u007f]/u.test(value)) return undefined;
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return undefined;
     if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/i.test(url.hostname)) {
       return undefined;
     }
-    if (/\.(?:local|localhost|internal|invalid|test|example|lan|home|onion)$/i.test(url.hostname)) {
+    if (/\.(?:local|localhost|internal|invalid|test|example|lan|home|onion|intranet|arpa)$/i.test(url.hostname)) {
       return undefined;
     }
     return url;

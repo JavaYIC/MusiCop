@@ -37,6 +37,12 @@ export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'cla
 export type DesktopOffsetChange = -100 | 100 | 'reset';
 export type Language = 'zh-CN' | 'en';
 
+export interface DesktopWindowState {
+  maximized: boolean;
+  lyricsVisible: boolean;
+  mode: 'normal' | 'classic' | 'strip' | 'cover' | 'wide';
+}
+
 export interface DesktopLyricsState {
   language?: Language;
   title: string;
@@ -84,6 +90,8 @@ export interface UserLibrary {
 export interface UiState {
   appearance: UiAppearance;
   library: UserLibrary;
+  /** Transient read status. Never persisted as part of the profile. */
+  storageStatus?: 'recovered' | 'unavailable';
 }
 
 export interface QrSession {
@@ -101,6 +109,7 @@ export interface PluginInfo {
   name: string;
   version: string;
   type: 'catalog' | 'resolver';
+  resolverOrigin?: string;
   trackCount: number;
 }
 
@@ -123,11 +132,13 @@ export interface ResolvedAudio {
   attribution?: string;
   licenseUrl?: string;
   providerId: string;
+  providerKind: 'builtin' | 'plugin';
   providerName: string;
 }
 
 export interface StreamMediaInfo {
   providerName: string;
+  pluginId?: string;
   durationMs?: number;
   attribution?: string;
   licenseUrl?: string;
@@ -169,6 +180,8 @@ export interface MusicApi {
 }
 
 export interface RendererMusicApi extends MusicApi {
+  onBeforeClose?(listener: () => Promise<boolean>): void;
+  onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;
 }
 

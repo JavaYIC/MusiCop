@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
+import { verifyLicensedDownload } from './download-smoke.mjs';
+import { verifyDesktopSession } from './session-smoke.mjs';
 
-const project = fileURLToPath(new URL('../', import.meta.url));
+const project = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const options = process.argv.slice(2);
 const online = options.includes('--online');
 const executable = options.find((arg) => arg.startsWith('--exe='))?.slice(6);
 const preview = options.find((arg) => arg.startsWith('--preview='))?.slice(10);
 const profile = await mkdtemp(path.join(tmpdir(), 'musicop-smoke-'));
-const app = await _electron.launch({
-  executablePath: executable,
-  args: [...(executable ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN'],
-  timeout: 30000,
-});
-
+let app;
 try {
+  app = await _electron.launch({
+    executablePath: executable,
+    args: [...(executable ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN', '--enable-logging=stderr'],
+    timeout: 30000,
+  });
   const page = await app.firstWindow();
   page.setDefaultTimeout(18000);
   const errors = [];
@@ -28,9 +30,9 @@ try {
   assert.ok(await page.locator('#app-update').isHidden());
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
-  assert.equal(await app.evaluate(({ safeStorage }) => {
-    return safeStorage.isEncryptionAvailable() &&
-      safeStorage.decryptString(safeStorage.encryptString('storage check')) === 'storage check';
+  assert.equal(await app.evaluate(async ({ safeStorage }) => {
+    return await safeStorage.isAsyncEncryptionAvailable() &&
+      (await safeStorage.decryptStringAsync(await safeStorage.encryptStringAsync('storage check'))).result === 'storage check';
   }), true);
 
   await page.locator('#search-results .track-select').filter({ hasText: '晨间来信' }).click();
@@ -71,11 +73,23 @@ try {
   await page.locator('#plugins-results .plugin-row').waitFor();
   const plugins = await page.evaluate(() => window.music.plugins());
   assert.equal(plugins.length, 1);
+  await app.evaluate(({ dialog }) => {
+    const original = dialog.showMessageBox;
+    dialog.showMessageBox = async (_owner, options) => {
+      dialog.showMessageBox = original;
+      if (options.cancelId !== 0 || options.defaultId !== 0 || !options.detail.includes('sample.catalog')) {
+        throw new Error('Missing replacement details or unsafe default');
+      }
+      return { response: 0 };
+    };
+  });
+  assert.equal(await page.evaluate(() => window.music.installPlugin()), null);
+  assert.deepEqual(await page.evaluate(() => window.music.plugins()), plugins);
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#plugins-results .plugin-row').getByRole('button', { name: /卸载/ }).click();
   await page.locator('#plugins-results .plugin-row').waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.music.plugins()), []);
-  console.log('Plugin selection, installation and removal passed');
+  console.log('Plugin selection, installation, replacement cancellation and removal passed');
 
   const settings = page.locator('#appearance-settings-dialog');
   await page.locator('#app-settings').click();
@@ -90,6 +104,22 @@ try {
   await page.waitForFunction(() => document.documentElement.lang === 'zh-CN');
   await settings.locator('.appearance-close').click();
   console.log('Live language switching and persistent desktop settings passed');
+
+  await verifyDesktopSession(app);
+  const rejected = await page.evaluate(async () => {
+    const calls = [
+      window.music.search(' '), window.music.search('x'.repeat(101)),
+      window.music.playlistTracks('unknown', '1'), window.music.stream('demo', 'missing'),
+      window.music.lyrics('unknown', '1'), window.music.download('not-a-grant'),
+      window.music.desktopCommand('unknown'),
+      window.music.saveLibrary(null), window.music.saveLibrary({ lists: [] }), window.music.saveAppearance({}),
+    ];
+    return (await Promise.allSettled(calls)).map(result => result.status);
+  });
+  assert.ok(rejected.every(status => status === 'rejected'));
+  console.log('Invalid IPC requests rejected:', rejected.length);
+
+  if (options.includes('--download')) await verifyLicensedDownload(app, page, profile);
 
   if (online) {
     await page.locator('#nav-search').click();
@@ -121,16 +151,57 @@ try {
     await page.locator('#search-input').fill('Pretender');
     await page.locator('#search-form').getByRole('button', { name: '搜索' }).click();
     const restrictedTrack = page.locator('#search-results [data-song-id="1365924378"] .track-select');
+    const official = await app.evaluate(async ({ app }) => {
+      const requireApp = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+      const { NeteaseProvider } = requireApp('./dist/main/netease.js');
+      const visitor = new NeteaseProvider(process.getBuiltinModule('path').join(app.getPath('userData'), 'guest-check.bin'));
+      try { await visitor.stream('1365924378'); return 'direct'; }
+      catch (error) { return error.code; }
+    });
+    assert.equal(official, 'LOGIN_REQUIRED_FOR_FULL_STREAM', 'NetEase visitor preview contract changed');
     await restrictedTrack.click();
-    await page.locator('#library-playback-login').waitFor();
-    assert.match(await page.locator('#library-playback-status-text').innerText(), /(?:访客|游客).*试听/);
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('#audio');
+      return !document.querySelector('#library-playback-status').hidden ||
+        (!audio.paused && audio.currentTime > 0.2 && Number.isFinite(audio.duration));
+    }, null, { timeout: 45_000 });
+    if (await page.locator('#library-playback-status').isVisible()) {
+      assert.ok(await page.locator('#library-playback-login').isVisible());
+      assert.match(await page.locator('#library-playback-status-text').innerText(), /(?:访客|游客).*试听.*备用音源/);
+      console.log('NetEase visitor preview with no live alternative, sign-in prompt verified');
+    } else {
+      // Availability changes by region and over time. A working alternate
+      // must match the recording duration and really play through the tail.
+      assert.equal(await page.locator('#player-title').innerText(), 'Pretender');
+      const duration = await page.locator('#audio').evaluate(audio => audio.duration);
+      assert.ok(Math.abs(duration - 326) <= 3, 'Unexpected recording length ' + duration);
+      const source = await page.locator('#now-source').textContent();
+      assert.ok(source && !source.includes('网易云'), 'Expected the alternate source to be identified');
+      await page.locator('#audio').evaluate(audio => {
+        window.tailPlayed = false;
+        audio.addEventListener('ended', () => {
+          window.tailPlayed = audio.currentTime >= audio.duration - 0.25;
+        }, { capture: true, once: true });
+        audio.currentTime = audio.duration - 3;
+      });
+      await page.waitForFunction(() => window.tailPlayed, null, { timeout: 25_000 });
+      console.log('NetEase visitor preview, alternate audio ended after seeking to final 3 seconds', source, duration);
+    }
 
     const playable = await page.evaluate((id) => window.music.stream('netease', id), reference.id);
     assert.ok(playable.ok);
     await app.evaluate(({ app }, playableUrl) => {
       const requireApp = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
       const { NeteaseProvider, NeteasePlaybackError } = requireApp('./dist/main/netease.js');
+      const { playbackMessages } = requireApp('./dist/shared/playback.js');
       const stream = NeteaseProvider.prototype.stream;
+      const song = NeteaseProvider.prototype.song;
+      // Deterministic fallback-miss fixture. None of the following assertions
+      // depend on a public resolver continuing to be available or unavailable.
+      NeteaseProvider.prototype.song = async function (id) {
+        if (id === '1365924378') return undefined;
+        return song.call(this, id);
+      };
       let authorized = false;
       let requests = 0;
       NeteaseProvider.prototype.qrCheck = async function () {
@@ -138,14 +209,20 @@ try {
         return { status: 'confirmed', account: { id: '1', name: '测试会话' } };
       };
       NeteaseProvider.prototype.stream = async function (id) {
+        if (id === '1365924378' && !authorized) {
+          throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', playbackMessages.guestPreview);
+        }
         if (authorized && id === '1365924378') {
           if (requests++ === 0) return playableUrl;
-          throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', '网易云为当前账号只提供了试听片段。');
+          throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.accountPreview);
         }
         return stream.call(this, id);
       };
     }, playable.url);
 
+    await restrictedTrack.click();
+    await page.locator('#library-playback-login').waitFor();
+    assert.match(await page.locator('#library-playback-status-text').innerText(), /(?:访客|游客).*试听.*备用音源/);
     await page.locator('#library-playback-login').click();
     await page.locator('#start-login').click();
     await page.locator('#account-dialog').waitFor({ state: 'hidden' });
@@ -157,11 +234,12 @@ try {
     await page.locator('#library-playback-status').waitFor({ state: 'hidden' });
     await restrictedTrack.click();
     await page.locator('#library-playback-status').waitFor();
-    assert.match(await page.locator('#library-playback-status-text').innerText(), /当前账号.*试听/);
+    assert.match(await page.locator('#library-playback-status-text').innerText(), /当前账号.*试听.*备用音源/);
     assert.equal(await page.locator('#library-playback-login').isVisible(), false);
     console.log('Exact Pretender guest restriction verified live; consent retry and account restriction verified with a fixture');
   }
   assert.deepEqual(errors, []);
 } finally {
-  await app.close();
+  try { await app?.close(); }
+  finally { await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); }
 }
