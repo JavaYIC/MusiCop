@@ -17,7 +17,12 @@ async function launch() {
   const page = await app.firstWindow();
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => errors.push(e.name));
-  page.on('console', e => { if (e.type() === 'error') errors.push('renderer error'); });
+  page.on('console', e => {
+    if (e.type() === 'error') {
+      const reason = e.text().match(/net::ERR_[A-Z_]+|CORS|Content Security Policy|TypeError|RangeError|ReferenceError|SyntaxError/);
+      errors.push(reason?.[0] ?? 'renderer error');
+    }
+  });
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   await app.evaluate(({ BrowserWindow }) => {
@@ -210,10 +215,111 @@ async function checkControls(page) {
   console.log('Native full screen, Escape, total/remaining time, hover preview, idle controls, presentation reset and copy mode passed.');
 }
 
+// Only this isolated process supplies synthetic song metadata. The playback
+// stream is MusiCop's own sample. Never write to the system clipboard.
+async function checkSongActions(page) {
+  const click = sel => page.locator(sel).click();
+  const key = '990000000001';
+  const cover = 'https://p1.music.126.net/testfixture/123.jpg';
+  await click('#close-now');
+  await page.route(cover + '*', route => route.fulfill({
+    path: path.join(project, 'dist/renderer/demo-morning.webp'), contentType: 'image/webp',
+    headers: { 'access-control-allow-origin': '*' },
+  }));
+  const state = await app.evaluateHandle(({ app, ipcMain }, { key, cover }) => {
+    const req = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const { NeteaseProvider } = req('./dist/main/netease.js');
+    const data = { comments: 0 };
+    const fixture = {
+      id: key, source: 'netease', title: 'Stage fixture', artist: 'Band', alias: '测试别名',
+      album: 'Live', durationMs: 24000, cover,
+    };
+    NeteaseProvider.prototype.search = async () => [fixture];
+    NeteaseProvider.prototype.song = async () => fixture;
+    NeteaseProvider.prototype.lyrics = async () => ({
+      primary: '[00:00]长音\n[00:04]第二句\n[00:08]第三句\n[00:12]第四句',
+      yrc: '[0,4000](0,500,0)长(500,3400,0)音',
+      translated: '[00:00]Long note', pronunciation: '[00:00]chang yin',
+      credits: [{ role: '作词', name: '测试作者' }],
+    });
+    NeteaseProvider.prototype.songComments = async id => {
+      if (id !== key) throw new Error('Unexpected comments request');
+      data.comments++;
+      return [{ author: '听众', body: '<b>演示文本</b>', likes: 5 }];
+    };
+    ipcMain.removeHandler('music:stream');
+    ipcMain.handle('music:stream', (_event, source, id) => {
+      if (source !== 'netease' || id !== key) return { ok: false, message: 'Unexpected fixture' };
+      return { ok: true, value: { ok: true, url: 'app://player/demo/morning.wav' } };
+    });
+    return data;
+  }, { key, cover });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+    document.execCommand = () => { throw new Error('Unexpected clipboard fallback'); };
+  });
+  await page.locator('#search-input').fill('Stage fixture');
+  await page.locator('#search-input').press('Enter');
+  await click('[data-song-id="' + key + '"] .track-select');
+  await page.waitForFunction(() => !document.querySelector('#audio').paused && document.querySelector('#audio').currentTime > .1);
+  await click('#play-toggle');
+  await click('#show-now');
+  await page.waitForFunction(() => document.querySelector('#now-cover').naturalWidth > 0);
+  assert.equal(await page.locator('#now-alias').textContent(), '测试别名');
+  assert.equal(await state.evaluate(obj => obj.comments), 0);
+  await click('#now-comments');
+  await page.locator('#stage-comments li').waitFor();
+  assert.equal(await page.locator('#stage-comments li p').textContent(), '<b>演示文本</b>');
+  assert.equal(await page.locator('#stage-comments li b').count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await state.evaluate(obj => obj.comments), 1);
+  await click('#now-settings');
+  await click('#rnp-hide-comments');
+  await click('#rnp-hide-song-alias-name');
+  await page.locator('#rnp-album-size').press('End');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.locator('#now-comments').isHidden());
+  assert.ok(await page.locator('#now-alias').isHidden());
+  assert.equal(await page.locator('#now-cover').getAttribute('src'), cover + '?param=800y800');
+  await click('#now-settings');
+  await click('#rnp-hide-song-alias-name');
+  await page.keyboard.press('Escape');
+  const copy = async (sel, name, expected) => {
+    await page.locator(sel).first().click({ button: 'right' });
+    const item = page.locator('#stage-menu').getByRole('menuitem', { name, exact: true });
+    assert.ok(await item.evaluate(node => getComputedStyle(node, '::before').webkitMaskImage !== 'none'));
+    await item.click();
+    assert.equal(await page.evaluate(() => window.copied), expected);
+  };
+  await copy('#now-title', '复制歌曲名', 'Stage fixture');
+  await copy('#now-alias', '复制歌曲别名', '测试别名');
+  await copy('#now-artwork', '复制图片地址', cover);
+  await copy('.lyric-line', '复制该句歌词', '长音\nchang yin\nLong note');
+  await click('#lyric-translation-toggle');
+  await copy('.lyric-line', '复制该句歌词', '长音\nchang yin');
+  await copy('.lyric-line', '复制翻译', 'Long note');
+  await copy('.lyric-line', '复制罗马音', 'chang yin');
+  await page.locator('#seek').evaluate(el => { el.value = '2.2'; el.dispatchEvent(new Event('input')); });
+  await page.locator('.timed-active .long-note.singing').first().waitFor();
+  await click('#word-timing-indicator');
+  assert.equal(await page.locator('#lyrics-scroll .timed-active').count(), 0);
+  await click('#word-timing-indicator');
+  await click('#now-settings');
+  await click('[data-setting="lyric-offset"] .rnp-offset button:last-child');
+  await click('[data-setting="lyric-contributors-display"] [value="show"]');
+  await page.keyboard.press('Escape');
+  assert.match(await page.locator('.lyric-credits').textContent(), /测试作者/);
+  await page.locator('.lyric-line').nth(1).click();
+  await page.waitForFunction(() => Math.abs(document.querySelector('#audio').currentTime - 3.9) < .01);
+  assert.ok(await page.locator('.lyric-line').nth(1).evaluate(el => el.classList.contains('active')));
+  console.log('Local fixture: alias, safe cover menu, icons, clipboard mock, on-demand comments, long note, offsets, credits and three lyric layers passed.');
+}
+
 try {
   const page = await launch();
   await checkPanel(page);
   await checkControls(page);
+  assert.deepEqual(errors, []);
   await app.close();
   app = undefined;
   const after = await launch();
@@ -223,6 +329,10 @@ try {
   assert.equal(await after.locator('#rnp-presentation-mode').isChecked(), false);
   assert.deepEqual(errors, []);
   console.log('Fresh Electron process restored preferences with no renderer errors.');
+  await after.keyboard.press('Escape');
+  // Keep the synthetic cover fixture within the process where it is routed locally.
+  await checkSongActions(after);
+  assert.deepEqual(errors, []);
 } finally {
   if (app) await app.close();
   if (path.dirname(await realpath(profile)) === await realpath(tmpdir()) && /^musicop-stage-\w{6}$/.test(path.basename(profile))) {

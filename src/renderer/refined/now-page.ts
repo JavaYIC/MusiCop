@@ -9,6 +9,8 @@ import StagePanel from './StagePanel.vue';
 import { coverFor, get, setImage } from '../dom.js';
 import { Backdrop } from './backdrop.js';
 import { StageControls } from './controls.js';
+import { SongComments } from './comments.js';
+import { StageMenu } from './stage-menu.js';
 import './scene.css';
 
 export class NowPage {
@@ -20,6 +22,8 @@ export class NowPage {
   private active = false;
   private readonly backdrop = new Backdrop();
   private readonly controls: StageControls;
+  private readonly menu: StageMenu;
+  private readonly comments: SongComments;
   private song?: Song;
 
   constructor(
@@ -29,6 +33,8 @@ export class NowPage {
     private readonly notify: (message: string) => void,
   ) {
     this.controls = new StageControls(api, player, () => this.change('remaining', !this.options.value.remaining), notify);
+    this.comments = new SongComments(api);
+    this.menu = new StageMenu(player, notify, url => this.openLink('cover', url));
     const host = document.createElement('div');
     host.id = 'refined-player';
     document.body.append(host);
@@ -83,6 +89,7 @@ export class NowPage {
     this.active = open;
     this.controls.setPage(open);
     if (!open) {
+      this.menu.close();
       this.panel.value?.close(false);
       this.player.lyricsPanel.setCopyMode(false);
       if (this.presenting) this.change('presentation-mode', false);
@@ -94,6 +101,7 @@ export class NowPage {
 
   onTrack(song?: Song): void {
     this.song = song;
+    this.menu.close();
     this.controls.hidePreview();
     get('now-alias').textContent = song?.alias ?? '';
     get('stage-mini-title').textContent = song?.title ?? '';
@@ -117,6 +125,7 @@ export class NowPage {
 
   private updateArtwork(): void {
     const s = this.options.value;
+    this.comments.setTrack(this.song, !this.active || s['hide-comments']);
     get('now-alias').hidden = !this.active || !this.song?.alias || s['hide-song-alias-name'];
     const mini = this.active && s['exclusive-modes'] === 'lyric-only' && !!this.song;
     get('stage-mini-info').hidden = !mini;
