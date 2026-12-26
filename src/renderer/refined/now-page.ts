@@ -1,11 +1,14 @@
 import { createApp, h, shallowRef } from 'vue';
-import type { RendererMusicApi, UiAppearance } from '../../shared/contracts.js';
-import type { StageLink } from '../../shared/now-playing.js';
+import type { RendererMusicApi, Song, UiAppearance } from '../../shared/contracts.js';
+import { stageLink, type StageLink } from '../../shared/now-playing.js';
 import { fontStack, stageDefaults, stagePatch, stageSettings, type StageKey, type StageValue } from '../../shared/refined.js';
 import type { AppearanceController } from '../appearance.js';
 import type { Player } from '../player.js';
 import { getLanguage, onLanguageChange } from '../i18n.js';
 import StagePanel from './StagePanel.vue';
+import { coverFor, get, setImage } from '../dom.js';
+import { Backdrop } from './backdrop.js';
+import './scene.css';
 
 export class NowPage {
   private readonly root = document.documentElement;
@@ -13,6 +16,9 @@ export class NowPage {
   private readonly options = shallowRef(stageDefaults);
   private readonly language = shallowRef(getLanguage());
   private presenting = false;
+  private active = false;
+  private readonly backdrop = new Backdrop();
+  private song?: Song;
 
   constructor(
     private readonly appearances: AppearanceController,
@@ -56,16 +62,58 @@ export class NowPage {
     this.options.value = s;
     this.root.dataset.stagePartial = String(s['partial-bg'] && s['background-type'] !== 'none');
     this.root.dataset.presenting = String(this.presenting);
+    this.root.dataset.stageHorizontal = s['horizontal-align'];
+    this.root.dataset.stageVertical = s['vertical-align'];
+    this.root.classList.toggle('round-cover', !s['rectangle-cover']);
+    this.root.classList.toggle('cover-diffusion', s['cover-blurry-shadow']);
+    this.root.classList.toggle('stage-glow', s['text-glow']);
+    this.root.classList.toggle('auto-mini-info', s['auto-hide-mini-song-info']);
+    this.backdrop.apply(s);
+    this.updateArtwork();
     if (s['custom-font'] && s['font-family']) this.root.style.setProperty('--rnp-font', fontStack(s['font-family']));
     else this.root.style.removeProperty('--rnp-font');
     this.player.lyricsPanel.configureStage(s);
   }
 
   setPage(open: boolean): void {
+    this.active = open;
     if (!open) {
       this.panel.value?.close(false);
       this.player.lyricsPanel.setCopyMode(false);
       if (this.presenting) this.change('presentation-mode', false);
     }
+    this.updateArtwork();
+    this.timeline();
+    if (open) requestAnimationFrame(() => this.player.lyricsPanel.centerActive(false));
+  }
+
+  onTrack(song?: Song): void {
+    this.song = song;
+    get('now-alias').textContent = song?.alias ?? '';
+    get('stage-mini-title').textContent = song?.title ?? '';
+    get('stage-mini-artist').textContent = song?.artist ?? '';
+    this.updateArtwork();
+  }
+
+  timeline(): void {
+    this.backdrop.update(this.active, this.player.isPlaying);
+  }
+
+  private updateArtwork(): void {
+    const s = this.options.value;
+    get('now-alias').hidden = !this.active || !this.song?.alias || s['hide-song-alias-name'];
+    const mini = this.active && s['exclusive-modes'] === 'lyric-only' && !!this.song;
+    get('stage-mini-info').hidden = !mini;
+    const original = coverFor(this.song);
+    const publicArt = this.song?.source === 'netease' && stageLink('cover', original);
+    const size = s['album-size'];
+    const desired = publicArt && this.active ? publicArt + '?param=' + size + 'y' + size : original;
+    const image = get<HTMLImageElement>('now-cover');
+    if (desired && image.getAttribute('src') !== desired) {
+      setImage(image, desired);
+      if (desired !== original) image.onerror = () => setImage(image, original);
+    }
+    const thumbnail = get<HTMLImageElement>('stage-mini-cover');
+    if (mini && thumbnail.getAttribute('src') !== (desired ?? null)) setImage(thumbnail, desired);
   }
 }

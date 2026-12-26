@@ -1,0 +1,154 @@
+#stage-backdrop { display: none; }
+:root[data-presentation="now"][data-window-mode="normal"][data-stage-background] .app-shell::before,
+:root[data-presentation="now"][data-window-mode="normal"][data-stage-background] .app-shell::after { content: none; }
+:root[data-presentation="now"][data-window-mode="normal"] #stage-backdrop {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--stage-canvas);
+}
+#stage-backdrop > * {
+  position: absolute;
+  inset: -14%;
+  width: 128%;
+  height: 128%;
+  pointer-events: none;
+}
+.stage-color-field { background: var(--stage-canvas); }
+#stage-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--stage-canvas);
+  opacity: var(--stage-dim);
+}
+:root[data-player-theme="dark"] #stage-backdrop::after { background: #101012; }
+:root[data-player-theme="light"] #stage-backdrop::after { background: #fdfcf9; }
+:root[data-stage-background="blur"] .stage-color-field {
+  background: var(--art-image, none) center / cover no-repeat, var(--art-backdrop);
+  filter: blur(var(--stage-blur)) saturate(1.15);
+}
+:root[data-stage-background="none"] #stage-backdrop {
+  background: transparent;
+  backdrop-filter: blur(var(--stage-blur));
+  -webkit-backdrop-filter: blur(var(--stage-blur));
+}
+:root[data-stage-background="none"] .stage-color-field { background: transparent; }
+:root[data-stage-background="none"][data-presentation="now"] .app-shell {
+  background: var(--canvas);
+}
+:root:is([data-stage-background="gradient"],[data-stage-background="fluid"]) .stage-color-field {
+  background:
+    radial-gradient(ellipse 59% 68% at 24% 29%, var(--cover-accent) 0%, transparent 93%),
+    radial-gradient(ellipse 55% 72% at 85% 83%, var(--player-accent), transparent 90%),
+    linear-gradient(115deg, var(--stage-canvas), color-mix(in srgb, var(--cover-accent), var(--stage-canvas) 46%));
+  background-size: 125% 130%;
+}
+:root[data-stage-background="gradient"].gradient-in-motion.background-running .stage-color-field {
+  animation: stage-gradient 21s ease-in-out infinite alternate;
+}
+@keyframes stage-gradient {
+  0% { background-position: 0 0, 100% 100%, center; }
+  55% { background-position: 90% 35%, 32% 53%, left; }
+  100% { background-position: 25% 100%, 0 0, right; }
+}
+#stage-fluid { display: none; }
+:root[data-stage-background="fluid"] #stage-fluid {
+  display: block;
+  filter: blur(var(--stage-blur)) saturate(1.4);
+}
+:root[data-stage-partial="true"][data-presentation="now"][data-window-mode="normal"] #stage-backdrop {
+  inset: clamp(8px, 3.5vw, 38px);
+  border-radius: 18px;
+  opacity: var(--stage-opacity);
+}
+:root[data-presentation="now"] :is(.now-info, .lyric-line, #stage-mini-info, .lyric-credits) {
+  font-family: var(--rnp-font, inherit);
+}
+:root[data-presentation="now"][data-lyric-shadow="true"] :is(.now-info,.lyric-line,#stage-mini-info) {
+  text-shadow: 0 2px 5px rgb(0 0 0 / 24%);
+}
+:root[data-presentation="now"].stage-glow :is(.now-info,.lyric-line,#stage-mini-info) {
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--player-accent) 52%, transparent), 0 0 16px currentColor;
+}
+:root[data-presentation="now"] #now-alias {
+  margin-top: 6px;
+  color: var(--stage-muted);
+  font-size: clamp(13px, 1.25vw, 18px);
+  overflow-wrap: anywhere;
+}
+:root[data-presentation="now"] #now-artwork { overflow: visible; }
+:root[data-presentation="now"] #now-cover { border-radius: inherit; }
+:root[data-presentation="now"].round-cover #now-artwork {
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #121212 0 2px, #282828 3px 4px);
+  border: 3px solid #262525;
+}
+:root[data-presentation="now"].round-cover #now-cover {
+  inset: 13%;
+  width: 74%;
+  height: 74%;
+  border: 3px solid #101010;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-presentation="now"].round-cover #now-cover { animation: stage-disc 24s linear infinite paused; }
+  :root[data-presentation="now"].round-cover.background-running #now-cover { animation-play-state: running; }
+}
+@keyframes stage-disc { to { transform: rotate(360deg); } }
+:root[data-presentation="now"].cover-diffusion #now-artwork::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 7% 3% -2%;
+  border-radius: inherit;
+  background: var(--art-image, none) center / cover, var(--cover-accent);
+  filter: blur(21px) saturate(1.25);
+  opacity: .62;
+  pointer-events: none;
+}
+:root[data-presentation="now"][data-player-display="lyrics"] .stage-song:has(#stage-mini-info:not([hidden])) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+:root[data-presentation="now"][data-player-display="lyrics"] #stage-mini-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  min-width: 0;
+  text-align: start;
+  transition: opacity .35s;
+}
+#stage-mini-cover { width: 46px; height: 46px; border-radius: 5px; object-fit: cover; }
+#stage-mini-info div { min-width: 0; }
+#stage-mini-info :is(strong,span) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#stage-mini-artist { margin-top: 3px; font-size: 13px; color: var(--stage-muted); }
+:root.auto-mini-info.stage-idle #stage-mini-info:not(:hover) { opacity: 0; }
+:root[data-presentation="now"][data-player-display="lyrics"] .stage-lyrics:has(.center-lines) .lyric-actions { justify-content: center; }
+
+@media (min-width: 740px) {
+  :root[data-presentation="now"]:not([data-platform="ios"], [data-player-display="lyrics"])[data-stage-vertical="bottom"] .stage-song {
+    align-self: end;
+    margin-block-end: min(4dvh, 35px);
+    max-height: calc(100% - min(4dvh, 35px));
+  }
+  :root[data-presentation="now"][data-player-display="both"]:not([data-platform="ios"])[data-stage-horizontal="left"] .stage-song {
+    text-align: left;
+    padding-inline-start: clamp(12px, 2.2vw, 38px);
+  }
+  :root[data-presentation="now"][data-stage-horizontal="left"][data-player-display="both"]:not([data-platform="ios"]) #now-artwork {
+    margin-inline-start: 0;
+  }
+  :root[data-presentation="now"][data-stage-horizontal="left"][data-player-display="both"]:not([data-platform="ios"]) :is(.now-info,.now-media) {
+    text-align: left;
+  }
+  :root[data-presentation="now"][data-stage-horizontal="left"][data-player-display="both"]:not([data-platform="ios"]) .now-media-actions {
+    justify-content: flex-start;
+  }
+}

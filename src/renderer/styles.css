@@ -971,8 +971,8 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
   gap: 7px;
 }
 :root[data-presentation="now"][data-player-display="lyrics"] .stage-song { grid-row: 1; align-self: start; }
-:root[data-presentation="now"][data-player-display="lyrics"] .stage-song > :not(#now-media):not(#playback-status) { display: none; }
-:root[data-presentation="now"][data-player-display="lyrics"] .stage-song:not(:has(#now-media:not([hidden]), #playback-status:not([hidden]))) { display: none; }
+:root[data-presentation="now"][data-player-display="lyrics"] .stage-song > :is(.artwork, .now-info) { display: none; }
+:root[data-presentation="now"][data-player-display="lyrics"] .stage-song:not(:has(:is(#stage-mini-info, #now-media, #playback-status):not([hidden]))) { display: none; }
 :root[data-presentation="now"][data-player-display="lyrics"] .stage-lyrics { grid-row: 2; }
 :root[data-presentation="now"][data-player-display="cover"] .stage-song { justify-self: center; }
 :root[data-presentation="now"][data-player-display="cover"] .artwork { margin-inline: auto; }

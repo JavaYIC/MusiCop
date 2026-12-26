@@ -12,6 +12,10 @@
   </head>
   <body>
     <div class="app-shell">
+      <div id="stage-backdrop" aria-hidden="true">
+        <div class="stage-color-field"></div>
+        <canvas id="stage-fluid" width="240" height="160"></canvas>
+      </div>
       <header class="titlebar">
         <button class="brand" type="button" id="title-home" aria-label="MusiCop 首页" data-i18n-aria-label="ui.homeLabel">
           <img class="brand-mark" src="/musicop.ico" alt="" draggable="false" />
@@ -161,8 +165,13 @@
             <div class="artwork" id="now-artwork"><span class="cover-line" aria-hidden="true"></span><img id="now-cover" alt="" hidden /></div>
             <div class="now-info">
               <div id="now-title" role="heading" aria-level="2" class="now-title" data-i18n="ui.chooseTrack">选择一首歌曲</div>
+              <div id="now-alias" hidden></div>
               <div id="now-artist" class="now-artist"></div>
               <div id="now-album" class="now-album"></div>
+            </div>
+            <div id="stage-mini-info" hidden>
+              <img id="stage-mini-cover" alt="" hidden>
+              <div><strong id="stage-mini-title"></strong><span id="stage-mini-artist"></span></div>
             </div>
             <div id="now-media" class="now-media" hidden>
               <div class="now-media-actions">

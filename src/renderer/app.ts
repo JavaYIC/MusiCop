@@ -283,6 +283,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) publ
 
 function publishTimeline(): void {
   const song = player.current;
+  nowPage.timeline();
   const playing = player.isPlaying;
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
   const settings = appearances.current;
@@ -329,6 +330,7 @@ function trackChanged(keepHistory = false): void {
   if (!keepHistory) lastPlayed = '';
   const song = player.current;
   appearances.setArtwork(coverFor(song));
+  nowPage.onTrack(song);
   root.dataset.hasTrack = String(Boolean(song));
   playhead.value = { key: song ? songKey(song) : undefined, index: player.currentIndex };
   updateFavorite();
