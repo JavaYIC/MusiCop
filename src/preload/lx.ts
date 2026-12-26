@@ -125,7 +125,8 @@ ipcRenderer.on('lx:run', (_event, id: string, info: PluginInfo, source: string, 
     let messages = 0;
     worker.onmessage = ({ data }) => {
       if (workers.get(id) !== worker) return;
-      if (++messages > 18 || !data) return done();
+      // Allow up to 24 request/cancellation pairs, plus lifecycle messages.
+      if (++messages > 56 || !data) return done();
       if (data.kind === 'done') {
         return done(typeof data.result === 'string' && data.result.length <= 4096 ? data.result : undefined);
       }

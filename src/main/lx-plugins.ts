@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PluginInfo, Song } from '../shared/contracts.js';
+import { lxLimits } from './lx-budget.js';
 import { PluginError } from './plugins.js';
 import { anonymousUrl } from './lx-http.js';
 
@@ -120,14 +121,14 @@ export class LxPlugins {
 
   async resolve(song: Song, signal: AbortSignal) {
     if (song.source !== 'netease' || !/^[1-9]\d{0,19}$/.test(song.id) || !(song.durationMs > 0)) return;
-    const budget = AbortSignal.any([signal, AbortSignal.timeout(5500)]);
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(lxLimits.chainMs)]);
     for (const script of [...this.installed.values()]) {
       if (budget.aborted) return;
       const { id, name, enabled } = script.info;
       if (!enabled || this.installed.get(id) !== script) continue;
       const scope = this.active.get(id) ?? new AbortController();
       this.active.set(id, scope);
-      const cancel = AbortSignal.any([budget, scope.signal, AbortSignal.timeout(3200)]);
+      const cancel = AbortSignal.any([budget, scope.signal, AbortSignal.timeout(lxLimits.lookupMs)]);
       const result = await this.runtime.run(script, cancel, song).catch(() => undefined);
       const url = anonymousUrl(result);
       if (url && !cancel.aborted && this.installed.get(id) === script) {
