@@ -1,5 +1,6 @@
 import type * as NeteaseApi from '@neteasecloudmusicapienhanced/api';
 import { safeStorage } from 'electron';
+import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -95,11 +96,13 @@ function song(value: unknown): Song | undefined {
   const title = string(entry.name);
   if (!id || !title) return undefined;
   const album = record(entry.al ?? entry.album);
+  const isrc = normalizeIsrc(entry.isrc ?? entry.ISRC);
   return {
     id,
     title,
     artist: array(entry.ar ?? entry.artists).map(artist => string(record(artist).name)).filter(Boolean).join(' / '),
     album: string(album.name),
+    ...(isrc ? { isrc } : {}),
     cover: cdnUrl(album.picUrl),
     durationMs: number(entry.dt ?? entry.duration),
     source: 'netease',

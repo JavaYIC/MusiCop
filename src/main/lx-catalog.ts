@@ -1,6 +1,8 @@
+import { sourceError, type ReportIssue } from '../shared/source-diagnostics.js';
 import type { Song } from '../shared/contracts.js';
 import type { FishReply } from '../shared/fish.js';
-import { KUWO_PAGE_SIZE, objectRow, recordingId, searchable } from '../shared/kuwo-catalog.js';
+import { KUWO_PAGE_SIZE, normalizeIsrc, objectRow, rankedRecordings, searchable } from '../shared/kuwo-catalog.js';
+import { hasEdition } from '../shared/recording.js';
 import { isKuwoRequest, searchCatalog } from '../shared/kuwo-direct.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
 
@@ -60,7 +62,7 @@ function numericId(value: unknown): string | undefined {
   if (typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value)) return value;
 }
 
-function match(platform: LxPlatform, song: Song, item: unknown): LxMatch | undefined {
+function candidate(platform: LxPlatform, item: unknown) {
   const row = objectRow(item);
   if (!row) return;
   const kw = platform === 'kw';
@@ -79,18 +81,19 @@ function match(platform: LxPlatform, song: Song, item: unknown): LxMatch | undef
   // Do not discard a version qualifier when the provider splits title and subtitle.
   if (!kw && [row.name, row.subtitle].some(part => {
     const label = text(part);
-    return label !== name && /live|remix|cover|现场|翻唱|伴奏|重制|混音|改编|版本|演唱会/i.test(label);
+    return label !== name && hasEdition(label);
   })) return;
-  // Both providers must satisfy the same title, performer, album and timing
-  // checks. Only the local comparison uses a normalized recording ID.
-  if (!recordingId(song, { rid: 'MUSIC_' + id, song: name, singer, album: albumName, time })) return;
   const albumId = numericId(kw ? row.ALBUMID : album?.id);
-  return { source: platform, songmid, name, singer, albumName, durationMs: Number(time) * 1000,
-    songId: id, ...(albumId ? { albumId } : {}) };
+  // Keep the real platform ID separate from the local comparison key.
+  return {
+    recording: { rid: 'MUSIC_' + id, song: name, singer, album: albumName, time,
+      isrc: row.isrc ?? row.ISRC, explicit: row.explicit ?? row.EXPLICIT },
+    track: { source: platform, songmid, name, singer, albumName, songId: id, ...(albumId ? { albumId } : {}) },
+  };
 }
 
 function key(platform: LxPlatform, song: Song) {
-  return JSON.stringify([platform, song.id, song.title, song.artist, song.album, song.durationMs]);
+  return JSON.stringify([platform, song.id, song.title, song.artist, song.album, song.durationMs, normalizeIsrc(song.isrc)]);
 }
 
 export class LxCatalog {
@@ -108,7 +111,7 @@ export class LxCatalog {
     this.pending.delete(id);
   }
 
-  async find(platform: LxPlatform, song: Song, signal: AbortSignal): Promise<LxMatch | undefined> {
+  async find(platform: LxPlatform, song: Song, signal: AbortSignal, report?: ReportIssue): Promise<LxMatch | undefined> {
     if (signal.aborted || !searchable(song) || (platform !== 'tx' && platform !== 'kw')) return;
     const id = key(platform, song);
     const cached = this.cache.get(id);
@@ -123,7 +126,7 @@ export class LxCatalog {
     const url = platform === 'kw' ? searchCatalog(words) : qqSearch(words);
     if (platform === 'kw' ? !isKuwoRequest(url) : !isLxCatalogQuery(url)) return;
     const complete = this.circuit.begin(platform, signal);
-    if (!complete) return;
+    if (!complete) { report?.('cooldown'); return; }
     const ticket = Symbol();
     this.pending.set(id, ticket);
     try {
@@ -135,23 +138,27 @@ export class LxCatalog {
       // cooldown as an explicit denial without retrying the next song.
       if (platform === 'tx' && [root?.code, data?.code].some(code => code === 2001 || code === '2001')) {
         complete(403);
+        report?.('blocked');
         return;
       }
       if (reply.status !== 200 || !Array.isArray(rows) ||
           (platform === 'tx' && (root?.code !== 0 || data?.code !== 0))) {
         complete(reply.status === 200 ? 503 : reply.status);
+        report?.(sourceError(Object.assign(new Error(), { status: reply.status })));
         return;
       }
       complete();
       if (signal.aborted || this.pending.get(id) !== ticket) return;
-      for (const row of rows.slice(0, KUWO_PAGE_SIZE)) {
-        const value = match(platform, song, row);
-        if (!value) continue;
-        this.cache.set(id, { value, expires: this.now() + ttlMs });
-        if (this.cache.size > maxMappings) this.cache.delete(this.cache.keys().next().value!);
-        return { ...value };
-      }
-    } catch {
+      const candidates = rows.slice(0, KUWO_PAGE_SIZE).map(row => candidate(platform, row));
+      const [best] = rankedRecordings(song, candidates.map(entry => entry?.recording));
+      if (!best) return;
+      const found = candidates[best.index]!;
+      const value = { ...found.track, durationMs: Number(found.recording.time) * 1000 };
+      this.cache.set(id, { value, expires: this.now() + ttlMs });
+      if (this.cache.size > maxMappings) this.cache.delete(this.cache.keys().next().value!);
+      return { ...value };
+    } catch (error) {
+      if (!signal.aborted) report?.(sourceError(error));
       complete(0);
     } finally {
       if (this.pending.get(id) === ticket) this.pending.delete(id);

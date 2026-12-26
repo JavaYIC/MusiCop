@@ -9,6 +9,7 @@ export interface Song {
   title: string;
   artist: string;
   album: string;
+  isrc?: string;
   cover?: string;
   durationMs: number;
 }

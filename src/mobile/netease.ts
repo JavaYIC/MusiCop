@@ -1,4 +1,5 @@
 import { toDataURL } from 'qrcode';
+import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 
@@ -81,10 +82,12 @@ function song(value: unknown): Song | undefined {
   const title = text(row.name);
   if (!id || !title) return undefined;
   const album = record(row.al ?? row.album);
+  const isrc = normalizeIsrc(row.isrc ?? row.ISRC);
   return {
     id, title, source: 'netease',
     artist: text(list(row.ar ?? row.artists).map(value => text(record(value).name)).filter(Boolean).join('、')),
     album: text(album.name),
+    ...(isrc ? { isrc } : {}),
     cover: neteaseCdnUrl(album.picUrl)?.href,
     durationMs: nonnegative(row.dt ?? row.duration),
   };

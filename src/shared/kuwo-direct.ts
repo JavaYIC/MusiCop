@@ -1,6 +1,7 @@
+import type { ReportIssue } from './source-diagnostics.js';
 import type { Song } from './contracts.js';
 import type { FishReply } from './fish.js';
-import { KUWO_PAGE_SIZE, kuwoMediaUrl, objectRow, recordingId, searchable } from './kuwo-catalog.js';
+import { KUWO_PAGE_SIZE, kuwoMediaUrl, objectRow, rankedRecordings, searchable } from './kuwo-catalog.js';
 
 type Request = (url: URL, signal?: AbortSignal) => Promise<FishReply>;
 
@@ -38,7 +39,7 @@ export function isKuwoRequest(url: URL): boolean {
 function unpack(reply: FishReply) {
   const body = objectRow(reply.data);
   for (const status of [reply.status, Number(body?.code)]) {
-    if (status === 403 || status === 429 || (status >= 500 && status < 600)) {
+    if (status === 401 || status === 403 || status === 429 || (status >= 500 && status < 600)) {
       throw Object.assign(new Error('酷我直连服务不可用。'), { status });
     }
   }
@@ -49,34 +50,42 @@ function value(input: unknown) {
   return typeof input === 'string' ? input.replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ') : '';
 }
 
-export async function resolveKuwoDirect(song: Song, request: Request, signal?: AbortSignal): Promise<URL | undefined> {
+export async function resolveKuwoDirect(song: Song, request: Request, signal?: AbortSignal, report?: ReportIssue): Promise<URL | undefined> {
   if (signal?.aborted || !searchable(song)) return;
   const query = searchCatalog([song.title, song.artist].join(' ').trim());
   if (!isKuwoRequest(query)) return;
   const list = unpack(await request(query, signal))?.abslist;
   if (signal?.aborted || !Array.isArray(list)) return;
 
-  for (const item of list.slice(0, KUWO_PAGE_SIZE)) {
+  const rows = list.slice(0, KUWO_PAGE_SIZE).map(item => {
     const row = objectRow(item);
-    if (!row) continue;
-    const rid = recordingId(song, {
+    return row && {
       rid: row.MUSICRID, song: value(row.SONGNAME || row.NAME), singer: value(row.ARTIST),
-      album: value(row.ALBUM), time: row.DURATION,
-    });
-    if (!rid) continue;
-
+      album: value(row.ALBUM), time: row.DURATION, isrc: row.ISRC ?? row.isrc, explicit: row.EXPLICIT ?? row.explicit,
+    };
+  });
+  const matched = rankedRecordings(song, rows);
+  if (!matched.length) report?.('no-match');
+  for (const { rid } of matched) {
     const id = rid.slice('MUSIC_'.length);
     const result = unpack(await request(requestRecording(id), signal));
-    if (signal?.aborted || Number(result?.code) !== 200 || result?.freeTrialInfo) return;
+    if (signal?.aborted || Number(result?.code) !== 200) return;
     const media = objectRow(result?.data);
-    if (!media || media.freeTrialInfo || media.preview || !media.url) return;
+    if (result?.freeTrialInfo || media?.freeTrialInfo || media?.preview) { report?.('short-media'); return; }
+    if (!media?.url) return;
     // Some errors are served as a successful response pointing at the same short notice
     // for multiple IDs. Never pass that file to the player, even if its host looks valid.
     // This is a track-level refusal, not evidence that the whole service is down.
     const duration = Number(media.duration);
+    if (duration > 0 && duration * 1000 < song.durationMs - 2000) { report?.('short-media'); return; }
     if ((typeof media.rid !== 'number' && typeof media.rid !== 'string') || String(media.rid) !== id ||
         (typeof media.duration !== 'number' && typeof media.duration !== 'string') ||
-        !Number.isFinite(duration) || duration <= 0 || Math.abs(duration * 1000 - song.durationMs) > 2000) return;
-    return kuwoMediaUrl(media.url);
+        !Number.isFinite(duration) || duration <= 0 || Math.abs(duration * 1000 - song.durationMs) > 2000) {
+      report?.('invalid-media');
+      return;
+    }
+    const url = kuwoMediaUrl(media.url);
+    if (!url) report?.('blocked');
+    return url;
   }
 }
