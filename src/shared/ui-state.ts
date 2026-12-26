@@ -1,4 +1,5 @@
 import type { LibraryEntry, Playlist, UiAppearance, UiState, UserLibrary } from './contracts.js';
+import { normalizeStage } from './refined.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
 
@@ -53,6 +54,7 @@ export function normalizeAppearance(value: unknown): UiAppearance {
   const hidden = data.hiddenNav;
   const hiddenNav = Array.isArray(hidden) ? navKeys.filter(key => hidden.includes(key)) : [];
   return {
+    ...(data.refined !== undefined ? { refined: normalizeStage(data.refined) } : {}),
     language: data.language === 'en' || data.language === 'zh-CN' ? data.language : undefined,
     theme: options(data.theme, ['system', 'light', 'dark'], initialAppearance.theme),
     playerTheme: options(data.playerTheme, ['app', 'light', 'dark'], initialAppearance.playerTheme),
@@ -154,8 +156,14 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
 export function appearanceSnapshot(value: UiAppearance): UiAppearance {
   const clean = normalizeAppearance(value);
   const keys = Object.keys(clean) as Array<keyof UiAppearance>;
+  const stage = value?.refined;
+  if (clean.refined && (!stage || typeof stage !== 'object' || Array.isArray(stage) ||
+    Object.keys(stage).length !== Object.keys(clean.refined).length ||
+    Object.entries(clean.refined).some(([key, v]) => stage[key as keyof typeof stage] !== v))) {
+    throw new Error('Invalid playback appearance');
+  }
   if (!Array.isArray(value?.hiddenNav) || value.hiddenNav.length !== clean.hiddenNav.length ||
-      keys.some(key => key !== 'hiddenNav' && value[key] !== clean[key])) {
+      keys.some(key => key !== 'hiddenNav' && key !== 'refined' && value[key] !== clean[key])) {
     throw new Error('Invalid appearance snapshot');
   }
   return clean;

@@ -69,6 +69,7 @@ export interface LyricPreferences {
 }
 
 export interface UiAppearance extends Partial<LyricPreferences> {
+  refined?: import('./refined.js').StagePreferences;
   language?: Language;
   theme: 'system' | 'light' | 'dark';
   playerTheme: 'app' | 'light' | 'dark';
