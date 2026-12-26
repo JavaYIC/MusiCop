@@ -7,6 +7,7 @@ export interface Song {
   id: string;
   source: SongSource;
   title: string;
+  alias?: string;
   artist: string;
   album: string;
   isrc?: string;
@@ -29,7 +30,11 @@ export interface Account {
   avatar?: string;
 }
 
+export interface LyricCredit { role: string; name: string }
+export interface SongComment { author: string; body: string; likes: number }
+
 export interface Lyrics {
+  credits?: LyricCredit[];
   primary: string;
   translated: string;
   pronunciation?: string;
@@ -38,12 +43,13 @@ export interface Lyrics {
 }
 
 export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
-  'strip' | 'cover' | 'wide' | 'lyrics';
+  'strip' | 'cover' | 'wide' | 'lyrics' | 'fullscreen' | 'exit-fullscreen';
 export type DesktopOffsetChange = -100 | 100 | 'reset';
 export type Language = 'zh-CN' | 'en';
 
 export interface DesktopWindowState {
   maximized: boolean;
+  fullscreen?: boolean;
   lyricsVisible: boolean;
   mode: 'normal' | 'classic' | 'strip' | 'cover' | 'wide';
 }
@@ -175,6 +181,8 @@ export type UpdateState =
 export interface MusicApi {
   search(query: string): Promise<SearchResult>;
   lyrics(source: SongSource, id: string): Promise<Lyrics>;
+  songComments(id: string): Promise<SongComment[]>;
+  openStageLink(kind: import('./now-playing.js').StageLink, cover?: string): Promise<void>;
   stream(source: SongSource, id: string): Promise<StreamResult>;
   download(token: string): Promise<'saved' | 'cancelled'>;
   qrStart(): Promise<QrSession>;

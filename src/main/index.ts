@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
@@ -109,6 +110,7 @@ function connectWindow(
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
   const commands: ReadonlySet<DesktopCommand> = new Set([
     'minimize', 'maximize', 'close', 'normal', 'classic', 'strip', 'cover', 'wide', 'lyrics',
+    'fullscreen', 'exit-fullscreen',
   ]);
   let window: BrowserWindow | null = null;
   let desktop: DesktopWindows | null = null;
@@ -177,6 +179,12 @@ function connectWindow(
   });
 
   handle('lyricGeneration', lyricTaskHandler(generation, () => window, () => ui.read().appearance, language));
+  handle('songComments', id => netease.songComments(validateId(id)));
+  handle('openStageLink', async (kind, cover) => {
+    const link = stageLink(kind, cover);
+    if (!link) throw new UserError('不支持该链接。');
+    await shell.openExternal(link);
+  });
   handle('lyrics', async (source, id) => {
     const key = validateId(id);
     let lyrics: Lyrics;

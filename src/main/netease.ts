@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
 import { playbackMessages } from '../shared/playback.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -100,6 +101,7 @@ function song(value: unknown): Song | undefined {
   return {
     id,
     title,
+    ...alternateTitle(entry),
     artist: array(entry.ar ?? entry.artists).map(artist => string(record(artist).name)).filter(Boolean).join(' / '),
     album: string(album.name),
     ...(isrc ? { isrc } : {}),
@@ -195,6 +197,14 @@ export class NeteaseProvider {
     return array(record(record(body).result).songs).map(song).filter(entry => entry !== undefined);
   }
 
+  async songComments(id: string) {
+    const track = requireId(id);
+    const { body } = await request(() => this.client().comment_music({
+      ...requestOptions, id: track, limit: 20, offset: 0,
+    }));
+    return publicComments(record(body));
+  }
+
   async lyrics(id: string): Promise<Lyrics> {
     const track = requireId(id);
     const options = { ...requestOptions, id: track };
@@ -207,6 +217,7 @@ export class NeteaseProvider {
     const yrc = string(record(data.yrc).lyric);
     return {
       primary: string(record(data.lrc).lyric),
+      ...lyricCredits(data),
       translated: string(record(data.tlyric).lyric) || string(record(data.ytlrc).lyric),
       pronunciation: string(record(data.romalrc).lyric) || string(record(data.rlyric).lyric) ||
         string(record(data.yromalrc).lyric) || undefined,

@@ -140,7 +140,9 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let path = parts.percentEncodedPath
-        guard accountPaths.contains(path) || (!authenticated && publicPaths.contains(path)) else {
+        let publicComments = path.range(of: "^/api/v1/resource/comments/R_SO_4_[0-9]{1,20}$",
+                                        options: .regularExpression) != nil
+        guard accountPaths.contains(path) || (!authenticated && (publicPaths.contains(path) || publicComments)) else {
             call.reject("此接口不支持该请求。")
             return
         }

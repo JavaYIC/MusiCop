@@ -74,6 +74,7 @@ export class DesktopWindows {
   private readonly preferenceFile: string;
   private readonly preferences: WindowPreferences;
   private mode?: MiniMode;
+  private pendingMini?: MiniMode;
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
   private latest = blankLyrics;
@@ -93,6 +94,8 @@ export class DesktopWindows {
     this.primary.on('close', this.save);
     this.primary.on('maximize', this.publishWindowState);
     this.primary.on('unmaximize', this.publishWindowState);
+    this.primary.on('enter-full-screen', this.fullscreenChanged);
+    this.primary.on('leave-full-screen', this.fullscreenChanged);
     this.primary.webContents.on('did-finish-load', this.publishWindowState);
     ipcMain.handle(stateChannel, (event) => this.fromLyrics(event) ? this.latest : undefined);
     ipcMain.handle(offsetChannel, (event, change: DesktopOffsetChange) => {
@@ -113,7 +116,7 @@ export class DesktopWindows {
         this.primary.minimize();
         break;
       case 'maximize':
-        if (this.mode) break;
+        if (this.mode || this.primary.isFullScreen()) break;
         if (this.primary.isMaximized()) this.primary.unmaximize();
         else this.primary.maximize();
         break;
@@ -121,7 +124,12 @@ export class DesktopWindows {
         this.primary.close();
         break;
       case 'normal':
+        this.pendingMini = undefined;
         this.restoreNormal();
+        break;
+      case 'fullscreen':
+      case 'exit-fullscreen':
+        if (!this.mode) this.primary.setFullScreen(command === 'fullscreen');
         break;
       case 'lyrics':
         this.toggleLyrics();
@@ -158,13 +166,32 @@ export class DesktopWindows {
     this.primary.removeListener('close', this.save);
     this.primary.removeListener('maximize', this.publishWindowState);
     this.primary.removeListener('unmaximize', this.publishWindowState);
+    this.primary.removeListener('enter-full-screen', this.fullscreenChanged);
+    this.primary.removeListener('leave-full-screen', this.fullscreenChanged);
     for (const channel of [stateChannel, offsetChannel, closeChannel]) ipcMain.removeHandler(channel);
     if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) this.lyricsWindow.close();
   }
 
+  private readonly fullscreenChanged = (): void => {
+    // Electron can still report the previous state inside the native event.
+    setImmediate(() => {
+      if (this.disposed || this.primary.isDestroyed()) return;
+      if (this.pendingMini && !this.primary.isFullScreen()) {
+        const mode = this.pendingMini;
+        this.pendingMini = undefined;
+        this.showMini(mode);
+      } else this.publishWindowState();
+    });
+  };
+
   private showMini(mode: MiniMode): void {
     if (mode === this.mode) return;
     const win = this.primary;
+    if (win.isFullScreen()) {
+      this.pendingMini = mode;
+      win.setFullScreen(false);
+      return;
+    }
     this.capture();
     if (!this.mode) {
       this.resumeMaximized = win.isMaximized();
@@ -210,6 +237,7 @@ export class DesktopWindows {
     if (this.primary.isDestroyed() || this.primary.webContents.isDestroyed()) return;
     const state: DesktopWindowState = {
       maximized: this.primary.isMaximized(),
+      fullscreen: this.primary.isFullScreen(),
       lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
       mode: this.mode ?? 'normal',
     };
@@ -280,7 +308,7 @@ export class DesktopWindows {
   }
 
   private capture(): void {
-    if (!this.primary.isDestroyed()) {
+    if (!this.primary.isDestroyed() && !this.primary.isFullScreen()) {
       if (this.mode) {
         if (!this.primary.isMinimized()) this.preferences.mini = position(this.primary.getBounds());
       } else {

@@ -2,6 +2,7 @@ import { toDataURL } from 'qrcode';
 import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 
 type JsonObject = Record<string, unknown>;
 type Params = Record<string, string>;
@@ -85,6 +86,7 @@ function song(value: unknown): Song | undefined {
   const isrc = normalizeIsrc(row.isrc ?? row.ISRC);
   return {
     id, title, source: 'netease',
+    ...alternateTitle(row),
     artist: text(list(row.ar ?? row.artists).map(value => text(record(value).name)).filter(Boolean).join('、')),
     album: text(album.name),
     ...(isrc ? { isrc } : {}),
@@ -177,12 +179,18 @@ export class MobileNetease {
     return this.remember(songRows(data.songs)).find(item => item.id === key);
   }
 
+  async songComments(id: string) {
+    const key = requiredId(id);
+    return publicComments(await this.json('/api/v1/resource/comments/R_SO_4_' + key, { limit: '20', offset: '0' }));
+  }
+
   async lyrics(id: string): Promise<Lyrics> {
     const key = requiredId(id);
     const data = await this.json('/api/song/lyric/v1', { id: key, lv: '0', tv: '0', rv: '0', yv: '0', ytv: '0', yrv: '0' })
       .catch(() => this.json('/api/song/lyric', { id: key, lv: '-1', tv: '-1', rv: '-1' }));
     return {
       primary: text(record(data.lrc).lyric, 200_000),
+      ...lyricCredits(data),
       translated: text(record(data.tlyric).lyric, 200_000) || text(record(data.ytlrc).lyric, 200_000),
       yrc: text(record(data.yrc).lyric, 1_000_000) || undefined,
       pronunciation: text(record(data.romalrc ?? data.rlyric).lyric, 200_000) || undefined,

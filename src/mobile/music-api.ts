@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import type { RendererMusicApi, StreamResult } from '../shared/contracts.js';
+import { stageLink } from '../shared/now-playing.js';
 import { playbackMessages } from '../shared/playback.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { MobileNetease } from './netease.js';
@@ -47,6 +48,12 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
         .some(entry => entry.toLowerCase().includes(value.toLowerCase())));
       try { return { songs: [...local, ...await netease.search(value)] }; }
       catch { return { songs: local, onlineNotice: '暂时无法搜索网易云。' }; }
+    },
+    songComments: id => netease.songComments(id),
+    async openStageLink(kind, cover) {
+      const link = stageLink(kind, cover);
+      if (!link) throw new Error('不支持该链接。');
+      window.open(link, '_blank', 'noopener,noreferrer');
     },
     async lyrics(source, id) {
       if (source === 'demo') return demoLyrics(id);
