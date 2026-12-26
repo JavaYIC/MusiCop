@@ -23,7 +23,8 @@ test('Kuwo compares the actual recording and only accepts observed CDN host patt
     assert.equal(recordingId(song, { ...row, ...patch }), undefined);
   }
   assert.equal(kuwoMediaUrl('http://car-lw.kuwo.cn/song.flac').protocol, 'https:');
-  for (const url of ['https://car-lw.kuwo.cn.example/a.mp3', 'https://car-lw.kuwo.cn:443/a.mp3',
+  assert.equal(kuwoMediaUrl('http://other-lw.kuwo.cn/a.mp3').protocol, 'https:');
+  for (const url of ['http://other-zz.kuwo.cn/a.mp3', 'https://car-lw.kuwo.cn.example/a.mp3', 'https://car-lw.kuwo.cn:443/a.mp3',
     'https://car-lw.kuwo.cn@other.test/a.mp3', 'https://car-xy.kuwo.cn/x.mp3']) {
     assert.equal(kuwoMediaUrl(url), undefined);
   }

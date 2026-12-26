@@ -41,7 +41,7 @@ export function recordingId(song: Song, input: unknown): string | undefined {
 export function kuwoMediaUrl(input: unknown): URL | undefined {
   // A path boundary after the hostname rules out userinfo, extra labels and alternate ports.
   if (typeof input !== 'string' || input.length > 4096 || /[\s\\#\x00-\x1f\x7f]/.test(input) ||
-      !/^https?:\/\/(?:kw-[a-z]{2}|car-lw)\.kuwo\.cn\//i.test(input)) return;
+      !/^https?:\/\/(?:kw-[a-z]{2}|car-lw|other-lw)\.kuwo\.cn\//i.test(input)) return;
   try {
     const url = new URL(input);
     if (!/\.(?:mp3|m4a|ogg|flac)$/i.test(url.pathname)) return;

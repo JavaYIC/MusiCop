@@ -30,8 +30,8 @@ test('direct Kuwo verifies the recording, sends only public metadata and honors 
 
 test('a short notice shared by unrelated recordings is not playable', async () => {
   for (const patch of [{ rid: 260839262, duration: 11 }, { duration: 11 }, { rid: 32 }, { duration: null }]) {
-    await assert.rejects(resolveKuwoDirect(song, async url => url.hostname === 'search.kuwo.cn'
-      ? search : ok({ code: 200, data: { ...media, ...patch } })), { status: 502 });
+    assert.equal(await resolveKuwoDirect(song, async url => url.hostname === 'search.kuwo.cn'
+      ? search : ok({ code: 200, data: { ...media, ...patch } })), undefined);
   }
   for (const patch of [{ preview: true }, { url: 'http://other-er.kuwo.cn/a.mp3' }, { freeTrialInfo: {} }]) {
     assert.equal(await resolveKuwoDirect(song, async url => url.hostname === 'search.kuwo.cn'

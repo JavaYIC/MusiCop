@@ -72,11 +72,11 @@ export async function resolveKuwoDirect(song: Song, request: Request, signal?: A
     if (!media || media.freeTrialInfo || media.preview || !media.url) return;
     // Some errors are served as a successful response pointing at the same short notice
     // for multiple IDs. Never pass that file to the player, even if its host looks valid.
+    // This is a track-level refusal, not evidence that the whole service is down.
     const duration = Number(media.duration);
-    if (String(media.rid) !== id || !Number.isFinite(duration) || duration <= 0 ||
-        Math.abs(duration * 1000 - song.durationMs) > 2000) {
-      throw Object.assign(new Error('酷我返回的音频与目标录音不符。'), { status: 502 });
-    }
+    if ((typeof media.rid !== 'number' && typeof media.rid !== 'string') || String(media.rid) !== id ||
+        (typeof media.duration !== 'number' && typeof media.duration !== 'string') ||
+        !Number.isFinite(duration) || duration <= 0 || Math.abs(duration * 1000 - song.durationMs) > 2000) return;
     return kuwoMediaUrl(media.url);
   }
 }
