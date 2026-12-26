@@ -880,7 +880,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape' && !modal) {
     if (searchHistory.open) searchHistory.close();
-    else if (root.dataset.presentation === 'now') get('close-now').click();
+    else if (root.dataset.presentation === 'now' && !nowPage.escape()) get('close-now').click();
   }
   const interactive = event.target instanceof HTMLElement &&
     event.target.closest('input, textarea, button, select, [contenteditable="true"]');

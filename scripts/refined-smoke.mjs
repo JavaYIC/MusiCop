@@ -138,9 +138,82 @@ async function checkPanel(page) {
   console.log(`51 settings, 8 groups, conditional controls, alignment, font fallback, all backgrounds passed. Fluid: 5 draws in ${elapsed} ms at 5 fps, static and paused zero.`);
 }
 
+async function checkControls(page) {
+  const click = sel => page.locator(sel).click();
+  const panel = page.locator('#player-settings-dialog');
+  const root = page.locator('html');
+  const cap = () => page.locator('#duration').textContent();
+  const waitMode = (name, value) => page.waitForFunction(([name, value]) =>
+    document.documentElement.dataset[name] === value, [name, value]);
+  const gear = async () => { await click('#now-settings'); await panel.waitFor(); };
+  const escape = () => page.keyboard.press('Escape');
+  assert.match(await cap(), /^-/);
+  await click('#duration');
+  assert.doesNotMatch(await cap(), /^-/);
+  await page.keyboard.press('Enter');
+  assert.match(await cap(), /^-/);
+  await click('#stage-fullscreen');
+  await waitMode('stageFullscreen', 'true');
+  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()));
+  await gear();
+  assert.equal((await panel.boundingBox()).y, 70);
+  await escape();
+  await escape();
+  await waitMode('stageFullscreen', 'false');
+  assert.equal(await root.getAttribute('data-presentation'), 'now');
+  await gear();
+  await click('#rnp-bottom-progressbar');
+  await click('#rnp-hide-entire-bottombar-when-idle');
+  await escape();
+  const seek = await page.locator('#seek').boundingBox();
+  assert.ok(seek.y > (await page.locator('.transport').boundingBox()).y);
+  await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
+  const preview = page.locator('#stage-seek-preview');
+  await preview.waitFor();
+  assert.match(await preview.textContent(), /^\d+:\d\d\s+·\s+\S/);
+  await page.mouse.move(20, 250);
+  await preview.waitFor({ state: 'hidden' });
+  await gear();
+  await click('#rnp-enable-progressbar-preview');
+  await escape();
+  await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
+  assert.ok(await preview.isHidden());
+  await click('#play-toggle');
+  await page.mouse.move(20, 250);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.player')).opacity === '0');
+  await page.mouse.move(150, 230);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.player')).opacity === '1');
+  await gear();
+  await click('#rnp-always-show-bottombar');
+  await escape();
+  await page.mouse.move(14, 290);
+  await page.waitForFunction(() => document.documentElement.classList.contains('stage-idle'));
+  assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).opacity), '1');
+  await click('#play-toggle');
+  await gear();
+  await click('#rnp-presentation-mode');
+  await escape();
+  await waitMode('presenting', 'true');
+  await escape();
+  await waitMode('presenting', 'false');
+  await click('#lyric-copy-mode');
+  await click('#lyric-select-all');
+  assert.ok(await page.evaluate(() => !!getSelection()?.toString().trim()));
+  await escape();
+  assert.equal(await page.locator('#lyric-copy-mode').getAttribute('aria-pressed'), 'false');
+  await gear();
+  await click('#rnp-presentation-mode');
+  await escape();
+  await click('#close-now');
+  await waitMode('presenting', 'false');
+  await click('#show-now');
+  console.log('Native full screen, Escape, total/remaining time, hover preview, idle controls, presentation reset and copy mode passed.');
+}
+
 try {
   const page = await launch();
   await checkPanel(page);
+  await checkControls(page);
   await app.close();
   app = undefined;
   const after = await launch();

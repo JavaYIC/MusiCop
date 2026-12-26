@@ -1,0 +1,91 @@
+#stage-fullscreen { --stage-icon: url('@tabler/icons/outline/maximize.svg?inline'); }
+#stage-fullscreen[aria-pressed="true"] { --stage-icon: url('@tabler/icons/outline/minimize.svg?inline'); }
+#now-comments { --stage-icon: url('@tabler/icons/outline/message-circle.svg?inline'); }
+.stage-icon::before {
+  content: '';
+  display: block;
+  width: 19px;
+  height: 19px;
+  background-color: currentColor;
+  mask: var(--stage-icon) center / contain no-repeat;
+  -webkit-mask: var(--stage-icon) center / contain no-repeat;
+}
+:root[data-stage-fullscreen="true"] .window-controls { display: none; }
+:root[data-stage-fullscreen="true"] .app-shell { border-radius: 0; }
+:root[data-stage-fullscreen="true"] .now-titlebar { padding-inline-end: 66px; }
+#lyric-select-all { width: auto; padding-inline: 6px; }
+#duration[role="button"] { padding: 6px 0; cursor: pointer; border-radius: 4px; }
+#duration[role="button"]:hover { color: var(--stage-accent); }
+#stage-seek-preview {
+  position: fixed;
+  z-index: 180;
+  max-width: min(520px, 90vw);
+  padding: 8px 15px;
+  border-radius: 10px;
+  pointer-events: none;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgb(18 18 18 / 78%);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: white;
+  font-family: var(--rnp-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-presentation="now"][data-window-mode="normal"] :is(.player,.transport,.player-actions,.player-options,
+  .favorite-button,#duration,#current-time,#seek,.lyric-actions,.now-titlebar,.window-controls) {
+  transition: opacity .28s ease, background-color .28s ease;
+}
+:root.refined-controls[data-presentation="now"][data-window-mode="normal"] .player {
+  border-color: transparent;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--stage-canvas) 34%, transparent));
+}
+:root.refined-controls[data-presentation="now"][data-window-mode="normal"] #seek {
+  --progress-fill: var(--stage-accent);
+  --progress-track: color-mix(in srgb, var(--stage-text) 20%, transparent);
+}
+:root.refined-controls[data-presentation="now"][data-window-mode="normal"] #seek::-webkit-slider-runnable-track { height: 3px; }
+:root.refined-controls[data-presentation="now"][data-window-mode="normal"] #seek::-webkit-slider-thumb {
+  width: 11px;
+  height: 11px;
+  opacity: 0;
+  transition: opacity .15s;
+}
+:root.refined-controls[data-presentation="now"][data-window-mode="normal"] #seek:is(:hover,:focus-visible,:active)::-webkit-slider-thumb { opacity: 1; }
+:root.pin-progress[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) .player {
+  grid-template-rows: 48px 20px;
+  grid-template-areas: "favorite actions transport elapsed total options" "seek seek seek seek seek seek";
+}
+:root.pin-progress[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) #seek {
+  justify-self: center;
+  width: 100vw;
+  transform: translateY(6px);
+}
+@media (max-width: 780px) {
+  :root.pin-progress[data-platform="ios"][data-presentation="now"][data-window-mode="normal"] .player {
+    grid-template-rows: 48px 29px;
+    grid-template-areas: "favorite actions transport . options" "elapsed seek seek seek total";
+  }
+}
+@media (hover: hover) {
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"]:not(.keep-controls)
+    .player:not(:hover,:has(:focus-visible)) {
+    background: transparent;
+    border-color: transparent;
+  }
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"]:not(.keep-controls)
+    .player:not(:hover,:has(:focus-visible)) :is(.transport,.player-actions,.player-options,.favorite-button,#duration,#current-time),
+  :root.stage-idle.hide-full-bar[data-presentation="now"][data-window-mode="normal"]:not(.keep-controls) .player:not(:hover,:has(:focus-visible)),
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"] :is(.lyric-actions,.now-titlebar):not(:hover,:has(:focus-visible)) {
+    opacity: 0;
+  }
+}
+/* Keep the gear and close controls reachable with a pointer, a keyboard or Escape. */
+:root[data-presenting="true"][data-presentation="now"][data-window-mode="normal"] :is(.player,.lyric-actions,#stage-mini-info),
+:root[data-presenting="true"][data-presentation="now"] #now-alias { opacity: 0; }
+:root[data-presenting="true"][data-presentation="now"] :is(.player,.lyric-actions):is(:hover,:focus-within) { opacity: 1; }
+:root[data-presenting="true"][data-presentation="now"]:not([data-settings-open])
+  :is(.now-titlebar,.window-controls):not(:hover,:has(:focus-visible)) { opacity: 0; }

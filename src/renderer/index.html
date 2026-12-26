@@ -44,6 +44,8 @@
         </div>
         <div class="now-titlebar">
           <button type="button" class="icon-button" id="close-now" aria-label="收起播放页" title="收起播放页" data-i18n-aria-label="ui.closeNow" data-i18n-title="ui.closeNow"></button>
+          <button type="button" class="icon-button stage-icon" id="now-comments" aria-haspopup="dialog" hidden></button>
+          <button type="button" class="icon-button stage-icon" id="stage-fullscreen" aria-pressed="false" hidden></button>
           <button type="button" class="icon-button" id="now-mini" aria-label="迷你播放器" title="迷你播放器" data-i18n-aria-label="ui.miniPlayer" data-i18n-title="ui.miniPlayer"></button>
           <button type="button" class="icon-button" id="now-settings" title="播放页设置" aria-label="播放页设置" data-i18n-aria-label="ui.playerSettings" data-i18n-title="ui.playerSettings"></button>
         </div>
@@ -194,6 +196,7 @@
             <div class="lyric-actions" role="group" aria-label="歌词选项" data-i18n-aria-label="ui.lyricOptions">
               <button type="button" id="word-timing-indicator" class="word-indicator icon-button" hidden aria-pressed="true" data-i18n="lyrics.timed">逐字</button>
               <button type="button" id="lyric-copy-mode" class="icon-button" aria-pressed="false" hidden>复制</button>
+              <button type="button" id="lyric-select-all" class="icon-button" hidden>全选</button>
               <button type="button" class="text-button" id="generate-words" hidden data-i18n="lyrics.generate" data-i18n-title="lyrics.audioHelp">生成逐字</button>
               <button type="button" class="icon-button" id="study-toggle" aria-pressed="false" hidden data-i18n="lyrics.study">学习</button>
               <button type="button" class="icon-button" id="study-readings" aria-pressed="true" hidden data-i18n="ui.pronunciationSymbol" data-i18n-aria-label="lyrics.readings" data-i18n-title="lyrics.readings">音</button>

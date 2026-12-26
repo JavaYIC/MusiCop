@@ -94,6 +94,7 @@ export class LyricsPanel {
     if (this.copying === enabled) return;
     this.copying = enabled;
     this.scroll.classList.toggle('copy-mode', enabled);
+    get('lyric-select-all').hidden = !enabled;
     get('lyric-copy-mode').setAttribute('aria-pressed', String(enabled));
     if (enabled) this.scroll.focus({ preventScroll: true });
     else {
@@ -156,17 +157,23 @@ export class LyricsPanel {
       const zh = getLanguage() === 'zh-CN';
       get('lyric-copy-mode').textContent = zh ? '复制' : 'Copy';
       get('lyric-copy-mode').title = zh ? '复制模式' : 'Copy mode';
+      get('lyric-select-all').textContent = zh ? '全选' : 'Select all';
     };
     copyLabel();
     onLanguageChange(copyLabel);
     get('lyric-copy-mode').addEventListener('click', () => this.setCopyMode(!this.copying));
-    this.scroll.addEventListener('keydown', event => {
-      if (!this.copying || event.key.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey)) return;
-      event.preventDefault();
+    const selectAll = () => {
+      this.scroll.focus({ preventScroll: true });
       const range = document.createRange();
       range.selectNodeContents(this.scroll);
       getSelection()?.removeAllRanges();
       getSelection()?.addRange(range);
+    };
+    get('lyric-select-all').addEventListener('click', selectAll);
+    this.scroll.addEventListener('keydown', event => {
+      if (!this.copying || event.key.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      selectAll();
     });
     this.scroll.addEventListener('copy', event => {
       const selection = getSelection();

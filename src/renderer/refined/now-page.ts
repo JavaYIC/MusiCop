@@ -8,6 +8,7 @@ import { getLanguage, onLanguageChange } from '../i18n.js';
 import StagePanel from './StagePanel.vue';
 import { coverFor, get, setImage } from '../dom.js';
 import { Backdrop } from './backdrop.js';
+import { StageControls } from './controls.js';
 import './scene.css';
 
 export class NowPage {
@@ -18,6 +19,7 @@ export class NowPage {
   private presenting = false;
   private active = false;
   private readonly backdrop = new Backdrop();
+  private readonly controls: StageControls;
   private song?: Song;
 
   constructor(
@@ -26,6 +28,7 @@ export class NowPage {
     private readonly api: RendererMusicApi,
     private readonly notify: (message: string) => void,
   ) {
+    this.controls = new StageControls(api, player, () => this.change('remaining', !this.options.value.remaining), notify);
     const host = document.createElement('div');
     host.id = 'refined-player';
     document.body.append(host);
@@ -69,6 +72,7 @@ export class NowPage {
     this.root.classList.toggle('stage-glow', s['text-glow']);
     this.root.classList.toggle('auto-mini-info', s['auto-hide-mini-song-info']);
     this.backdrop.apply(s);
+    this.controls.apply(s);
     this.updateArtwork();
     if (s['custom-font'] && s['font-family']) this.root.style.setProperty('--rnp-font', fontStack(s['font-family']));
     else this.root.style.removeProperty('--rnp-font');
@@ -77,6 +81,7 @@ export class NowPage {
 
   setPage(open: boolean): void {
     this.active = open;
+    this.controls.setPage(open);
     if (!open) {
       this.panel.value?.close(false);
       this.player.lyricsPanel.setCopyMode(false);
@@ -89,6 +94,7 @@ export class NowPage {
 
   onTrack(song?: Song): void {
     this.song = song;
+    this.controls.hidePreview();
     get('now-alias').textContent = song?.alias ?? '';
     get('stage-mini-title').textContent = song?.title ?? '';
     get('stage-mini-artist').textContent = song?.artist ?? '';
@@ -97,6 +103,16 @@ export class NowPage {
 
   timeline(): void {
     this.backdrop.update(this.active, this.player.isPlaying);
+    this.controls.time();
+  }
+
+  escape(): boolean {
+    if (!this.active) return false;
+    if (this.player.lyricsPanel.copyMode) this.player.lyricsPanel.setCopyMode(false);
+    else if (this.presenting) this.change('presentation-mode', false);
+    else if (this.controls.isFullscreen) this.controls.toggleFullscreen();
+    else return false;
+    return true;
   }
 
   private updateArtwork(): void {
