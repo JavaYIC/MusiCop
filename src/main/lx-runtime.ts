@@ -4,26 +4,23 @@ import { join } from 'node:path';
 import type { Song } from '../shared/contracts.js';
 import type { LxRuntime, LxScript } from './lx-plugins.js';
 import { lxLimits, LxRequests } from './lx-budget.js';
-import { lxRequest } from './lx-http.js';
+import { lxRequest, withLxParams } from './lx-http.js';
+import { LxCatalog } from './lx-catalog.js';
+import { lxPlatforms, resolveLx, type LxOffers } from './lx-playback.js';
 
 interface Job {
   finish(result?: string): void;
-  online: boolean;
+  song?: Song;
+  started: boolean;
+  pending?: { turn: number; resolve(result?: string): void };
   signal: AbortSignal;
   requests: LxRequests;
+  timedOut: Set<string>;
 }
 
 const policy = "default-src 'none'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 const page = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">');
-
-function publicTrack(song: Song) {
-  const seconds = Math.round(song.durationMs / 1000);
-  return {
-    source: 'wy', songmid: song.id, name: song.title, singer: song.artist, albumName: song.album,
-    interval: [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':'),
-  };
-}
 
 // A detached, ephemeral Chromium renderer hosts only the worker supervisor.
 // There is no player preload, app protocol, persistent partition or Node in the worker.
@@ -31,6 +28,7 @@ export class LxSandbox implements LxRuntime {
   private host?: { view: WebContentsView; ready: Promise<void> };
   private readonly jobs = new Map<string, Job>();
   private idle?: NodeJS.Timeout;
+  private readonly catalog = new LxCatalog();
 
   private createHost() {
     const view = new WebContentsView({ webPreferences: {
@@ -48,34 +46,55 @@ export class LxSandbox implements LxRuntime {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', event => event.preventDefault());
     wc.once('render-process-gone', () => this.dispose());
-    wc.ipc.on('lx:done', (_event, id: string, result: unknown) => {
-      this.jobs.get(id)?.finish(typeof result === 'string' && result.length <= 4096 ? result : undefined);
+    wc.ipc.on('lx:ready', (_event, id: string, offers: LxOffers) => {
+      const job = this.jobs.get(id);
+      if (!job || job.started) return;
+      job.started = true;
+      if (!job.song) return job.finish(lxPlatforms(offers).length ? 'ready' : undefined);
+      let turn = 0;
+      void resolveLx(job.song, offers, job.signal, this.catalog, play => new Promise(resolve => {
+        if (job.signal.aborted || wc.isDestroyed()) return resolve(undefined);
+        job.pending = { turn: ++turn, resolve };
+        wc.send('lx:play', id, turn, play);
+      })).then(job.finish, () => job.finish());
     });
+    wc.ipc.on('lx:result', (_event, id: string, turn: number, result: unknown) => {
+      const job = this.jobs.get(id);
+      if (!job?.pending || job.pending.turn !== turn) return;
+      job.requests.cancelPending();
+      job.pending.resolve(typeof result === 'string' && result.length <= 4096 ? result : undefined);
+      job.pending = undefined;
+    });
+    wc.ipc.on('lx:failed', (_event, id: string) => this.jobs.get(id)?.finish());
     wc.ipc.on('lx:abort', (_event, id: string, key: number) => {
       this.jobs.get(id)?.requests.abort(key);
     });
-    wc.ipc.on('lx:request', (_event, id: string, key: number, url: unknown, timeout: number) => {
-      void this.request(wc, id, key, url, timeout);
+    wc.ipc.on('lx:request', (_event, id: string, key: number, url: unknown, timeout: number, params: unknown) => {
+      void this.request(wc, id, key, url, timeout, params);
     });
     return { view, ready: wc.loadURL(page) };
   }
 
-  private async request(wc: WebContents, id: string, key: number, url: unknown, timeout: number) {
+  private async request(wc: WebContents, id: string, key: number, url: unknown, timeout: number, params: unknown) {
     const job = this.jobs.get(id);
     if (!job) return;
-    const controller = job.requests.begin(key);
+    const target = withLxParams(url, params);
+    const origin = target ? new URL(target).origin : undefined;
+    const controller = job.requests.begin(key, !!job.pending && !!origin && !job.timedOut.has(origin));
     if (controller === 'invalid') {
       job.finish();
       return;
     }
-    if (controller === 'busy' || !job.online) {
+    if (controller === 'busy' || controller === 'denied' || !target || !origin) {
       job.requests.complete(key);
       wc.send('lx:reply', id, key);
       return;
     }
     const ms = Number.isFinite(timeout) && timeout > 0 ? Math.min(lxLimits.requestMs, Math.ceil(timeout)) : lxLimits.requestMs;
-    const signal = AbortSignal.any([job.signal, controller.signal, AbortSignal.timeout(ms)]);
-    const reply = await lxRequest(url, signal).catch(() => undefined);
+    const deadline = AbortSignal.timeout(ms);
+    const signal = AbortSignal.any([job.signal, controller.signal, deadline]);
+    const reply = await lxRequest(target, signal).catch(() => undefined);
+    if (deadline.aborted) job.timedOut.add(origin);
     job.requests.complete(key);
     if (this.jobs.has(id) && !controller.signal.aborted && !wc.isDestroyed()) wc.send('lx:reply', id, key, reply);
   }
@@ -89,21 +108,24 @@ export class LxSandbox implements LxRuntime {
     const wc = host.view.webContents;
     const id = randomUUID();
     return new Promise(resolve => {
+      const scope = new AbortController();
       const abort = () => finish();
       const finish = (result?: string) => {
         const job = this.jobs.get(id);
         if (!job) return;
         this.jobs.delete(id);
         signal.removeEventListener('abort', abort);
+        scope.abort();
+        job.pending?.resolve();
         job.requests.cancelPending();
         if (!wc.isDestroyed()) wc.send('lx:stop', id);
         if (!this.jobs.size) this.idle = setTimeout(() => this.dispose(), 60_000);
         resolve(result);
       };
-      this.jobs.set(id, { finish, online: Boolean(song), signal, requests: new LxRequests() });
+      this.jobs.set(id, { finish, started: false, song, signal: scope.signal, requests: new LxRequests(), timedOut: new Set() });
       signal.addEventListener('abort', abort, { once: true });
       void host.ready.then(() => {
-        if (this.jobs.has(id)) wc.send('lx:run', id, script.info, script.source, song && publicTrack(song));
+        if (this.jobs.has(id)) wc.send('lx:run', id, script.info, script.source);
       }).catch(abort);
     });
   }

@@ -70,7 +70,7 @@ export const appMessages = {
   'app.account': ['账号 {name}', 'Account {name}'],
   'app.signIn': ['登录网易云', 'Sign in to NetEase'],
   'app.resolverPlugin': ['动态音源', 'Source resolver'],
-  'app.lxPlugin': ['LX Music · 网易云', 'LX Music · NetEase'],
+  'app.lxPlugin': ['LX Music · 音源脚本', 'LX Music · Source script'],
   'app.pluginEnabled': ['已启用', 'Enabled'],
   'app.pluginDisabled': ['已停用', 'Disabled'],
   'app.enablePlugin': ['启用 {name}', 'Enable {name}'],

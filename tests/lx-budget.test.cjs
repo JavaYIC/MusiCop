@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { LxRequests, lxLimits } = require('../.test-build/main/lx-budget.js');
 
-test('LX releases completed and denied requests while enforcing the job limit', () => {
+test('LX releases completed requests while enforcing the job limit', () => {
   const requests = new LxRequests();
   for (let i = 1; i <= 24; ++i) {
     assert.ok(requests.begin(i) instanceof AbortController);
@@ -29,4 +29,14 @@ test('LX limits concurrent reads and never reuses IDs after completion or cancel
   assert.ok(!jobs[0].signal.aborted);
   assert.ok(next.signal.aborted && jobs.slice(1).every(c => c.signal.aborted));
   assert.ok(requests.begin(11) instanceof AbortController);
+});
+
+test('blocked messages are bounded separately and do not exhaust legitimate reads', () => {
+  const requests = new LxRequests();
+  for (let i = 1; i <= 40; ++i) assert.equal(requests.begin(i, false), 'denied');
+  for (let i = 41; i <= 64; ++i) {
+    assert.ok(requests.begin(i, true) instanceof AbortController);
+    requests.complete(i);
+  }
+  assert.equal(requests.begin(65, false), 'invalid');
 });

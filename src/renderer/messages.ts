@@ -84,7 +84,7 @@ export const messages = {
   'ui.duration': ['时长', 'Duration'],
   'ui.locateTrack': ['定位当前歌曲', 'Find current track'],
   'ui.installPlugin': ['安装插件', 'Install plugin'],
-  'ui.pluginsHelp': ['从本机选择曲库或动态音源（.json），也可安装可信的 LX Music 脚本（.js）。LX 仅支持查询网易云播放地址（musicUrl），网络请求限于公网 HTTPS。', 'Choose a local catalog or resolver (.json), or a trusted LX Music script (.js). LX supports NetEase playback URL lookup (musicUrl) only. Requests are limited to public HTTPS endpoints.'],
+  'ui.pluginsHelp': ['从本机选择曲库或动态音源（.json），也可安装可信的 LX Music 脚本（.js）。LX 可按脚本支持的平台匹配网易云、酷我和 QQ 音乐曲目，仅允许匿名公网 HTTPS 查询。', 'Choose a local catalog or resolver (.json), or a trusted LX Music script (.js). LX can match recordings on NetEase, Kuwo and QQ Music where supported by the script. Only anonymous public HTTPS requests are allowed.'],
   'ui.nowPlaying': ['正在播放', 'Now Playing'],
   'ui.hideLyrics': ['收起歌词', 'Hide lyrics'],
   'ui.chooseTrack': ['选择一首歌曲', 'Choose a track'],

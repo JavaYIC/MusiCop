@@ -90,7 +90,7 @@ export class LxPlugins {
       if (!await confirm(script.info, previous?.info)) return null;
       // Import is local. No outbound requests, even during initialization.
       const ok = await this.runtime.run(script, AbortSignal.timeout(4000)).catch(() => undefined);
-      if (ok !== 'ready') throw new PluginError('此脚本未能在隔离环境中初始化网易云 musicUrl。');
+      if (ok !== 'ready') throw new PluginError('此脚本未能在隔离环境中初始化支持的 musicUrl 音源。');
       await this.save(script);
       return { ...script.info };
     });

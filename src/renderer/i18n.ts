@@ -166,7 +166,7 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   '插件文件应为不超过 512 KB 的普通文件。': 'Choose a regular plugin file no larger than 512 KB.',
   'LX 音源应为不超过 2 MB 的 UTF-8 脚本。': 'Choose a UTF-8 LX source script no larger than 2 MB.',
   'LX 音源缺少有效的 @name 或 @version。': 'The LX source needs a valid @name and @version.',
-  '此脚本未能在隔离环境中初始化网易云 musicUrl。': 'The script could not initialize NetEase musicUrl in the sandbox.',
+  '此脚本未能在隔离环境中初始化支持的 musicUrl 音源。': 'The script could not initialize a supported musicUrl source in the sandbox.',
   '无法保存 LX 音源，请检查本地存储后重试。': 'Could not save the LX source. Check local storage and try again.',
   '无法移除 LX 音源，请检查本地存储后重试。': 'Could not remove the LX source. Check local storage and try again.',
   '插件文件读写期间发生变化，请重试。': 'The plugin file changed while being read. Try again.',
