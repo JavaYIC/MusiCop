@@ -11,6 +11,7 @@
     "src/main/plugins.ts",
     "src/main/lx-plugins.ts",
     "src/main/lx-http.ts",
+    "src/main/lx-playback.ts",
     "src/main/lyric-generation.ts",
     "src/main/remote-audio.ts",
     "src/main/profile-migration.ts",
