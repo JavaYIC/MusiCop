@@ -57,9 +57,9 @@ let routeIndex = 0;
 let route: Route = routes[0];
 const playlistList = shallowRef<readonly Playlist[]>([]);
 const pluginList = shallowRef<readonly PluginInfo[]>([]);
+const pluginBusy = shallowRef(false);
 let detailEntries: LibraryEntry[] = [];
 let homeSongs: Song[] | undefined;
-let pluginBusy = false;
 let noticeTimer: number | undefined;
 let visibleTracks: LibraryEntry[] = [];
 let detailDuration = 0;
@@ -174,6 +174,8 @@ mountView('playlist-results', () => h(PlaylistCatalog, {
 mountView('plugins-results', () => h(PluginList, {
   plugins: pluginList.value,
   language: language.value,
+  busy: pluginBusy.value,
+  onToggle: togglePlugin,
   onUninstall: uninstallPlugin,
 }));
 for (const id of ['sidebar-local-playlists', 'catalog-local']) mountView(id, () => h(SidebarPlaylists, {
@@ -696,15 +698,32 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   },
 }));
 
-async function uninstallPlugin(plugin: PluginInfo): Promise<void> {
-  if (pluginBusy || !window.confirm(t('app.confirmUninstallPlugin', { name: plugin.name }))) return;
-  pluginBusy = true;
+async function runPluginAction(fallback: MessageKey, action: () => Promise<void>): Promise<void> {
+  if (pluginBusy.value) return;
+  pluginBusy.value = true;
   installButton.disabled = true;
-  try {
+  try { await action(); }
+  catch (error) { showApiError('plugins-message', error, fallback); }
+  finally { pluginBusy.value = false; installButton.disabled = false; }
+}
+
+function togglePlugin(plugin: PluginInfo): void {
+  if (plugin.type !== 'lx') return;
+  void runPluginAction('app.togglePluginFailed', async () => {
+    const enabled = !plugin.enabled;
+    const changed = await api.setPluginEnabled?.(plugin.id, enabled);
+    if (changed && !enabled) player.pluginChanged(plugin.id);
+    await listPlugins();
+    if (!changed) showText('plugins-message', 'app.togglePluginFailed', true);
+  });
+}
+
+function uninstallPlugin(plugin: PluginInfo): void {
+  if (pluginBusy.value || !window.confirm(t('app.confirmUninstallPlugin', { name: plugin.name }))) return;
+  void runPluginAction('app.uninstallPluginFailed', async () => {
     if (await api.uninstallPlugin(plugin.id)) player.pluginChanged(plugin.id);
     await listPlugins();
-  } catch (error) { showApiError('plugins-message', error, 'app.uninstallPluginFailed'); }
-  finally { pluginBusy = false; installButton.disabled = false; }
+  });
 }
 
 async function listPlugins(): Promise<void> {
@@ -825,23 +844,15 @@ window.onDesktopLyricsOffset?.(change => {
   publishTimeline();
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => publishTimeline());
-installButton.addEventListener('click', async () => {
-  if (pluginBusy) return;
-  pluginBusy = true;
-  installButton.disabled = true;
-  try {
+installButton.addEventListener('click', () => {
+  void runPluginAction('app.installPluginFailed', async () => {
     const installed = await api.installPlugin();
     if (installed) {
       player.pluginChanged(installed.id);
       await listPlugins();
       notify(t('app.installedPlugin', { name: installed.name }));
     }
-  } catch (error) {
-    showApiError('plugins-message', error, 'app.installPluginFailed');
-  } finally {
-    pluginBusy = false;
-    installButton.disabled = false;
-  }
+  });
 });
 get('show-queue').addEventListener('click', async () => {
   queueDialog.showModal();

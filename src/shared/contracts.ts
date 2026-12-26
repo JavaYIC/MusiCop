@@ -194,9 +194,13 @@ export interface MusicApi {
   installUpdate(): Promise<UpdateState>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi {}
+interface DesktopPlugins {
+  setPluginEnabled(id: string, enabled: boolean): Promise<boolean>;
+}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi> {
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins {}
+
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins> {
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

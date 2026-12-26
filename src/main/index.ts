@@ -10,6 +10,8 @@ import { resolveFishAudio } from './fish.js';
 import { IncompetechProvider } from './incompetech.js';
 import { NeteaseError, NeteasePlaybackError, NeteaseProvider } from './netease.js';
 import { PlayerSession, playerUrl } from './player-window.js';
+import { LxPlugins } from './lx-plugins.js';
+import { LxSandbox } from './lx-runtime.js';
 import { PluginCatalog, PluginError } from './plugins.js';
 import { migrateLegacyProfile } from './profile-migration.js';
 import { AudioSourceError, RemoteAudio } from './remote-audio.js';
@@ -61,6 +63,11 @@ async function confirmPlugin(
       ? `This replaces ${previous.name} ${previous.version} on this device. Playback and downloads from the old plugin will stop.`
       : `将替换本机的「${previous.name}」${previous.version}，旧插件提供的播放和下载将停止。`);
   }
+  if (plugin.type === 'lx') {
+    details.push(english
+      ? 'Only install scripts you trust. When a track is unavailable the isolated script can send public track details to HTTPS services. They can see your IP address. MusiCop does not share your login or library.'
+      : '请仅安装可信脚本。曲目不可用时，隔离脚本可向 HTTPS 服务发送曲目编号、歌名、歌手、专辑和时长。对方可见你的 IP 地址。MusiCop 不提供账号凭据或本机歌单。');
+  }
   if (plugin.resolverOrigin) {
     details.push(english
       ? `If a track is unavailable, this plugin can send the public track ID to ${plugin.resolverOrigin}. The service can see your IP address. No account credentials are sent.`
@@ -82,6 +89,8 @@ function connectWindow(
   remoteAudio: RemoteAudio,
   netease: NeteaseProvider,
   catalog: PluginCatalog,
+  lx: LxPlugins,
+  sandbox: LxSandbox,
   userData: string,
 ): () => void {
   const incompetech = new IncompetechProvider();
@@ -125,6 +134,7 @@ function connectWindow(
     desktop = new DesktopWindows(window, window.webContents.session, userData);
     desktop.setLanguage(language());
     window.once('closed', () => {
+      sandbox.dispose();
       prepareRestart = undefined;
       desktop?.dispose();
       desktop = null;
@@ -255,25 +265,27 @@ function connectWindow(
     throw new UserError('找不到该歌单。');
   });
 
-  handle('plugins', () => catalog.list());
+  handle('plugins', async () => [...lx.list(), ...await catalog.list()]);
+  handle('setPluginEnabled', (id, enabled) => lx.setEnabled(validateId(id), enabled));
   handle('installPlugin', async () => {
     if (!window || installDialogOpen) return null;
     installDialogOpen = true;
     const owner = window;
     try {
       const selection = await dialog.showOpenDialog(owner, {
-        title: language() === 'en' ? 'Install audio source manifest' : '安装音源清单',
+        title: language() === 'en' ? 'Install audio source' : '安装音源插件',
         properties: ['openFile'],
-        filters: [{ name: language() === 'en' ? 'Audio source manifest' : '音源清单', extensions: ['json'] }],
+        filters: [{ name: language() === 'en' ? 'Audio source' : '音源插件', extensions: ['json', 'js'] }],
       });
       if (selection.canceled || !selection.filePaths[0] || owner.isDestroyed()) return null;
-      return await catalog.install(selection.filePaths[0], (next, previous) =>
+      const target = path.extname(selection.filePaths[0]).toLowerCase() === '.js' ? lx : catalog;
+      return await target.install(selection.filePaths[0], (next, previous) =>
         confirmPlugin(owner, next, previous, language() === 'en'));
     } finally {
       installDialogOpen = false;
     }
   });
-  handle('uninstallPlugin', (id) => catalog.uninstall(validateId(id)));
+  handle('uninstallPlugin', id => validateId(id).startsWith('lx:') ? lx.uninstall(id) : catalog.uninstall(id));
   handle('uiState', async () => ui.read());
   handle('updateStatus', async () => updates.status());
   handle('installUpdate', async () => updates.install());
@@ -324,12 +336,16 @@ if (!app.requestSingleInstanceLock()) {
       await migrateLegacyProfile(app.getPath('appData'), userData).catch(() => {});
     }
     const remoteAudio = new RemoteAudio();
+    const sandbox = new LxSandbox();
+    const lx = new LxPlugins(path.join(userData, 'plugins'), sandbox, id => remoteAudio.revokePlugin(id));
+    await lx.load();
+    app.once('will-quit', () => sandbox.dispose());
     revealWindow = connectWindow(
       new PlayerSession(remoteAudio),
       remoteAudio,
       new NeteaseProvider(path.join(userData, 'netease-session.bin')),
       new PluginCatalog(path.join(userData, 'plugins'), id => remoteAudio.revokePlugin(id)),
-      userData,
+      lx, sandbox, userData,
     );
     revealWindow();
   }).catch(() => {

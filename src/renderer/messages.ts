@@ -84,7 +84,7 @@ export const messages = {
   'ui.duration': ['时长', 'Duration'],
   'ui.locateTrack': ['定位当前歌曲', 'Find current track'],
   'ui.installPlugin': ['安装插件', 'Install plugin'],
-  'ui.pluginsHelp': ['从本机选择插件 JSON 文件。曲库提供歌曲清单，动态音源会在播放时查询可用的 HTTPS 音源。', 'Select a local plugin JSON file. Catalogs add tracks to search, and resolvers look for HTTPS audio when you play a track.'],
+  'ui.pluginsHelp': ['从本机选择曲库或动态音源（.json），也可安装可信的 LX Music 脚本（.js）。LX 仅支持查询网易云播放地址（musicUrl），网络请求限于公网 HTTPS。', 'Choose a local catalog or resolver (.json), or a trusted LX Music script (.js). LX supports NetEase playback URL lookup (musicUrl) only. Requests are limited to public HTTPS endpoints.'],
   'ui.nowPlaying': ['正在播放', 'Now Playing'],
   'ui.hideLyrics': ['收起歌词', 'Hide lyrics'],
   'ui.chooseTrack': ['选择一首歌曲', 'Choose a track'],

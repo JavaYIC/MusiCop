@@ -40,6 +40,7 @@ const music: RendererMusicApi = {
   playlists: () => call('playlists'),
   playlistTracks: (source, id) => call('playlistTracks', source, id),
   plugins: () => call('plugins'),
+  setPluginEnabled: (id, enabled) => call('setPluginEnabled', id, enabled),
   installPlugin: () => call('installPlugin'),
   uninstallPlugin: (id) => call('uninstallPlugin', id),
   uiState: () => call('uiState'),
