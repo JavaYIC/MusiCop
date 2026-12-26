@@ -118,6 +118,7 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   '不支持该窗口操作。': 'This window action is not supported.',
   '网易云项目编号无效。': 'Invalid NetEase item ID.',
   '网易云音乐': 'NetEase Cloud Music',
+  '酷我直连': 'Kuwo Direct',
   '扫码登录仅在 iOS 应用中可用。': 'QR sign-in is available in the iOS app.',
   '请在 MusiCop iOS 应用中扫码登录。': 'Sign in with a QR code in the MusiCop iOS app.',
   'iOS 版暂不支持桌面音源插件。': 'Desktop source plugins are unavailable on iOS.',

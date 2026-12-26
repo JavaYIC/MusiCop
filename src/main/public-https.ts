@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
+import { isKuwoRequest } from '../shared/kuwo-direct.js';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
@@ -37,6 +38,7 @@ function isBuiltInProxyAddress(address: string, url: URL): boolean {
   // Some local HTTP proxies issue benchmark-range DNS answers for public sites.
   // This exception covers only fixed built-in provider routes with normal TLS validation.
   if (!/^198\.(?:18|19)\./.test(address)) return false;
+  if (isKuwoRequest(url)) return true;
   if (FISH_ENDPOINTS.some((endpoint) => endpoint === url.origin + url.pathname)) {
     const params = url.searchParams;
     return params.size === 3 && params.get('type') === 'json' &&
