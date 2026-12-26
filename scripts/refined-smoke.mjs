@@ -221,6 +221,22 @@ async function checkSongActions(page) {
   const click = sel => page.locator(sel).click();
   const key = '990000000001';
   const cover = 'https://p1.music.126.net/testfixture/123.jpg';
+  // Exercise the compiled desktop provider without a real SDK session.
+  const guest = await app.evaluate(async ({ app }) => {
+    const req = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const { NeteaseProvider } = req('./dist/main/netease.js');
+    const comment = { user: { nickname: 'A', id: 1 }, content: '听见了', likedCount: 3 };
+    const calls = [];
+    const client = { async comment_music(params) {
+      calls.push(Object.keys(params).sort());
+      return { status: 200, body: { code: 200, hotComments: [comment], comments: [comment] } };
+    } };
+    const provider = new NeteaseProvider(app.getPath('userData') + '/unused.bin', () => client);
+    const rejected = await provider.songComments('3/../4').then(() => false, () => true);
+    return { calls, rejected, rows: await provider.songComments('123') };
+  });
+  assert.deepEqual(guest, { calls: [['id', 'limit', 'offset', 'randomCNIP']], rejected: true,
+    rows: [{ author: 'A', body: '听见了', likes: 3 }] });
   await click('#close-now');
   await page.route(cover + '*', route => route.fulfill({
     path: path.join(project, 'dist/renderer/demo-morning.webp'), contentType: 'image/webp',

@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { alternateTitle, publicComments, lyricCredits, projectLinks, stageLink } = require('../.test-build/shared/now-playing.js');
-const { NeteaseProvider } = require('../.test-build/main/netease.js');
 const { MobileNetease } = require('../.test-build/mobile/netease.js');
 const { normalizeLibrary } = require('../.test-build/shared/ui-state.js');
 
@@ -28,20 +27,15 @@ test('credits combine roles by artist and keep only public display fields', () =
 });
 
 const comment = { user: { nickname: 'A', id: 1 }, content: '听见了', likedCount: 3, extra: 'ignored' };
-test('one bounded public comment list across desktop and mobile, no requests for invalid IDs', async () => {
+test('bounded public comment list on mobile, no requests for invalid IDs', async () => {
   const data = { code: 200, hotComments: [comment], comments: [comment, null] };
   const requests = [];
-  const client = { async comment_music(params) { requests.push(params); return { status: 200, body: data }; } };
-  const desktop = new NeteaseProvider('unused.bin', () => client);
   const mobile = new MobileNetease({ async request(params) { requests.push(params); return { status: 200, data }; } }, false);
-  for (const provider of [desktop, mobile]) {
-    await assert.rejects(provider.songComments('3/../4'));
-    assert.deepEqual(await provider.songComments('123'), [{ author: 'A', body: '听见了', likes: 3 }]);
-  }
-  assert.equal(requests.length, 2);
-  assert.deepEqual(Object.keys(requests[0]).sort(), ['id', 'limit', 'offset', 'randomCNIP']);
-  assert.equal(requests[1].authenticated, false);
-  assert.equal(new URL(requests[1].url).pathname, '/api/v1/resource/comments/R_SO_4_123');
+  await assert.rejects(mobile.songComments('3/../4'));
+  assert.deepEqual(await mobile.songComments('123'), [{ author: 'A', body: '听见了', likes: 3 }]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].authenticated, false);
+  assert.equal(new URL(requests[0].url).pathname, '/api/v1/resource/comments/R_SO_4_123');
   const many = publicComments({ comments: Array.from({ length: 60 }, (_, i) => ({ content: i + 'a'.repeat(1200) })) });
   assert.equal(many.length, 20);
   assert.equal(many[0].body.length, 1000);
