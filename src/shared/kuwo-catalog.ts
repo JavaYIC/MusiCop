@@ -14,6 +14,17 @@ function artist(v: unknown): string {
   return text(v).replace(/[&、]/g, '/');
 }
 
+// Only a one-sided loss of Latin accent marks is tolerated, and only with
+// tighter timing, an exact title and an exact album. Never fold version labels.
+function sameArtist(left: unknown, right: unknown, deltaMs: number): boolean {
+  const a = artist(left), b = artist(right);
+  if (a === b) return true;
+  if (deltaMs > 1000 || !/^[\p{Script=Latin}]+$/u.test(a + b)) return false;
+  const latin = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '');
+  return (a.length >= 5 && /^[a-z]+$/.test(a) && a === latin(b)) ||
+    (b.length >= 5 && /^[a-z]+$/.test(b) && b === latin(a));
+}
+
 // Ignore film credits only. Keep performance labels, qualifiers and editions.
 function title(v: unknown): string {
   const name = text(v);
@@ -33,15 +44,15 @@ export function recordingId(song: Song, input: unknown): string | undefined {
   const { time } = row;
   if ((typeof time !== 'number' && typeof time !== 'string') || !/^[1-9]\d{0,5}$/.test(String(time)) ||
       Math.abs(Number(time) * 1000 - song.durationMs) > 2000) return;
-  if (title(row.song) !== title(song.title) || artist(row.singer) !== artist(song.artist) ||
-      text(row.album) !== text(song.album)) return;
+  if (title(row.song) !== title(song.title) || text(row.album) !== text(song.album) ||
+      !sameArtist(row.singer, song.artist, Math.abs(Number(time) * 1000 - song.durationMs))) return;
   return row.rid;
 }
 
 export function kuwoMediaUrl(input: unknown): URL | undefined {
   // A path boundary after the hostname rules out userinfo, extra labels and alternate ports.
   if (typeof input !== 'string' || input.length > 4096 || /[\s\\#\x00-\x1f\x7f]/.test(input) ||
-      !/^https?:\/\/(?:kw-[a-z]{2}|car-lw|other-lw)\.kuwo\.cn\//i.test(input)) return;
+      !/^https?:\/\/(?:kw-[a-z]{2}|car-lw|other-l[wv])\.kuwo\.cn\//i.test(input)) return;
   try {
     const url = new URL(input);
     if (!/\.(?:mp3|m4a|ogg|flac)$/i.test(url.pathname)) return;

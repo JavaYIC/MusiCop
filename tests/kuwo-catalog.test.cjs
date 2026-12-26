@@ -29,3 +29,13 @@ test('Kuwo compares the actual recording and only accepts observed CDN host patt
     assert.equal(kuwoMediaUrl(url), undefined);
   }
 });
+
+test('a missing accent is safe only for an otherwise exact Latin artist, album and recording', () => {
+  const song = { title: 'Iđitguovssu - Dawn Light', artist: 'Máddji', album: 'Dobbelis - Beyond', durationMs: 171480 };
+  const row = { song: song.title, singer: 'Maddji', album: song.album, time: '171', rid: 'MUSIC_11' };
+  assert.equal(recordingId(song, row), row.rid);
+  for (const patch of [{ album: 'Other' }, { song: song.title + ' (Live)' }, { time: '170' }, { singer: 'Mäddji' }]) {
+    assert.equal(recordingId(song, { ...row, ...patch }), undefined);
+  }
+  assert.equal(kuwoMediaUrl('http://other-lv.kuwo.cn/song.mp3').protocol, 'https:');
+});
