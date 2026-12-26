@@ -10,7 +10,7 @@ const auditPage = await accessibilityAudit();
 
 const root = fileURLToPath(new URL('../dist-mobile/', import.meta.url));
 const types = { '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html', '.ico': 'image/x-icon',
-  '.wav': 'audio/wav', '.webp': 'image/webp' };
+  '.wav': 'audio/wav', '.webp': 'image/webp', '.gz': 'application/gzip' };
 const server = createServer(async (request, response) => {
   try {
     const name = new URL(request.url, 'http://127.0.0.1').pathname.slice(1) || 'index.html';
@@ -95,7 +95,7 @@ try {
         if (api.pathname === '/api/v6/playlist/detail' && options.authenticated && signedIn) {
           return { status: 200, data: { code: 200, playlist: { tracks: [{ id: 610, name: 'Private track', dt: 24000 }] } } };
         }
-        if (api.pathname === '/api/song/lyric') return { status: 200, data: { code: 200, lrc: { lyric: '[00:00.00]Fixture' } } };
+        if (api.pathname === '/api/song/lyric/v1') return { status: 200, data: { code: 200, lrc: { lyric: '[00:00.00]Fixture' } } };
         if (api.pathname === '/api/song/enhance/player/url') {
           if (options.authenticated !== signedIn) throw new Error('Account request mismatch');
           window.playbackAttempts = (window.playbackAttempts ?? 0) + 1;

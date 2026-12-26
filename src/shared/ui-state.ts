@@ -64,6 +64,8 @@ export function normalizeAppearance(value: unknown): UiAppearance {
     desktopOffsetMs: Math.min(5000, Math.max(-5000, offset)),
     miniStyle: options(data.miniStyle, ['classic', 'adaptive'], initialAppearance.miniStyle),
     miniVariant: options(data.miniVariant, ['strip', 'cover', 'wide'], initialAppearance.miniVariant),
+    ...Object.fromEntries(['timedLyrics', 'wordLyrics', 'studyMode', 'studyReadings', 'studyGlosses']
+      .filter(key => typeof data[key] === 'boolean').map(key => [key, data[key]])),
     hiddenNav,
   };
 }

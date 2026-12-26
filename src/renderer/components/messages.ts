@@ -77,7 +77,7 @@ export const appMessages = {
   'app.uninstall': ['卸载', 'Uninstall'],
   'app.confirmUninstallPlugin': ['卸载「{name}」？此插件提供的播放和下载将停止。', 'Uninstall “{name}”? Playback and downloads from this plugin will stop.'],
   'app.uninstallPluginFailed': ['插件卸载失败。', 'Could not uninstall the plugin.'],
-  'app.noPlugins': ['尚未安装插件。', 'No plugins installed.'],
+  'app.noPlugins': ['尚未安装音源插件。', 'No audio source plugins installed.'],
   'app.readPluginsFailed': ['无法读取已安装插件。', 'Could not read installed plugins.'],
   'app.installedPlugin': ['已安装 · {name}', 'Installed · {name}'],
   'app.installPluginFailed': ['插件安装失败。', 'Could not install the plugin.'],

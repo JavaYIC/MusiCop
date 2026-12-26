@@ -526,6 +526,10 @@ export class AppearanceController {
 
   private playerLyricsSettings(): HTMLElement {
     const section = element('section', 'appearance-section');
+    if (this.mobile) section.append(
+      this.switchControl('lyrics.timePlugin', () => this.appearance.timedLyrics !== false, value => this.update({ timedLyrics: value })),
+      this.switchControl('lyrics.studyPlugin', () => this.appearance.wordLyrics !== false, value => this.update({ wordLyrics: value })),
+    );
     section.append(
       this.switchControl('appearance.textShadow', () => this.appearance.lyricShadow, (checked) => this.update({ lyricShadow: checked })),
       this.switchControl('appearance.inlineLyrics', () => this.appearance.inlineLyrics, (checked) => this.update({ inlineLyrics: checked })),

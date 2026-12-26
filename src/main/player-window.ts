@@ -1,5 +1,5 @@
-import { BrowserWindow, protocol, session } from 'electron';
-import { readFile } from 'node:fs/promises';
+import { app, BrowserWindow, protocol, session } from 'electron';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RemoteAudio } from './remote-audio.js';
 
@@ -23,6 +23,7 @@ const contentTypes: Record<string, string> = {
   '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
   '.webp': 'image/webp',
+  '.gz': 'application/gzip',
 };
 
 const policy = [
@@ -39,9 +40,25 @@ const policy = [
 
 async function localResponse(request: Request): Promise<Response> {
   const url = new URL(request.url);
+  const gloss = /^\/study-glosses\/([1-9]\d{0,18})\.json$/.exec(url.pathname);
+  if (url.host === 'player' && gloss && request.method === 'GET') {
+    const folder = path.join(app.getPath('userData'), 'study-glosses');
+    const file = path.join(folder, gloss[1] + '.json');
+    try {
+      const info = await lstat(file);
+      if (info.isFile() && info.size <= 256 * 1024 && (await lstat(folder)).isDirectory()) {
+        const data = JSON.parse(await readFile(file, 'utf8'));
+        if (data?.version === 1 && String(data.songId) === gloss[1] && Array.isArray(data.lines)) {
+          return Response.json({ version: 1, songId: data.songId, lines: data.lines });
+        }
+      }
+    } catch { /* Optional, per-recording corrections. */ }
+    return Response.json({});
+  }
   const isAudio = /^\/demo\/(morning|shore|lantern)\.wav$/.test(url.pathname);
   const isAppIcon = url.pathname === '/musicop.ico';
-  const isRenderer = /^\/[a-zA-Z0-9_-]+\.(html|js|css)$/.test(url.pathname) ||
+  const isRenderer = url.pathname === '/study-lexicon.json.gz' ||
+    /^\/[a-zA-Z0-9_-]+\.(html|js|css)$/.test(url.pathname) ||
     /^\/demo-(morning|shore|lantern)\.webp$/.test(url.pathname);
   if (url.host !== 'player' || (!isAudio && !isRenderer && !isAppIcon)) {
     return new Response(null, { status: 404 });

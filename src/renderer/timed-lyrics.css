@@ -1,0 +1,21 @@
+.timed-active {
+  --word-sung: var(--accent);
+  --word-waiting: var(--muted, var(--soft));
+}
+
+:root[data-presentation="now"] .lyric-line .timed-active {
+  --word-sung: var(--stage-accent);
+  --word-waiting: var(--stage-muted);
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  @media (forced-colors: none) {
+    .timed-active .timed-word {
+      background-image: linear-gradient(to right,
+        var(--word-sung) var(--word-progress, 0%), var(--word-waiting) var(--word-progress, 0%));
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+  }
+}

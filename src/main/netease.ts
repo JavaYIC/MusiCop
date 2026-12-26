@@ -194,11 +194,20 @@ export class NeteaseProvider {
 
   async lyrics(id: string): Promise<Lyrics> {
     const track = requireId(id);
-    const { body } = await request(() => this.client().lyric({ ...requestOptions, id: track }));
+    const options = { ...requestOptions, id: track };
+    const legacy = () => request(() => this.client().lyric(options));
+    const { body } = await request(() => this.client().lyric_new(options)).catch(error => {
+      if (error instanceof NeteaseError && error.statusCode === 429) throw error;
+      return legacy();
+    });
+    const data = record(body);
+    const yrc = string(record(data.yrc).lyric);
     return {
-      primary: string(record(record(body).lrc).lyric),
-      translated: string(record(record(body).tlyric).lyric),
-      pronunciation: string(record(record(body).rlyric).lyric) || undefined,
+      primary: string(record(data.lrc).lyric),
+      translated: string(record(data.tlyric).lyric) || string(record(data.ytlrc).lyric),
+      pronunciation: string(record(data.romalrc).lyric) || string(record(data.rlyric).lyric) ||
+        string(record(data.yromalrc).lyric) || undefined,
+      yrc: yrc.length <= 1_000_000 ? yrc || undefined : undefined,
     };
   }
 

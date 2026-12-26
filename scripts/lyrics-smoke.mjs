@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { _electron } from 'playwright-core';
+
+const project = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+const executable = process.argv.find(arg => arg.startsWith('--exe='))?.slice(6);
+const profile = await mkdtemp(path.join(tmpdir(), 'musicop-lyrics-'));
+const errors = [];
+let app;
+async function start() {
+  app = await _electron.launch({
+    executablePath: executable,
+    args: [...(executable ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN',
+      '--enable-logging=stderr'],
+    env: { ...process.env, PORTABLE_EXECUTABLE_DIR: profile },
+    timeout: 30000,
+  });
+  assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
+  // Only this process substitutes a NetEase-style YRC response for one local
+  // track. All audio, IPC, storage, plugin controls and lyric views stay real.
+  await app.evaluate(({ app }) => {
+    const requireApp = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const demo = requireApp('./dist/shared/demo.js');
+    const original = demo.demoLyrics;
+    demo.demoLyrics = id => id === 'morning' ? {
+      primary: '[00:00]僕は君と歌う\n[00:12]空が青い',
+      translated: '[00:00]我和你歌唱\n[00:12]天空湛蓝',
+      pronunciation: '[00:00]boku wa kimi to utau',
+      yrc: '[0,12000](0,2000,0)僕(2000,1000,0)は(3000,2200,0)君(5200,1800,0)と(7000,5000,0)歌う',
+    } : original(id);
+  });
+  return page;
+}
+
+async function checkSwitches(page, timed, study) {
+  assert.equal(await page.locator('#timed-lyrics-switch').getAttribute('aria-checked'), String(timed));
+  assert.equal(await page.locator('#word-lyrics-switch').getAttribute('aria-checked'), String(study));
+}
+
+async function halfSung(page, selector) {
+  await page.waitForFunction(selector => {
+    const word = document.querySelector(selector + ' .timed-word');
+    return word?.textContent === '僕' && Math.abs(parseFloat(word.style.getPropertyValue('--word-progress')) - 50) < 1;
+  }, selector);
+}
+
+async function checkLyrics(page, timed, study) {
+  await checkSwitches(page, timed, study);
+  const active = page.locator('#lyrics-scroll .lyric-line.active');
+  if (study) {
+    const first = active.locator('[data-study-word="僕"]');
+    await first.waitFor();
+    assert.equal(await first.locator('.study-reading').textContent(), 'boku');
+    assert.equal(await first.locator('.study-gloss').textContent(), '我');
+    assert.equal(await active.locator('.study-glyph').evaluateAll(chars => chars.map(c => c.textContent).join('')), '僕は君と歌う');
+  } else {
+    assert.equal(await active.locator('.study-block').count(), 0);
+    assert.equal(await active.locator('.lyric-original').textContent(), '僕は君と歌う');
+  }
+  assert.equal(await active.locator('.lyric-translation').textContent(), '我和你歌唱');
+  assert.equal(await page.locator('#study-toggle').isVisible(), study);
+  assert.equal(await page.locator('#word-timing-indicator').isVisible(), timed);
+  assert.equal(await page.locator('#inline-lyric').textContent(), '僕は君と歌う');
+  if (timed) {
+    await halfSung(page, '#lyrics-scroll .lyric-line.active');
+    await halfSung(page, '#inline-lyric');
+  } else {
+    assert.equal(await page.locator('#lyrics-scroll .timed-word, #inline-lyric .timed-word').count(), 0);
+  }
+}
+
+async function seek(page, time) {
+  await page.locator('#seek').evaluate((slider, value) => {
+    slider.value = String(value);
+    slider.dispatchEvent(new Event('input'));
+  }, time);
+  await page.waitForFunction(value => Math.abs(document.querySelector('#audio').currentTime - value) < .05, time);
+}
+
+try {
+  const page = await start();
+  await page.locator('#search-results [data-song-id="morning"] .track-select').click();
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#audio');
+    return !audio.paused && audio.currentTime > .25 && audio.duration === 24;
+  });
+  await page.locator('#play-toggle').click();
+  await page.waitForFunction(() => document.querySelector('#audio').paused);
+  await page.locator('#nav-plugins').click();
+  await checkSwitches(page, true, true);
+  await seek(page, 1);
+  await page.locator('#show-now').click();
+  await page.locator('#study-toggle').click();
+  await checkLyrics(page, true, true);
+  const word = page.locator('#lyrics-scroll .lyric-line.active [data-study-word="僕"]');
+  const distance = await word.evaluate(block => {
+    const center = selector => {
+      const box = block.querySelector(selector).getBoundingClientRect();
+      return box.x + box.width / 2;
+    };
+    return Math.abs(center('.study-reading') - center('.study-glyph'));
+  });
+  assert.ok(distance <= 1, 'Reading is not centered over its glyph');
+  await word.hover();
+  await page.keyboard.down('Shift');
+  await page.locator('#study-tooltip').waitFor();
+  assert.match(await page.locator('#study-tooltip').textContent(), /ぼく.*boku\n我/);
+  await page.keyboard.up('Shift');
+  await page.locator('#study-tooltip').waitFor({ state: 'detached' });
+  for (const [id, name] of [['study-readings', 'reading'], ['study-glosses', 'gloss']]) {
+    await page.locator('#' + id).click();
+    await word.waitFor();
+    assert.equal(await word.locator('.study-' + name).count(), 0);
+    await page.locator('#' + id).click();
+    await word.locator('.study-' + name).waitFor();
+  }
+  await page.locator('#close-now').click();
+  const desktopReady = app.waitForEvent('window', { timeout: 12000 });
+  await page.locator('#desktop-lyrics-toggle').click();
+  const desktop = await desktopReady;
+  desktop.setDefaultTimeout(10000);
+  desktop.on('pageerror', error => errors.push(error.message));
+  await halfSung(desktop, '#line');
+  assert.equal(await desktop.locator('#line').textContent(), '僕は君と歌う');
+
+  await page.locator('#timed-lyrics-switch').click();
+  await checkLyrics(page, false, true);
+  await desktop.waitForFunction(() => document.querySelector('#line').textContent === '僕は君と歌う' &&
+    !document.querySelector('#line .timed-word'));
+  await page.locator('#word-lyrics-switch').click();
+  await checkLyrics(page, false, false);
+  await page.locator('#timed-lyrics-switch').click();
+  await checkLyrics(page, true, false);
+  await halfSung(desktop, '#line');
+  await page.locator('#word-lyrics-switch').click();
+  await checkLyrics(page, true, true);
+  await seek(page, 14);
+  await page.waitForFunction(() => document.querySelector('#inline-lyric').textContent === '空が青い');
+  assert.equal(await page.locator('.lyric-line.active .timed-word, #inline-lyric .timed-word').count(), 0);
+  await desktop.waitForFunction(() => document.querySelector('#line').textContent === '空が青い' &&
+    !document.querySelector('#line .timed-word'));
+  await page.locator('#desktop-lyrics-toggle').click();
+  console.log('Four plugin combinations, study annotations, Shift lookup, inline and desktop timing, LRC fallback passed');
+  await page.locator('#timed-lyrics-switch').click();
+  await page.locator('#word-lyrics-switch').click();
+  await page.waitForFunction(async () => {
+    const { appearance } = await window.music.uiState();
+    return appearance.timedLyrics === false && appearance.wordLyrics === false && appearance.studyMode;
+  });
+  await app.close();
+  app = undefined;
+  const again = await start();
+  await again.locator('#nav-plugins').click();
+  await checkSwitches(again, false, false);
+  assert.equal(await again.evaluate(async () => (await window.music.uiState()).appearance.studyMode), true);
+  assert.deepEqual(errors, []);
+  console.log('Both plugin switches and learning mode persisted across a full Electron restart');
+} finally {
+  if (app) await app.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 2 });
+}

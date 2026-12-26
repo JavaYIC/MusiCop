@@ -4,6 +4,10 @@ import { AppearanceController } from './appearance.js';
 import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
+import LyricPlugins from './components/LyricPlugins.vue';
+import { lyricPreferences } from './lyrics.js';
+import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
+import type { LyricPreferences } from '../shared/contracts.js';
 import SidebarPlaylists from './components/SidebarPlaylists.vue';
 import { trackLists } from './track-list.js';
 import { PlaylistCache } from './playlist-cache.js';
@@ -92,6 +96,11 @@ storageRetry.addEventListener('click', async () => {
 const appearances = new AppearanceController(state.appearance, (appearance) => {
   if (state.storageStatus === 'unavailable') changedWhileReadOnly = true;
   else appearanceWrites.submit(appearance);
+  const next = lyricPreferences(appearance);
+  if ((Object.keys(next) as (keyof LyricPreferences)[]).some(key => lyricSettings.value[key] !== next[key])) {
+    lyricSettings.value = next;
+    player.lyricsPanel.update(next);
+  }
   publishTimeline();
 });
 const language = shallowRef(getLanguage());
@@ -112,6 +121,12 @@ const pinnedPlaylists = shallowRef(library.value.pinned);
 const activeLocalPlaylist = shallowRef<string>();
 const activePinnedPlaylist = shallowRef<string>();
 const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
+const lyricSettings = shallowRef(lyricPreferences(state.appearance));
+player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
+mountView('lyric-plugins', () => h(LyricPlugins, {
+  settings: lyricSettings.value, language: language.value,
+  onUpdate: (patch: Partial<LyricPreferences>) => appearances.update(patch),
+}));
 const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';
 const fromAccount = () => login.connected && remote(route);
 const login = new Login(api, () => {
@@ -244,15 +259,36 @@ function toggleNow(open: boolean): void {
   publishTimeline();
 }
 
+let lyricFrame = 0;
+let lyricsVisible = false;
+const inline = get('inline-lyric');
+let inlineWords: ReturnType<Player['lyricAt']>['words'];
+function paintCurrentWords(): void {
+  lyricFrame = 0;
+  if (!player.lyricsPanel.timed || !player.isPlaying || document.hidden) return;
+  player.lyricsPanel.sync(player.elapsed);
+  if (!inline.hidden && inlineWords) syncWords(inline, player.elapsed);
+  lyricFrame = requestAnimationFrame(paintCurrentWords);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) publishTimeline(); });
+
 function publishTimeline(): void {
   const song = player.current;
   const playing = player.isPlaying;
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
   const settings = appearances.current;
   const line = player.lyricAt();
-  const inline = get('inline-lyric');
   const showInline = Boolean(song && line.text && settings.inlineLyrics);
-  if (inline.textContent !== line.text) inline.textContent = line.text;
+  if (line.words !== inlineWords || (!line.words && inline.textContent !== line.text)) {
+    inlineWords = line.words;
+    if (line.words) renderWords(inline, line.words);
+    else {
+      clearWords(inline);
+      inline.textContent = line.text;
+    }
+  }
+  if (line.words && showInline) syncWords(inline, player.elapsed);
+  if (!lyricFrame && player.lyricsPanel.timed && playing) paintCurrentWords();
   inline.hidden = !showInline;
   if (song && playing && songKey(song) !== lastPlayed) {
     lastPlayed = songKey(song);
@@ -265,6 +301,9 @@ function publishTimeline(): void {
     title: song?.title ?? '',
     line: desktopLine.text,
     translation: desktopLine.translation,
+    timing: lyricsVisible && desktopLine.words ? {
+      words: desktopLine.words, seconds: player.elapsed - offsetMs / 1000, playing,
+    } : undefined,
     offsetMs,
     theme: appearances.theme,
     accent: root.style.getPropertyValue('--accent') || settings.accent,
@@ -834,7 +873,9 @@ document.addEventListener('keydown', event => {
 root.dataset.windowMode = 'normal';
 root.dataset.hasTrack = 'false';
 root.dataset.presentation = 'library';
-api.onWindowState?.(({ maximized, lyricsVisible, mode }) => {
+api.onWindowState?.(({ maximized, lyricsVisible: visible, mode }) => {
+  lyricsVisible = visible;
+  publishTimeline();
   root.dataset.windowMode = mode;
   root.dataset.maximized = String(maximized);
   const label = maximized ? 'ui.restoreWindow' : 'ui.maximize';

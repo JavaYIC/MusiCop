@@ -1,4 +1,7 @@
-import type { Lyrics } from '../shared/contracts.js';
+import type { LyricPreferences, Lyrics, Song, UiAppearance } from '../shared/contracts.js';
+import { attachTiming, readYrc, type TimedWord } from '../shared/timed-lyrics.js';
+import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
+import { hasStudyJapanese, LyricsStudy } from './study/index.js';
 import { get, localizedMessage, message } from './dom.js';
 import type { MessageKey } from './i18n.js';
 
@@ -8,6 +11,15 @@ export interface DisplayLyric {
   text: string;
   translation: string;
   pronunciation: string;
+  words?: TimedWord[];
+}
+
+export function lyricPreferences(saved: UiAppearance): LyricPreferences {
+  return {
+    timedLyrics: saved.timedLyrics ?? true, wordLyrics: saved.wordLyrics ?? true,
+    studyMode: saved.studyMode ?? false, studyReadings: saved.studyReadings ?? true,
+    studyGlosses: saved.studyGlosses ?? true,
+  };
 }
 
 const emptyLine: DisplayLyric = { text: '', translation: '', pronunciation: '' };
@@ -22,6 +34,31 @@ export class LyricsPanel {
   private looping = -1;
   private translated = true;
   private pronunciation = false;
+  private readonly study = new LyricsStudy();
+  private settings!: LyricPreferences;
+  private current?: { song: Song; lyrics: Lyrics };
+  private originals: HTMLElement[] = [];
+  private japanese = false;
+  private position = 0;
+  private hasWords = false;
+  get timed(): boolean { return this.hasWords; }
+
+  configure(settings: LyricPreferences, change: (patch: Partial<LyricPreferences>) => void, fail: () => void): void {
+    this.settings = settings;
+    this.onStudyError = fail;
+    for (const [id, key] of [['study-toggle', 'studyMode'], ['study-readings', 'studyReadings'],
+        ['study-glosses', 'studyGlosses']] as const) {
+      get(id).addEventListener('click', () => change({ [key]: !this.settings[key] }));
+    }
+  }
+
+  private onStudyError = () => {};
+
+  update(settings: LyricPreferences): void {
+    this.settings = settings;
+    if (this.current) this.show(this.current.lyrics, this.position, this.current.song);
+    else this.updateToggles();
+  }
 
   constructor(
     private readonly seek: (time: number) => void,
@@ -48,6 +85,10 @@ export class LyricsPanel {
   }
 
   showStatus(key: MessageKey): void {
+    this.current = undefined;
+    this.study.clear();
+    this.originals = [];
+    this.japanese = this.hasWords = false;
     this.active = -1;
     this.times = [];
     this.elements = [];
@@ -60,30 +101,42 @@ export class LyricsPanel {
     localizedMessage(this.status, key);
   }
 
-  show(lyrics: Lyrics, currentTime: number): void {
+  show(lyrics: Lyrics, currentTime: number, song: Song): void {
+    this.study.clear();
+    this.current = { song, lyrics };
     const primary = readLrc(lyrics.primary);
     const translation = readLrc(lyrics.translated);
     const pronunciation = readLrc(lyrics.pronunciation ?? '');
-    const timed = primary.timed.length ? primary.timed : translation.timed;
+    const timing = readYrc(lyrics.yrc ?? '');
+    const original = attachTiming(primary.timed, timing);
+    const timed = original.length ? original : translation.timed.map(line => ({ ...line, words: [] }));
     const plain = primary.plain.length ? primary.plain : translation.plain;
     if (!timed.some((line) => line.text) && !plain.length) {
       this.showStatus('lyrics.empty');
       return;
     }
 
-    this.times = timed.map((line) => line.time);
+    this.times = timed.map((line, i) => {
+      const first = line.words[0]?.startTime / 1000;
+      return this.settings.timedLyrics && first < line.time && first > (timed[i - 1]?.time ?? -1) ? first : line.time;
+    });
+    this.repeatLine();
     this.active = -1;
     this.looping = -1;
-    const closestTranslation = alignLyrics(primary.timed.length ? translation.timed : []);
+    const closestTranslation = alignLyrics(original.length ? translation.timed : []);
     const closestPronunciation = alignLyrics(pronunciation.timed);
     this.lines = timed.length ? timed.map((line) => ({
       text: line.text,
-      translation: closestTranslation(line.time),
-      pronunciation: closestPronunciation(line.time),
+      words: this.settings.timedLyrics && line.words.length ? line.words : undefined,
+      translation: line.text ? closestTranslation(line.time) : '',
+      pronunciation: line.text ? closestPronunciation(line.time) : '',
     })) : plain.map((line, index) => ({
       text: line, translation: primary.plain.length ? (translation.plain[index] ?? '') : '',
       pronunciation: pronunciation.plain[index] ?? '',
     }));
+    this.originals = [];
+    this.hasWords = this.lines.some(line => line.words?.length);
+    this.japanese = this.settings.wordLyrics && hasStudyJapanese(song.title, this.lines);
     this.elements = this.lines.map((line, index) => this.makeLine(line, index, this.times[index]));
 
     const fragment = document.createDocumentFragment();
@@ -95,6 +148,14 @@ export class LyricsPanel {
     this.scroll.scrollTop = 0;
     this.updateToggles();
     this.sync(currentTime);
+    if (this.japanese && this.settings.studyMode) {
+      this.study.render(this.originals, this.lines, song.source === 'netease' ? song.id : '', {
+        readings: this.settings.studyReadings, glosses: this.settings.studyGlosses,
+      }, () => {
+        this.sync(this.position);
+        this.centerActive();
+      }, this.onStudyError);
+    }
   }
 
   activeAt(time: number): DisplayLyric {
@@ -113,8 +174,11 @@ export class LyricsPanel {
   }
 
   sync(time: number): void {
+    this.position = time;
     const index = this.indexAt(time);
+    if (this.lines[index]?.words) syncWords(this.originals[index], time);
     if (index === this.active) return;
+    if (this.originals[this.active]) clearWords(this.originals[this.active]);
     const previous = this.elements[this.active];
     previous?.classList.remove('active');
     previous?.removeAttribute('aria-current');
@@ -130,12 +194,19 @@ export class LyricsPanel {
   }
 
   private updateToggles(): void {
+    get('word-timing-indicator').hidden = !this.hasWords;
+    const studying = this.japanese && this.settings?.studyMode;
+    get('study-toggle').hidden = !this.japanese;
+    get('study-toggle').setAttribute('aria-pressed', String(Boolean(studying)));
+    get('study-readings').hidden = get('study-glosses').hidden = !studying;
+    get('study-readings').setAttribute('aria-pressed', String(this.settings?.studyReadings ?? true));
+    get('study-glosses').setAttribute('aria-pressed', String(this.settings?.studyGlosses ?? true));
     this.scroll.dataset.translation = String(this.translated);
     this.scroll.dataset.pronunciation = String(this.pronunciation);
     const translation = get<HTMLButtonElement>('lyric-translation-toggle');
     const pronunciation = get<HTMLButtonElement>('lyric-pronunciation-toggle');
     translation.hidden = !this.lines.some(line => line.translation && line.translation !== line.text);
-    pronunciation.hidden = !this.lines.some(line => line.pronunciation && line.pronunciation !== line.text);
+    pronunciation.hidden = studying || !this.lines.some(line => line.pronunciation && line.pronunciation !== line.text);
     translation.setAttribute('aria-pressed', String(this.translated));
     pronunciation.setAttribute('aria-pressed', String(this.pronunciation));
   }
@@ -143,7 +214,12 @@ export class LyricsPanel {
   private makeLine(entry: DisplayLyric, index: number, time?: number): HTMLElement {
     const line = time === undefined ? document.createElement('div') : document.createElement('button');
     line.className = 'lyric-line';
-    line.textContent = entry.text || '\u00a0';
+    const original = document.createElement('span');
+    original.className = 'lyric-original';
+    if (entry.words) renderWords(original, entry.words);
+    else original.textContent = entry.text || '\u00a0';
+    line.append(original);
+    this.originals.push(original);
     if (line instanceof HTMLButtonElement && time !== undefined) {
       line.type = 'button';
       line.tabIndex = index === 0 ? 0 : -1;

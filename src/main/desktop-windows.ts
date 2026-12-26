@@ -136,7 +136,7 @@ export class DesktopWindows {
   }
 
   publish(state: DesktopLyricsState): void {
-    if (this.disposed || (state.title === this.latest.title && state.line === this.latest.line &&
+    if (this.disposed || (!state.timing && !this.latest.timing && state.title === this.latest.title && state.line === this.latest.line &&
         state.translation === this.latest.translation && state.offsetMs === this.latest.offsetMs &&
         state.theme === this.latest.theme && state.accent === this.latest.accent &&
         state.language === this.latest.language)) return;

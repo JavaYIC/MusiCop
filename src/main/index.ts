@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import path from 'node:path';
-import type { ApiReply, DesktopCommand, MusicApi, PluginInfo, Song } from '../shared/contracts.js';
+import type { ApiReply, DesktopCommand, DesktopLyricsState, MusicApi, PluginInfo, Song } from '../shared/contracts.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
@@ -15,6 +15,18 @@ import { UiStore } from './ui-store.js';
 import { createUpdates } from './updates.js';
 
 class UserError extends Error {}
+
+function desktopTiming({ timing, line }: DesktopLyricsState): DesktopLyricsState['timing'] {
+  if (!timing || !Number.isFinite(timing.seconds) || typeof timing.playing !== 'boolean' ||
+      !Array.isArray(timing.words) || !timing.words.length || timing.words.length > 512 ||
+      line.length > 2048 || !timing.words.every(w => w && typeof w.text === 'string' && w.text.length <= 2048 &&
+        Number.isFinite(w.startTime) && w.startTime >= 0 && Number.isFinite(w.duration) && w.duration >= 0) ||
+      timing.words.map(w => w.text).join('') !== line) return;
+  return {
+    words: timing.words.map(({ text, startTime, duration }) => ({ text, startTime, duration })),
+    seconds: timing.seconds, playing: timing.playing,
+  };
+}
 
 function validateText(value: string, maxLength: number): string {
   if (typeof value !== 'string' || value.length > maxLength || !value.trim()) {
@@ -270,6 +282,7 @@ function connectWindow(
         typeof state.translation !== 'string') return;
     const { appearance } = ui.read();
     desktop?.publish({
+      timing: desktopTiming(state),
       language: language(),
       title: state.title.slice(0, 250),
       line: state.line.slice(0, 400),

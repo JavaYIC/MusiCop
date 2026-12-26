@@ -31,7 +31,7 @@ export class Player {
   private readonly muteButton = get<HTMLButtonElement>('mute');
   private readonly downloadButton = get<HTMLButtonElement>('download-track');
   private readonly downloadStatus = get('download-status');
-  private readonly lyricsPanel = new LyricsPanel(
+  readonly lyricsPanel = new LyricsPanel(
     (time) => { this.seek(time); if (this.audio.paused && this.audio.currentSrc) void this.play(); },
     (range) => { this.lyricLoop = range; },
   );
@@ -304,7 +304,7 @@ export class Player {
 
     void this.api.lyrics(song.source, song.id).then((lyrics) => {
       if (generation === this.generation) {
-        this.lyricsPanel.show(lyrics, this.audio.currentTime);
+        this.lyricsPanel.show(lyrics, this.audio.currentTime, song);
         this.timelineChanged();
       }
     }).catch(() => {

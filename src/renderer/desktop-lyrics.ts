@@ -1,5 +1,6 @@
 import type { DesktopLyricsState, DesktopOffsetChange } from '../shared/contracts.js';
 import { get } from './dom.js';
+import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import { isLanguage, localize, setLanguage } from './i18n.js';
 
 declare global {
@@ -19,6 +20,31 @@ const line = get('line');
 const translation = get('translation');
 const waiting = get('waiting');
 const offset = get('offset');
+let paint = 0;
+let lastWords: string | undefined;
+
+function updateLine({ line: text, timing }: DesktopLyricsState): void {
+  cancelAnimationFrame(paint);
+  if (!timing) {
+    clearWords(line);
+    lastWords = undefined;
+    line.textContent = text;
+    return;
+  }
+  const key = JSON.stringify(timing.words);
+  if (key !== lastWords) {
+    lastWords = key;
+    renderWords(line, timing.words);
+  }
+  // Do not extrapolate past a short gap in the audio clock.
+  const received = performance.now();
+  const tick = () => {
+    const delta = timing.playing ? (performance.now() - received) / 1000 : 0;
+    syncWords(line, timing.seconds + Math.min(0.35, delta));
+    if (timing.playing && delta < 0.35) paint = requestAnimationFrame(tick);
+  };
+  tick();
+}
 
 function render(snapshot: DesktopLyricsState): void {
   if (isLanguage(snapshot.language)) setLanguage(snapshot.language);
@@ -26,7 +52,7 @@ function render(snapshot: DesktopLyricsState): void {
   if (snapshot.accent) document.documentElement.style.setProperty('--accent', snapshot.accent);
   else document.documentElement.style.removeProperty('--accent');
   card.title = snapshot.title;
-  line.textContent = snapshot.line;
+  updateLine(snapshot);
   line.hidden = !snapshot.line;
   translation.textContent = snapshot.translation;
   translation.hidden = !snapshot.line || !snapshot.translation || snapshot.translation === snapshot.line;

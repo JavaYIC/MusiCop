@@ -30,6 +30,7 @@ export interface Lyrics {
   primary: string;
   translated: string;
   pronunciation?: string;
+  yrc?: string;
 }
 
 export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
@@ -44,6 +45,7 @@ export interface DesktopWindowState {
 }
 
 export interface DesktopLyricsState {
+  timing?: { words: import('./timed-lyrics.js').TimedWord[]; seconds: number; playing: boolean };
   language?: Language;
   title: string;
   line: string;
@@ -53,7 +55,15 @@ export interface DesktopLyricsState {
   accent: string;
 }
 
-export interface UiAppearance {
+export interface LyricPreferences {
+  timedLyrics: boolean;
+  wordLyrics: boolean;
+  studyMode: boolean;
+  studyReadings: boolean;
+  studyGlosses: boolean;
+}
+
+export interface UiAppearance extends Partial<LyricPreferences> {
   language?: Language;
   theme: 'system' | 'light' | 'dark';
   playerTheme: 'app' | 'light' | 'dark';

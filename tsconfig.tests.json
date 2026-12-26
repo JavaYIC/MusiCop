@@ -15,6 +15,8 @@
     "src/mobile/ui-state.ts",
     "src/renderer/save-queue.ts",
     "src/renderer/playlist-cache.ts",
-    "src/renderer/library.ts"
+    "src/renderer/library.ts",
+    "src/renderer/study/engine/**/*.ts",
+    "src/renderer/study/language.ts"
   ]
 }

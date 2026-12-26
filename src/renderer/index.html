@@ -144,6 +144,8 @@
 
           <section id="plugins-view" class="view" hidden>
             <header class="view-header"><h1 data-i18n="ui.plugins">插件</h1><button type="button" class="primary-button" id="install-plugin" data-i18n="ui.installPlugin">安装插件</button></header>
+            <div id="lyric-plugins"></div>
+            <h2 class="plugin-heading" data-i18n="lyrics.sources">音源插件</h2>
             <p class="view-message" data-i18n="ui.pluginsHelp">从本机选择插件 JSON 文件。曲库提供歌曲清单，动态音源会在播放时查询可用的 HTTPS 音源。</p>
             <p class="view-message" id="plugins-message" role="status" hidden></p>
             <div id="plugins-results" class="plugin-list"></div>
@@ -180,6 +182,10 @@
           </div>
           <div class="stage-lyrics">
             <div class="lyric-actions" role="group" aria-label="歌词选项" data-i18n-aria-label="ui.lyricOptions">
+              <span id="word-timing-indicator" class="word-indicator" hidden data-i18n="lyrics.timed">逐字</span>
+              <button type="button" class="icon-button" id="study-toggle" aria-pressed="false" hidden data-i18n="lyrics.study">学习</button>
+              <button type="button" class="icon-button" id="study-readings" aria-pressed="true" hidden data-i18n="ui.pronunciationSymbol" data-i18n-aria-label="lyrics.readings" data-i18n-title="lyrics.readings">音</button>
+              <button type="button" class="icon-button" id="study-glosses" aria-pressed="true" hidden data-i18n="lyrics.gloss" data-i18n-aria-label="lyrics.glosses" data-i18n-title="lyrics.glosses">词</button>
               <button type="button" class="icon-button" id="lyric-translation-toggle" title="显示译文" aria-label="显示译文" aria-pressed="true" data-i18n-aria-label="ui.showTranslation" data-i18n-title="ui.showTranslation" data-i18n="ui.translationSymbol">译</button>
               <button type="button" class="icon-button" id="lyric-pronunciation-toggle" title="显示注音" aria-label="显示注音" aria-pressed="false" data-i18n-aria-label="ui.showPronunciation" data-i18n-title="ui.showPronunciation" data-i18n="ui.pronunciationSymbol">音</button>
             </div>

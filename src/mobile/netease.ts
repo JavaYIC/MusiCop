@@ -175,10 +175,13 @@ export class MobileNetease {
   }
 
   async lyrics(id: string): Promise<Lyrics> {
-    const data = await this.json('/api/song/lyric', { id: requiredId(id), lv: '-1', tv: '-1', rv: '-1' });
+    const key = requiredId(id);
+    const data = await this.json('/api/song/lyric/v1', { id: key, lv: '0', tv: '0', rv: '0', yv: '0', ytv: '0', yrv: '0' })
+      .catch(() => this.json('/api/song/lyric', { id: key, lv: '-1', tv: '-1', rv: '-1' }));
     return {
       primary: text(record(data.lrc).lyric, 200_000),
-      translated: text(record(data.tlyric).lyric, 200_000),
+      translated: text(record(data.tlyric).lyric, 200_000) || text(record(data.ytlrc).lyric, 200_000),
+      yrc: text(record(data.yrc).lyric, 1_000_000) || undefined,
       pronunciation: text(record(data.romalrc ?? data.rlyric).lyric, 200_000) || undefined,
     };
   }
