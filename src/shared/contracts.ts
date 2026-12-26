@@ -122,7 +122,8 @@ export interface PluginInfo {
   id: string;
   name: string;
   version: string;
-  type: 'catalog' | 'resolver';
+  type: 'catalog' | 'resolver' | 'lx';
+  enabled?: boolean;
   resolverOrigin?: string;
   trackCount: number;
 }
