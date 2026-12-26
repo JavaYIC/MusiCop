@@ -81,7 +81,8 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
   try {
     await click('#nav-plugins');
     await click('#install-plugin');
-    await page.locator('.plugin-row').waitFor();
+    const installed = page.locator('#plugins-results .plugin-row');
+    await installed.waitFor();
     await inspect('resolver');
     await page.locator('#search-input').fill('Test recording');
     await page.locator('#search-input').press('Enter');
@@ -127,8 +128,8 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     await play();
     assert.ok(await download.isVisible());
     page.once('dialog', dialog => dialog.accept());
-    await page.locator('.plugin-row').getByRole('button', { name: /卸载/ }).click();
-    await page.locator('.plugin-row').waitFor({ state: 'detached' });
+    await installed.getByRole('button', { name: /卸载/ }).click();
+    await installed.waitFor({ state: 'detached' });
     assert.ok(await download.isHidden());
     assert.equal(await page.locator('#audio').getAttribute('src'), null);
     const result = await fixture.evaluate(({ test }) => test);
