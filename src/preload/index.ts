@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ApiReply, DesktopOffsetChange, DesktopWindowState, MusicApi, RendererMusicApi, UpdateState } from '../shared/contracts.js';
+import type { ApiReply, DesktopOffsetChange, DesktopWindowState, DesktopApi as MusicApi, RendererMusicApi, UpdateState } from '../shared/contracts.js';
 
 async function call<Key extends keyof MusicApi>(
   method: Key,
@@ -29,6 +29,7 @@ const music: RendererMusicApi = {
   onBeforeClose: listener => { flush = listener; },
   search: (query) => call('search', query),
   lyrics: (source, id) => call('lyrics', source, id),
+  lyricGeneration: action => call('lyricGeneration', action),
   stream: (source, id) => call('stream', source, id),
   download: (token) => call('download', token),
   qrStart: () => call('qrStart'),

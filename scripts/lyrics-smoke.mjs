@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,6 +162,32 @@ try {
   assert.equal(await again.evaluate(async () => (await window.music.uiState()).appearance.studyMode), true);
   assert.deepEqual(errors, []);
   console.log('Both plugin switches and learning mode persisted across a full Electron restart');
+  // Exercise native directory selection and IPC in a private profile. The test
+  // files below are empty placeholders, never launched as executables.
+  const engine = path.join(profile, 'test-runtime');
+  const library = path.join(profile, 'test-library');
+  for (const name of ['pipeline/separate.py', 'musio_pipeline.py',
+    process.platform === 'win32' ? 'runtime/python.exe' : 'runtime/bin/python3']) {
+    await mkdir(path.dirname(path.join(engine, name)), { recursive: true });
+    await writeFile(path.join(engine, name), '');
+  }
+  await mkdir(library);
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({ canceled: !paths.length, filePaths: paths.splice(0, 1) });
+  }, [engine, library]);
+  await again.locator('#timed-lyrics-switch').click();
+  await again.locator('#sofa-settings summary').click();
+  assert.equal(await again.locator('#sofa-auto').isDisabled(), true);
+  await again.locator('#sofa-select').click();
+  await again.locator('#sofa-library').click();
+  await again.locator('#sofa-auto').click();
+  await again.waitForFunction(async () => (await window.music.uiState()).appearance.automaticLyrics === true);
+  const status = await again.evaluate(() => window.music.lyricGeneration({ type: 'status' }));
+  assert.ok(status.configured && status.libraryConfigured && status.state === 'idle');
+  const invalid = await again.evaluate(() => window.music.lyricGeneration({ type: 'manual', input: null }));
+  assert.equal(invalid.error, 'input');
+  assert.deepEqual(errors, []);
+  console.log('SOFA isolated runtime and library preferences, opt-in and input validation passed');
 } finally {
   if (app) await app.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 2 });

@@ -6,6 +6,7 @@ import { get, localizedMessage, message } from './dom.js';
 import type { MessageKey } from './i18n.js';
 
 import { alignLyrics, readLrc } from '../shared/lyrics.js';
+import type { GenerationInput } from '../shared/lyric-generation.js';
 
 export interface DisplayLyric {
   text: string;
@@ -19,6 +20,7 @@ export function lyricPreferences(saved: UiAppearance): LyricPreferences {
     timedLyrics: saved.timedLyrics ?? true, wordLyrics: saved.wordLyrics ?? true,
     studyMode: saved.studyMode ?? false, studyReadings: saved.studyReadings ?? true,
     studyGlosses: saved.studyGlosses ?? true,
+    automaticLyrics: saved.automaticLyrics ?? false,
   };
 }
 
@@ -42,6 +44,13 @@ export class LyricsPanel {
   private position = 0;
   private hasWords = false;
   get timed(): boolean { return this.hasWords; }
+  onGenerationInput?: (input?: GenerationInput) => void;
+
+  applyGenerated(input: GenerationInput, yrc: string): void {
+    const { song, lyrics } = this.current ?? {};
+    if (!song || !lyrics || song.source !== input.source || song.id !== input.id || lyrics.primary !== input.primary) return;
+    this.show({ ...lyrics, generatedYrc: yrc }, this.position, song);
+  }
 
   configure(settings: LyricPreferences, change: (patch: Partial<LyricPreferences>) => void, fail: () => void): void {
     this.settings = settings;
@@ -85,6 +94,7 @@ export class LyricsPanel {
   }
 
   showStatus(key: MessageKey): void {
+    this.onGenerationInput?.();
     this.current = undefined;
     this.study.clear();
     this.originals = [];
@@ -108,7 +118,9 @@ export class LyricsPanel {
     const translation = readLrc(lyrics.translated);
     const pronunciation = readLrc(lyrics.pronunciation ?? '');
     const timing = readYrc(lyrics.yrc ?? '');
-    const original = attachTiming(primary.timed, timing);
+    const native = attachTiming(primary.timed, timing);
+    const generated = lyrics.generatedYrc ? attachTiming(primary.timed, readYrc(lyrics.generatedYrc)) : [];
+    const original = native.map((cue, i) => cue.words.length ? cue : generated[i] ?? cue);
     const timed = original.length ? original : translation.timed.map(line => ({ ...line, words: [] }));
     const plain = primary.plain.length ? primary.plain : translation.plain;
     if (!timed.some((line) => line.text) && !plain.length) {
@@ -136,6 +148,11 @@ export class LyricsPanel {
     }));
     this.originals = [];
     this.hasWords = this.lines.some(line => line.words?.length);
+    this.onGenerationInput?.(this.settings.timedLyrics && !this.hasWords && primary.timed.some(line => line.text) &&
+      song.durationMs > 0 && song.source !== 'demo' ? {
+        id: song.id, source: song.source, title: song.title, artist: song.artist,
+        durationMs: song.durationMs, primary: lyrics.primary,
+      } : undefined);
     this.japanese = this.settings.wordLyrics && hasStudyJapanese(song.title, this.lines);
     this.elements = this.lines.map((line, index) => this.makeLine(line, index, this.times[index]));
 

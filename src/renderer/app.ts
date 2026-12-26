@@ -6,6 +6,7 @@ import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
 import { lyricPreferences } from './lyrics.js';
+import { lyricJobs } from './lyric-jobs.js';
 import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import type { LyricPreferences } from '../shared/contracts.js';
 import SidebarPlaylists from './components/SidebarPlaylists.vue';
@@ -123,8 +124,10 @@ const activePinnedPlaylist = shallowRef<string>();
 const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
 const lyricSettings = shallowRef(lyricPreferences(state.appearance));
 player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
+const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,
+  task: jobs.view.value, onCommand: jobs.command,
   onUpdate: (patch: Partial<LyricPreferences>) => appearances.update(patch),
 }));
 const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';

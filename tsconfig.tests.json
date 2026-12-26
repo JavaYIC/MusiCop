@@ -9,6 +9,7 @@
     "src/main/ui-store.ts",
     "src/main/update-session.ts",
     "src/main/plugins.ts",
+    "src/main/lyric-generation.ts",
     "src/main/remote-audio.ts",
     "src/main/profile-migration.ts",
     "src/mobile/netease.ts",

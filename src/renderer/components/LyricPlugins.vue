@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { LyricPreferences } from '../../shared/contracts.js';
 import { t } from '../i18n.js';
+import { jobMessage, type TaskView, type TaskCommand } from '../lyric-jobs.js';
 
-defineProps<{ settings: LyricPreferences; language: string }>();
-const emit = defineEmits<{ update: [patch: Partial<LyricPreferences>] }>();
+defineProps<{ settings: LyricPreferences; language: string; task?: TaskView }>();
+const emit = defineEmits<{ update: [patch: Partial<LyricPreferences>]; command: [type: TaskCommand] }>();
 const plugins = [
   { id: 'timed-lyrics', key: 'timedLyrics', name: 'lyrics.timePlugin', help: 'lyrics.timeHelp' },
   { id: 'word-lyrics', key: 'wordLyrics', name: 'lyrics.studyPlugin', help: 'lyrics.studyHelp' },
@@ -22,11 +23,44 @@ const plugins = [
         :aria-labelledby="item.id + '-label'" :aria-describedby="item.id + '-help'"
         :aria-checked="settings[item.key]" @click="emit('update', { [item.key]: !settings[item.key] })" />
     </div>
+    <details v-if="task" class="sofa-panel" id="sofa-settings">
+      <summary>SOFA · <span role="status">{{ t(jobMessage(task)) }}</span>
+        <span v-if="task.queued"> · {{ t('lyrics.queued', { count: task.queued }) }}</span>
+      </summary>
+      <p class="plugin-details">{{ t('lyrics.generationHelp') }}</p>
+      <div class="sofa-actions">
+        <button v-if="task.state === 'running'" type="button" id="sofa-cancel" class="secondary-button"
+          @click="emit('command', 'cancel')">{{ t('lyrics.cancel') }}</button>
+        <template v-else>
+          <button type="button" id="sofa-select" class="secondary-button" :disabled="task.choosing"
+            @click="emit('command', 'engine')">{{ t('lyrics.engine') }}</button>
+          <button type="button" id="sofa-library" class="secondary-button" :disabled="task.choosing || !task.configured"
+            @click="emit('command', 'library')">{{ t(task.libraryConfigured ? 'lyrics.libraryReady' : 'lyrics.library') }}</button>
+          <button v-if="task.canGenerate" type="button" id="sofa-run" class="secondary-button" :disabled="task.choosing"
+            @click="emit('command', 'manual')">{{ t('lyrics.generate') }}</button>
+        </template>
+      </div>
+      <div class="plugin-row">
+        <div>
+          <strong id="sofa-auto-label">{{ t('lyrics.auto') }}</strong>
+          <p class="plugin-details" id="sofa-auto-help">{{ t('lyrics.autoHelp') }}</p>
+        </div>
+        <button class="lyric-switch" type="button" id="sofa-auto" role="switch" aria-labelledby="sofa-auto-label"
+          aria-describedby="sofa-auto-help" :aria-checked="settings.automaticLyrics"
+          :disabled="!settings.automaticLyrics && (!settings.timedLyrics || !task.configured || !task.libraryConfigured)"
+          @click="emit('update', { automaticLyrics: !settings.automaticLyrics })" />
+      </div>
+    </details>
   </section>
 </template>
 
 <style>
 .plugin-heading { font-size: 14px; font-weight: 660; margin: 22px 0 4px; }
+.sofa-panel { margin-top: 12px; font-size: 13px; }
+.sofa-panel summary { padding-block: 5px; cursor: pointer; }
+.sofa-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#generate-words { font-size: 12px; color: inherit; }
+.lyric-switch:disabled { opacity: .45; cursor: default; }
 .lyric-switch {
   flex: none; padding: 0; width: 40px; height: 24px; border: 0; border-radius: 16px;
   background: var(--muted); display: flex; align-items: center; cursor: pointer;

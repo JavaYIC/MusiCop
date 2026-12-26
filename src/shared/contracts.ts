@@ -1,3 +1,5 @@
+import type { GenerationApi } from './lyric-generation.js';
+
 export type SongSource = 'netease' | 'demo' | 'plugin';
 export type PlaylistSource = 'netease' | 'demo';
 
@@ -31,6 +33,7 @@ export interface Lyrics {
   translated: string;
   pronunciation?: string;
   yrc?: string;
+  generatedYrc?: string;
 }
 
 export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
@@ -61,6 +64,7 @@ export interface LyricPreferences {
   studyMode: boolean;
   studyReadings: boolean;
   studyGlosses: boolean;
+  automaticLyrics: boolean;
 }
 
 export interface UiAppearance extends Partial<LyricPreferences> {
@@ -189,7 +193,9 @@ export interface MusicApi {
   installUpdate(): Promise<UpdateState>;
 }
 
-export interface RendererMusicApi extends MusicApi {
+export interface DesktopApi extends MusicApi, GenerationApi {}
+
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi> {
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

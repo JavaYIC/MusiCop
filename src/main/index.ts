@@ -1,6 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import path from 'node:path';
-import type { ApiReply, DesktopCommand, DesktopLyricsState, MusicApi, PluginInfo, Song } from '../shared/contracts.js';
+import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
+import { LyricGeneration } from './lyric-generation.js';
+import { lyricTaskHandler } from './lyric-tasks.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
@@ -84,13 +86,15 @@ function connectWindow(
 ): () => void {
   const incompetech = new IncompetechProvider();
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
+  const generation = new LyricGeneration(userData);
+  app.on('will-quit', () => generation.dispose());
   let draining = false;
   app.on('before-quit', event => {
-    if (!ui.saving) return;
+    if (!ui.saving && !generation.busy) return;
     event.preventDefault();
     if (!draining) {
       draining = true;
-      void ui.flush().then(() => { draining = false; app.quit(); });
+      void Promise.all([ui.flush(), generation.cancelAndWait()]).then(() => { draining = false; app.quit(); });
     }
   });
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
@@ -162,18 +166,23 @@ function connectWindow(
     return { songs, onlineNotice: notices.length ? notices.join(' ') : undefined };
   });
 
+  handle('lyricGeneration', lyricTaskHandler(generation, () => window, () => ui.read().appearance, language));
   handle('lyrics', async (source, id) => {
     const key = validateId(id);
+    let lyrics: Lyrics;
     switch (source) {
-      case 'netease': return netease.lyrics(key);
-      case 'demo': return demoLyrics(key);
+      case 'netease': lyrics = await netease.lyrics(key); break;
+      case 'demo': lyrics = demoLyrics(key); break;
       case 'plugin': {
         const track = await catalog.find(key);
         if (!track) throw new UserError('音源插件已移除。');
-        return { primary: track.lyrics, translated: '' };
+        lyrics = { primary: track.lyrics, translated: '' };
+        break;
       }
       default: throw new UserError('未知的歌曲来源。');
     }
+    const generatedYrc = await generation.lookup(source, key, lyrics.primary);
+    return generatedYrc ? { ...lyrics, generatedYrc } : lyrics;
   });
 
   handle('stream', async (source, id) => {
