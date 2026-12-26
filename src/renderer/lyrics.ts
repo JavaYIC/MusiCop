@@ -3,10 +3,14 @@ import { attachTiming, readYrc, type TimedWord } from '../shared/timed-lyrics.js
 import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import { hasStudyJapanese, LyricsStudy } from './study/index.js';
 import { get, localizedMessage, message } from './dom.js';
-import type { MessageKey } from './i18n.js';
+import { getLanguage, onLanguageChange, type MessageKey } from './i18n.js';
 
 import { alignLyrics, readLrc } from '../shared/lyrics.js';
 import type { GenerationInput } from '../shared/lyric-generation.js';
+import { activeCue, cueRange, displayPunctuation, latinLine } from '../shared/lyric-display.js';
+import { stageDefaults, type StageSettings } from '../shared/refined.js';
+import { LyricMotion } from './refined/lyric-motion.js';
+import './refined/lyrics.css';
 
 export interface DisplayLyric {
   text: string;
@@ -29,6 +33,10 @@ const emptyLine: DisplayLyric = { text: '', translation: '', pronunciation: '' }
 export class LyricsPanel {
   private readonly status = get('lyrics-message');
   private readonly scroll = get('lyrics-scroll');
+  private readonly motion = new LyricMotion(this.scroll, () => this.centerActive());
+  private stage: Readonly<StageSettings> = stageDefaults;
+  private copying = false;
+  onLayer?: (key: 'showTranslation' | 'showRomanization' | 'showKaraoke', value: boolean) => void;
   private elements: HTMLElement[] = [];
   private times: number[] = [];
   private lines: DisplayLyric[] = [];
@@ -43,7 +51,57 @@ export class LyricsPanel {
   private japanese = false;
   private position = 0;
   private hasWords = false;
-  get timed(): boolean { return this.hasWords; }
+  get timed(): boolean { return this.hasWords && this.stage.showKaraoke; }
+  get offset(): number { return this.stage['lyric-offset'] / 1000; }
+  get hasTimestamps(): boolean { return this.times.length !== 0; }
+  get copyMode(): boolean { return this.copying; }
+  entry(target: HTMLElement): DisplayLyric | undefined { return this.lines[this.elements.indexOf(target)]; }
+
+  configureStage(options: Readonly<StageSettings>): void {
+    const previous = this.stage;
+    this.stage = options;
+    const style = this.scroll.style;
+    style.setProperty('--lyric-size', options['lyric-font-size'] + 'px');
+    style.setProperty('--romaji-size', options['lyric-romaji-size-em'] + 'em');
+    style.setProperty('--translation-size', options['lyric-translation-size-em'] + 'em');
+    style.setProperty('--orig-weight', options['original-lyric-bold'] ? '700' : '400');
+    style.setProperty('--line-anchor-count', options['current-lyric-alignment-percentage']);
+    this.scroll.dataset.karaoke = options['karaoke-animation'];
+    this.scroll.dataset.credits = options['lyric-contributors-display'];
+    this.scroll.classList.toggle('fade-lines', options['lyric-fade'] && !options['lyric-rotate']);
+    this.scroll.classList.toggle('blur-lines', options['lyric-blur']);
+    this.scroll.classList.toggle('glow-notes', options['lyric-glow']);
+    this.scroll.classList.toggle('center-lines', options['center-lyric'] && options['exclusive-modes'] === 'lyric-only');
+    this.translated = options.showTranslation;
+    this.pronunciation = options.showRomanization;
+    if (previous.showKaraoke && !options.showKaraoke && this.originals[this.active]) clearWords(this.originals[this.active]);
+    if (previous['lyric-offset'] !== options['lyric-offset'] && this.looping >= 0) {
+      const range = cueRange(this.times, this.looping, this.offset);
+      if (range.end > range.start + 0.05) this.repeatLine(range);
+      else {
+        this.elements[this.looping]?.classList.remove('looping');
+        this.looping = -1;
+        this.repeatLine();
+      }
+    }
+    this.updateToggles();
+    this.sync(this.position);
+    this.motion.paint(this.elements, this.active, options);
+    this.centerActive(false);
+  }
+
+  setCopyMode(enabled: boolean): void {
+    if (this.copying === enabled) return;
+    this.copying = enabled;
+    this.scroll.classList.toggle('copy-mode', enabled);
+    get('lyric-copy-mode').setAttribute('aria-pressed', String(enabled));
+    if (enabled) this.scroll.focus({ preventScroll: true });
+    else {
+      const selection = getSelection();
+      if (selection && this.scroll.contains(selection.anchorNode)) selection.removeAllRanges();
+      this.centerActive();
+    }
+  }
   onGenerationInput?: (input?: GenerationInput) => void;
 
   applyGenerated(input: GenerationInput, yrc: string): void {
@@ -85,15 +143,45 @@ export class LyricsPanel {
     });
     get('lyric-translation-toggle').addEventListener('click', () => {
       this.translated = !this.translated;
+      this.onLayer?.('showTranslation', this.translated);
       this.updateToggles();
     });
     get('lyric-pronunciation-toggle').addEventListener('click', () => {
       this.pronunciation = !this.pronunciation;
+      this.onLayer?.('showRomanization', this.pronunciation);
       this.updateToggles();
+    });
+    get('word-timing-indicator').addEventListener('click', () => this.onLayer?.('showKaraoke', !this.stage.showKaraoke));
+    const copyLabel = () => {
+      const zh = getLanguage() === 'zh-CN';
+      get('lyric-copy-mode').textContent = zh ? '复制' : 'Copy';
+      get('lyric-copy-mode').title = zh ? '复制模式' : 'Copy mode';
+    };
+    copyLabel();
+    onLanguageChange(copyLabel);
+    get('lyric-copy-mode').addEventListener('click', () => this.setCopyMode(!this.copying));
+    this.scroll.addEventListener('keydown', event => {
+      if (!this.copying || event.key.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      const range = document.createRange();
+      range.selectNodeContents(this.scroll);
+      getSelection()?.removeAllRanges();
+      getSelection()?.addRange(range);
+    });
+    this.scroll.addEventListener('copy', event => {
+      const selection = getSelection();
+      if (!this.copying || !selection || selection.isCollapsed || !this.scroll.contains(selection.anchorNode)) return;
+      const text = selection.toString().replace(/\u00a0/g, '').replace(/\n{3,}/g, '\n\n');
+      if (text && event.clipboardData) {
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', text);
+      }
     });
   }
 
   showStatus(key: MessageKey): void {
+    this.motion.reset();
+    this.setCopyMode(false);
     this.onGenerationInput?.();
     this.current = undefined;
     this.study.clear();
@@ -112,6 +200,8 @@ export class LyricsPanel {
   }
 
   show(lyrics: Lyrics, currentTime: number, song: Song): void {
+    this.motion.reset();
+    this.setCopyMode(false);
     this.study.clear();
     this.current = { song, lyrics };
     const primary = readLrc(lyrics.primary);
@@ -146,6 +236,11 @@ export class LyricsPanel {
       text: line, translation: primary.plain.length ? (translation.plain[index] ?? '') : '',
       pronunciation: pronunciation.plain[index] ?? '',
     }));
+    for (const line of this.lines) {
+      if (!latinLine(line.text)) continue;
+      line.text = displayPunctuation(line.text);
+      if (line.words) line.words = line.words.map(word => ({ ...word, text: displayPunctuation(word.text) }));
+    }
     this.originals = [];
     this.hasWords = this.lines.some(line => line.words?.length);
     this.onGenerationInput?.(this.settings.timedLyrics && !this.hasWords && primary.timed.some(line => line.text) &&
@@ -158,6 +253,17 @@ export class LyricsPanel {
 
     const fragment = document.createDocumentFragment();
     for (const element of this.elements) fragment.append(element);
+    if (lyrics.credits?.length) {
+      const credits = document.createElement('div');
+      credits.className = 'lyric-credits';
+      credits.tabIndex = 0;
+      for (const entry of lyrics.credits) {
+        const credit = document.createElement('div');
+        credit.textContent = entry.role + ' · ' + entry.name;
+        credits.append(credit);
+      }
+      fragment.append(credits);
+    }
     this.scroll.replaceChildren(fragment);
     this.scroll.querySelector('button:enabled')?.setAttribute('tabindex', '0');
     message(this.status);
@@ -176,24 +282,15 @@ export class LyricsPanel {
   }
 
   activeAt(time: number): DisplayLyric {
-    return this.lines[this.times.length ? this.indexAt(time) : 0] ?? emptyLine;
-  }
-
-  private indexAt(time: number): number {
-    let low = 0;
-    let high = this.times.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (this.times[middle] <= time) low = middle + 1;
-      else high = middle;
-    }
-    return low - 1;
+    const line = this.lines[this.times.length ? activeCue(this.times, time + this.offset) : 0] ?? emptyLine;
+    return this.stage.showKaraoke || !line.words ? line : { ...line, words: undefined };
   }
 
   sync(time: number): void {
     this.position = time;
-    const index = this.indexAt(time);
-    if (this.lines[index]?.words) syncWords(this.originals[index], time);
+    const clock = time + this.offset;
+    const index = activeCue(this.times, clock);
+    if (this.timed && this.lines[index]?.words) syncWords(this.originals[index], clock);
     if (index === this.active) return;
     if (this.originals[this.active]) clearWords(this.originals[this.active]);
     const previous = this.elements[this.active];
@@ -207,11 +304,15 @@ export class LyricsPanel {
       this.scroll.querySelector('button[tabindex="0"]')?.setAttribute('tabindex', '-1');
       line.tabIndex = 0;
     }
-    if (!this.scroll.querySelector('button:focus-visible')) this.centerActive();
+    this.motion.paint(this.elements, index, this.stage);
+    if (!this.scroll.querySelector('button:focus-visible')) this.centerActive(Boolean(previous));
   }
 
   private updateToggles(): void {
     get('word-timing-indicator').hidden = !this.hasWords;
+    get('word-timing-indicator').setAttribute('aria-pressed', String(this.stage.showKaraoke));
+    get('lyric-copy-mode').hidden = this.lines.length === 0;
+    this.scroll.classList.toggle('has-times', this.hasTimestamps);
     const studying = this.japanese && this.settings?.studyMode;
     get('study-toggle').hidden = !this.japanese;
     get('study-toggle').setAttribute('aria-pressed', String(Boolean(studying)));
@@ -231,6 +332,10 @@ export class LyricsPanel {
   private makeLine(entry: DisplayLyric, index: number, time?: number): HTMLElement {
     const line = time === undefined ? document.createElement('div') : document.createElement('button');
     line.className = 'lyric-line';
+    if (!entry.text && (this.times[index + 1] - this.times[index]) >= 3) {
+      line.classList.add('lyric-gap');
+      line.style.setProperty('--gap-duration', (this.times[index + 1] - this.times[index]) + 's');
+    }
     const original = document.createElement('span');
     original.className = 'lyric-original';
     if (entry.words) renderWords(original, entry.words);
@@ -241,17 +346,18 @@ export class LyricsPanel {
       line.type = 'button';
       line.tabIndex = index === 0 ? 0 : -1;
       if (entry.text) line.addEventListener('click', (event) => {
-        const end = this.times[index + 1] ?? Number.POSITIVE_INFINITY;
+        if (this.copying) return;
+        const { start, end } = cueRange(this.times, index, this.offset);
         this.elements[this.looping]?.classList.remove('looping');
-        if (event.shiftKey && index !== this.looping && end > time + 0.05) {
+        if (event.shiftKey && index !== this.looping && end > start + 0.05) {
           this.looping = index;
           line.classList.add('looping');
-          this.repeatLine({ start: time, end });
+          this.repeatLine({ start, end });
         } else {
           this.looping = -1;
           this.repeatLine();
         }
-        this.seek(time);
+        this.seek(start);
       });
       else line.disabled = true;
     }
@@ -265,13 +371,7 @@ export class LyricsPanel {
     return line;
   }
 
-  centerActive(): void {
-    const line = this.elements[this.active];
-    if (!line || this.scroll.offsetHeight === 0) return;
-    const top = line.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top;
-    this.scroll.scrollTo({
-      top: this.scroll.scrollTop + top - (this.scroll.clientHeight - line.offsetHeight) / 2,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    });
+  centerActive(animate = true): void {
+    this.motion.center(this.elements, this.active, this.stage, animate);
   }
 }

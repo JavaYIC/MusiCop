@@ -1,4 +1,5 @@
 import { wordProgress, type TimedWord } from '../shared/timed-lyrics.js';
+import { longNote } from '../shared/lyric-display.js';
 import './timed-lyrics.css';
 
 interface PaintedWord {
@@ -16,7 +17,7 @@ export function renderWords(
 ): void {
   const fragment = document.createDocumentFragment();
   let position = 0;
-  for (const word of words) {
+  for (const [index, word] of words.entries()) {
     const length = word.text.length;
     const from = range ? Math.max(0, range.start - position) : 0;
     const to = range ? Math.min(length, range.end - position) : length;
@@ -24,6 +25,7 @@ export function renderWords(
     if (to <= from) continue;
     const element = document.createElement('span');
     element.className = 'timed-word';
+    if (longNote(word, words[index + 1])) element.classList.add('long-note');
     element.textContent = word.text.slice(from, to);
     const part = from > 0 || to < length;
     const units = part ? Array.from(word.text).length : 1;
@@ -55,6 +57,9 @@ export function syncWords(container: HTMLElement, timeSeconds: number): void {
     const progress = Math.round(wordProgress(word, timeMs) * 1000);
     if (word.progress === progress) continue;
     span.style.setProperty('--word-progress', progress / 10 + '%');
+    const active = progress > 0 && progress < 1000;
+    span.classList.toggle('singing', active);
+    span.style.setProperty('--word-lift', active ? String(Math.sin(Math.PI * progress / 1000)) : '0');
     word.progress = progress;
   }
 }

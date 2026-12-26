@@ -1,0 +1,89 @@
+#lyrics-scroll {
+  position: relative;
+  scroll-behavior: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  overflow-x: hidden;
+}
+#lyrics-scroll[data-translation="false"] .lyric-translation,
+#lyrics-scroll[data-pronunciation="false"] .lyric-pronunciation,
+#lyrics-scroll[data-credits="hide"] .lyric-credits { display: none; }
+#lyric-copy-mode, #word-timing-indicator { width: auto; padding-inline: 6px; white-space: nowrap; }
+#word-timing-indicator[aria-pressed="false"] { color: inherit; background: transparent; }
+.lyric-credits {
+  margin: 1.4em 10px;
+  color: var(--stage-muted, var(--muted));
+  font-size: 14px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  transition: opacity .25s;
+}
+@media (hover: hover) {
+  #lyrics-scroll[data-credits="hover"]:not(:hover, :focus-within) .lyric-credits { opacity: 0; }
+}
+#lyrics-scroll.copy-mode, #lyrics-scroll.copy-mode .lyric-line, #lyrics-scroll.copy-mode .lyric-line * {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+#lyrics-scroll.copy-mode .lyric-line { opacity: 1; filter: none; transform: none; }
+#lyrics-scroll.copy-mode .timed-word { -webkit-text-fill-color: currentColor; background: none; translate: none; }
+#lyrics-scroll.copy-mode ::selection { background: var(--stage-accent, var(--accent)); color: var(--player-canvas, white); }
+#lyrics-panel:has(.has-times) { container-type: size; }
+:root[data-presentation="now"] #lyrics-scroll.has-times {
+  flex: 1;
+  scrollbar-width: none;
+  /* Percent padding uses the inline axis. Use the panel's block dimension instead. */
+  padding-top: max(0px, calc(var(--line-anchor-count, 50) * 1cqh - var(--lyric-size, 32px)));
+  padding-bottom: max(0px, calc((100 - var(--line-anchor-count, 50)) * 1cqh - var(--lyric-size, 32px)));
+}
+:root[data-presentation="now"] #lyrics-scroll .lyric-line {
+  font-size: var(--lyric-size, 32px);
+  line-height: 1.35;
+  font-weight: var(--orig-weight, 700);
+  transform-origin: 0 50%;
+  transition: opacity .35s, color .35s, filter .35s, transform .48s;
+}
+:root[data-presentation="now"] #lyrics-scroll.center-lines .lyric-line,
+:root[data-presentation="now"] #lyrics-scroll.center-lines .lyric-credits {
+  text-align: center;
+  transform-origin: center;
+}
+:root[data-presentation="now"] #lyrics-scroll .lyric-translation { font-size: max(12px, var(--translation-size, 1em)); }
+:root[data-presentation="now"] #lyrics-scroll .lyric-pronunciation { font-size: max(12px, var(--romaji-size, .6em)); }
+:root[data-presentation="now"] #lyrics-scroll .lyric-line.active :is(.lyric-translation,.lyric-pronunciation) {
+  color: color-mix(in srgb, var(--stage-text) 88%, transparent);
+}
+:root[data-presentation="now"] #lyrics-scroll.has-times:not(.copy-mode) .lyric-line:not(:hover,:focus-visible) {
+  transform: rotate(var(--line-tilt, 0deg)) scale(var(--line-scale, 1));
+}
+:root[data-presentation="now"] #lyrics-scroll.has-times.fade-lines:not(:hover,.copy-mode) .lyric-line:not(:focus-visible) {
+  opacity: var(--line-fade, .24);
+}
+:root[data-presentation="now"] #lyrics-scroll.has-times.blur-lines:not(:hover,.copy-mode) .lyric-line:not(:focus-visible) {
+  filter: blur(var(--line-blur, 3px));
+}
+#lyrics-scroll .lyric-line.looping { box-shadow: inset 3px 0 var(--stage-accent, var(--accent)); }
+#lyrics-scroll .lyric-gap.active .lyric-original::before {
+  content: '●  ●  ●';
+  display: inline-block;
+  white-space: pre;
+  font-size: .54em;
+  color: var(--stage-accent, var(--accent));
+  animation: lyric-gap var(--gap-duration) linear both;
+}
+@keyframes lyric-gap { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-presentation="now"] #lyrics-scroll:not(.copy-mode) .timed-active .timed-word {
+    display: inline-block; white-space: pre-wrap;
+  }
+  :root[data-presentation="now"] #lyrics-scroll[data-karaoke="float"]:not(.copy-mode) .timed-active .singing {
+    translate: 0 calc(-.13em * var(--word-lift));
+  }
+  :root[data-presentation="now"] #lyrics-scroll[data-karaoke="slide"]:not(.copy-mode) .timed-active .singing {
+    translate: calc(.09em * var(--word-lift)) 0;
+  }
+  #lyrics-scroll.glow-notes:not(.copy-mode) .timed-active .singing.long-note {
+    filter: drop-shadow(0 0 calc(.36em * var(--word-lift)) var(--stage-accent, var(--accent)));
+  }
+}

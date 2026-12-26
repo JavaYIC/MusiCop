@@ -1,6 +1,7 @@
 import { computed, createApp, h, nextTick, shallowRef, type VNode } from 'vue';
 import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
 import { AppearanceController } from './appearance.js';
+import { stagePatch, stageSettings } from '../shared/refined.js';
 import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
@@ -102,6 +103,7 @@ const appearances = new AppearanceController(state.appearance, (appearance) => {
     lyricSettings.value = next;
     player.lyricsPanel.update(next);
   }
+  player.lyricsPanel.configureStage(stageSettings(appearance));
   publishTimeline();
 });
 const language = shallowRef(getLanguage());
@@ -124,6 +126,8 @@ const activePinnedPlaylist = shallowRef<string>();
 const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
 const lyricSettings = shallowRef(lyricPreferences(state.appearance));
 player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
+player.lyricsPanel.onLayer = (key, value) => appearances.update(stagePatch(appearances.current, key, value));
+player.lyricsPanel.configureStage(stageSettings(appearances.current));
 const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,
@@ -272,7 +276,7 @@ function paintCurrentWords(): void {
   lyricFrame = 0;
   if (!player.lyricsPanel.timed || !player.isPlaying || document.hidden) return;
   player.lyricsPanel.sync(player.elapsed);
-  if (!inline.hidden && inlineWords) syncWords(inline, player.elapsed);
+  if (!inline.hidden && inlineWords) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
   lyricFrame = requestAnimationFrame(paintCurrentWords);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) publishTimeline(); });
@@ -292,7 +296,7 @@ function publishTimeline(): void {
       inline.textContent = line.text;
     }
   }
-  if (line.words && showInline) syncWords(inline, player.elapsed);
+  if (line.words && showInline) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
   if (!lyricFrame && player.lyricsPanel.timed && playing) paintCurrentWords();
   inline.hidden = !showInline;
   if (song && playing && songKey(song) !== lastPlayed) {
@@ -307,7 +311,7 @@ function publishTimeline(): void {
     line: desktopLine.text,
     translation: desktopLine.translation,
     timing: lyricsVisible && desktopLine.words ? {
-      words: desktopLine.words, seconds: player.elapsed - offsetMs / 1000, playing,
+      words: desktopLine.words, seconds: player.elapsed + player.lyricsPanel.offset - offsetMs / 1000, playing,
     } : undefined,
     offsetMs,
     theme: appearances.theme,
