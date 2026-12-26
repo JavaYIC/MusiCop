@@ -49,12 +49,20 @@ export async function resolveFishTrack(
   if (song.source !== 'netease' || !/^\d{1,20}$/.test(song.id) ||
       !Number.isFinite(song.durationMs) || song.durationMs <= 0) return undefined;
 
+  let responded = false;
+  let denied = false;
   for (const address of FISH_ENDPOINTS) {
     const endpoint = new URL(address);
     endpoint.search = new URLSearchParams({ type: 'json', id: song.id, level: 'standard' }).toString();
     const reply = await request(endpoint).catch(() => undefined);
+    const code = Number(record(reply?.data)?.code);
+    if (reply?.status === 403 || code === 403) denied = true;
+    if (reply?.status === 200 && code !== 403 && !(code >= 500 && code < 600)) responded = true;
     const media = reply?.status === 200 ? matchingAudio(reply.data, song) : undefined;
     if (media) return media;
+  }
+  if (!responded) {
+    throw Object.assign(new Error('Fish 服务暂不可用。'), { status: denied ? 403 : 503 });
   }
   return undefined;
 }
