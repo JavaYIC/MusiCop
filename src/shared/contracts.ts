@@ -163,7 +163,7 @@ export interface StreamMediaInfo {
 
 export type StreamResult =
   | { ok: true; url: string; media?: StreamMediaInfo }
-  | { ok: false; code: PlaybackFailureCode; message: string };
+  | { ok: false; code: PlaybackFailureCode; message: string; diagnostics?: import('./source-diagnostics.js').SourceNote[] };
 
 export type UpdateState =
   | { kind: 'unavailable' }

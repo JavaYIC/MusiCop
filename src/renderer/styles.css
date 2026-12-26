@@ -744,6 +744,9 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
   color: var(--text);
   box-shadow: var(--dialog-shadow);
 }
+#source-details { display: grid; grid-template-columns: max-content 1fr; gap: 10px 16px; font-size: 14px; line-height: 1.5; }
+#source-details dt { font-weight: 600; }
+#source-details dd { margin: 0; overflow-wrap: anywhere; }
 .dialog::backdrop { background: #14141255; }
 .dialog-header { position: sticky; top: -18px; background: var(--surface); z-index: 2; padding-block: 6px; }
 .action-form { display: grid; gap: 12px; }

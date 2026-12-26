@@ -2,6 +2,8 @@ import type { LibraryEntry, MusicApi, PlaybackFailureCode, Song, SongSource, Str
 import { coverFor, errorDetail, errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
 import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { LyricsPanel } from './lyrics.js';
+import type { SourceNote } from '../shared/source-diagnostics.js';
+import { bindSourceDialog } from './source-dialog.js';
 
 // Queue provenance stays in memory. The same track can also occur in a local
 // list or search result and must remain there after sign-out.
@@ -12,6 +14,7 @@ interface QueueEntry extends LibraryEntry {
 interface PlaybackBlock {
   song: Song;
   code: PlaybackFailureCode;
+  diagnostics?: SourceNote[];
   message: string | { key: MessageKey };
 }
 
@@ -61,6 +64,7 @@ export class Player {
   ) {
     this.audio.volume = Number(this.volumeInput.value);
     this.playButton.addEventListener('click', () => this.toggle());
+    bindSourceDialog(() => this.playbackBlock?.diagnostics);
     for (const id of ['playback-retry', 'library-playback-retry']) {
       get(id).addEventListener('click', () => {
         if (!this.pending && this.playbackBlock) this.select(this.index);
@@ -322,7 +326,7 @@ export class Player {
           return;
         }
         this.desiredPlaying = false;
-        this.showPlaybackBlock({ song, code: result.code, message: result.message });
+        this.showPlaybackBlock({ song, code: result.code, message: result.message, diagnostics: result.diagnostics });
         this.syncControls();
         return;
       }
@@ -370,6 +374,7 @@ export class Player {
       const login = get<HTMLButtonElement>(prefix + 'playback-login');
       login.hidden = !loginRequired;
       login.disabled = retrying;
+      get(prefix + 'playback-diagnose').hidden = retrying || !block?.diagnostics?.length;
       const retry = get<HTMLButtonElement>(prefix + 'playback-retry');
       retry.setAttribute('aria-disabled', String(retrying));
     }

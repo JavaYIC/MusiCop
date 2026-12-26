@@ -176,6 +176,7 @@
               <p id="playback-status-text" role="status"></p>
               <div class="playback-actions">
                 <button type="button" class="text-button" id="playback-login" hidden data-i18n="ui.scanSignIn">扫码登录</button>
+                <button type="button" class="text-button" id="playback-diagnose" data-i18n="player.diagnose" hidden>诊断</button>
                 <button type="button" class="text-button" id="playback-retry" data-i18n="app.retry">重试</button>
               </div>
             </div>
@@ -204,6 +205,7 @@
           <p id="library-playback-status-text" role="status"></p>
           <div class="playback-actions">
             <button type="button" class="text-button" id="library-playback-login" hidden data-i18n="ui.scanSignIn">扫码登录</button>
+            <button type="button" class="text-button" id="library-playback-diagnose" data-i18n="player.diagnose" hidden>诊断</button>
             <button type="button" class="text-button" id="library-playback-retry" data-i18n="app.retry">重试</button>
           </div>
         </div>
@@ -269,6 +271,14 @@
         <button type="button" class="primary-button" id="start-login" data-i18n="login.generate">生成二维码</button>
       </div>
       <div id="signed-in-panel" hidden><p class="dialog-copy" id="signed-in-name"></p><button type="button" class="secondary-button" id="sign-out" data-i18n="login.signOut">退出登录</button></div>
+    </dialog>
+
+    <dialog id="source-dialog" class="dialog" aria-labelledby="source-heading">
+      <div class="dialog-header">
+        <h2 id="source-heading" data-i18n="player.sources">音源诊断</h2>
+        <form method="dialog"><button type="submit" class="text-button" data-i18n="ui.close">关闭</button></form>
+      </div>
+      <dl id="source-details"></dl>
     </dialog>
 
     <dialog id="queue-dialog" class="dialog queue-dialog" aria-labelledby="queue-heading">
