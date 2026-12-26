@@ -230,8 +230,27 @@ try {
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await inspect('now');
+    await page.locator('#now-settings').tap();
+    const panel = page.locator('#player-settings-dialog');
+    await panel.waitFor();
+    assert.equal(await panel.locator('nav button').count(), 8);
+    assert.ok(await panel.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const inner = node.querySelector('.rnp-settings-menu-inner');
+      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
+        inner.scrollWidth <= inner.clientWidth + 1 && node.scrollWidth <= node.clientWidth + 1;
+    }), 'Player panel must fit ' + width + 'x' + height);
+    await inspect('now-settings');
+    await page.locator('#now-settings').tap();
+    await panel.waitFor({ state: 'hidden' });
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#now-settings').tap();
+  await page.locator('[data-setting="exclusive-modes"] button[value="lyric-only"]').tap();
+  await page.locator('#rnp-center-lyric').tap();
+  assert.equal(await page.locator('.lyric-line.active').evaluate(el => getComputedStyle(el).textAlign), 'center');
+  await page.locator('[data-setting="exclusive-modes"] button[value="all"]').tap();
+  await page.locator('#now-settings').tap();
   await page.locator('#close-now').tap();
   await page.locator('#show-queue').tap();
   assert.equal(await page.locator('#queue-results .track-row').count(), 3);

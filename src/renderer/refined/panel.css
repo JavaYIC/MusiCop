@@ -30,12 +30,12 @@
   opacity: .8;
   transition: opacity .2s, transform .25s;
 }
-#now-settings::after { content: ''; position: absolute; inset: -7px; }
-#now-settings::before { width: 20px; height: 20px; }
+:root:not([data-platform="ios"]) #now-settings::after { content: ''; position: absolute; inset: -7px; }
+#now-settings::before { width: 20px; height: 20px; transition: transform .25s; }
 :root[data-presentation="now"] #now-settings:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  transform: rotate(45deg);
   opacity: 1;
 }
+:root[data-presentation="now"] #now-settings:is(:hover, :focus-visible, [aria-expanded="true"])::before { transform: rotate(45deg); }
 #player-settings-dialog {
   --rnp-accent: var(--player-accent, #e38768);
   --rnp-selected: var(--player-accent-text, #fff);

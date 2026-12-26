@@ -64,7 +64,7 @@
   width: 100vw;
   transform: translateY(6px);
 }
-@media (max-width: 780px) {
+@media (max-width: 740px) {
   :root.pin-progress[data-platform="ios"][data-presentation="now"][data-window-mode="normal"] .player {
     grid-template-rows: 48px 29px;
     grid-template-areas: "favorite actions transport . options" "elapsed seek seek seek total";
