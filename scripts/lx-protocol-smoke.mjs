@@ -72,6 +72,13 @@ try {
     const https = load('./dist/main/public-https.js');
     https.openPublicHttps = async url => {
       if (url.hostname !== 'fixture.example.org') throw Error('Unexpected host');
+      if (url.pathname === '/track.mp3') {
+        const data = Buffer.alloc(8192);
+        data.set([0xff, 0xfb, 0x90, 0x64]);
+        return Object.assign(Readable.from([data]), {statusCode:206, headers:{
+          'content-type':'audio/mpeg', 'content-length':'8192', 'content-range':'bytes 0-8191/4014400'
+        }});
+      }
       const n = Number(url.searchParams.get('n'));
       trace.reads.push(n);
       const body = JSON.stringify({ n, url:'https://fixture.example.org/track.mp3' });

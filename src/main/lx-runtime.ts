@@ -1,16 +1,20 @@
+import type { ReportIssue } from '../shared/source-diagnostics.js';
+import { probeMedia } from './media-probe.js';
+import { publicHttpsUrl } from './public-https.js';
 import { app, WebContentsView, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Song } from '../shared/contracts.js';
 import type { LxRuntime, LxScript } from './lx-plugins.js';
 import { lxLimits, LxRequests } from './lx-budget.js';
-import { lxRequest, withLxParams } from './lx-http.js';
+import { anonymousUrl, lxRequest, withLxParams } from './lx-http.js';
 import { LxCatalog } from './lx-catalog.js';
 import { lxPlatforms, resolveLx, type LxOffers } from './lx-playback.js';
 
 interface Job {
   finish(result?: string): void;
   song?: Song;
+  report?: ReportIssue;
   started: boolean;
   pending?: { turn: number; resolve(result?: string): void };
   signal: AbortSignal;
@@ -56,7 +60,7 @@ export class LxSandbox implements LxRuntime {
         if (job.signal.aborted || wc.isDestroyed()) return resolve(undefined);
         job.pending = { turn: ++turn, resolve };
         wc.send('lx:play', id, turn, play);
-      })).then(job.finish, () => job.finish());
+      }), { inspect: probeMedia, report: job.report }).then(job.finish, () => job.finish());
     });
     wc.ipc.on('lx:result', (_event, id: string, turn: number, result: unknown) => {
       const job = this.jobs.get(id);
@@ -82,10 +86,13 @@ export class LxSandbox implements LxRuntime {
     const origin = target ? new URL(target).origin : undefined;
     const controller = job.requests.begin(key, !!job.pending && !!origin && !job.timedOut.has(origin));
     if (controller === 'invalid') {
+      job.report?.('request-limit');
       job.finish();
       return;
     }
     if (controller === 'busy' || controller === 'denied' || !target || !origin) {
+      if (controller === 'busy') job.report?.('request-limit');
+      else if (!target) job.report?.(publicHttpsUrl(url) && !anonymousUrl(url) ? 'identity' : 'blocked');
       job.requests.complete(key);
       wc.send('lx:reply', id, key);
       return;
@@ -93,13 +100,18 @@ export class LxSandbox implements LxRuntime {
     const ms = Number.isFinite(timeout) && timeout > 0 ? Math.min(lxLimits.requestMs, Math.ceil(timeout)) : lxLimits.requestMs;
     const deadline = AbortSignal.timeout(ms);
     const signal = AbortSignal.any([job.signal, controller.signal, deadline]);
-    const reply = await lxRequest(target, signal).catch(() => undefined);
-    if (deadline.aborted) job.timedOut.add(origin);
+    const reply = await lxRequest(target, signal, job.report).catch(() => undefined);
+    if (deadline.aborted) {
+      job.timedOut.add(origin);
+      job.report?.('timeout');
+    }
+    if (reply?.statusCode === 403 || reply?.statusCode === 401) job.report?.('blocked');
+    if (reply?.statusCode === 429) job.report?.('rate-limit');
     job.requests.complete(key);
     if (this.jobs.has(id) && !controller.signal.aborted && !wc.isDestroyed()) wc.send('lx:reply', id, key, reply);
   }
 
-  run(script: LxScript, signal: AbortSignal, song?: Song): Promise<string | undefined> {
+  run(script: LxScript, signal: AbortSignal, song?: Song, report?: ReportIssue): Promise<string | undefined> {
     if (signal.aborted || this.jobs.size >= 4 || app.commandLine.hasSwitch('no-sandbox')) {
       return Promise.resolve(undefined);
     }
@@ -122,7 +134,7 @@ export class LxSandbox implements LxRuntime {
         if (!this.jobs.size) this.idle = setTimeout(() => this.dispose(), 60_000);
         resolve(result);
       };
-      this.jobs.set(id, { finish, started: false, song, signal: scope.signal, requests: new LxRequests(), timedOut: new Set() });
+      this.jobs.set(id, { finish, started: false, song, report, signal: scope.signal, requests: new LxRequests(), timedOut: new Set() });
       signal.addEventListener('abort', abort, { once: true });
       void host.ready.then(() => {
         if (this.jobs.has(id)) wc.send('lx:run', id, script.info, script.source);

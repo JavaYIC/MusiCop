@@ -1,3 +1,4 @@
+import { audioContentType, audioTypes, extensionByType } from './audio-content-type.js';
 import { dialog, type BrowserWindow, type SaveDialogOptions, type SaveDialogReturnValue } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -12,25 +13,6 @@ import { openPublicHttps, publicHttpsUrl } from './public-https.js';
 const maxAudioBytes = 128 * 1024 * 1024;
 const lifetimeMs = 60 * 60 * 1000;
 
-const audioTypes: Record<string, string> = {
-  '.mp3': 'audio/mpeg',
-  '.flac': 'audio/flac',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.ogg': 'audio/ogg',
-  '.opus': 'audio/ogg',
-  '.wav': 'audio/wav',
-  '.webm': 'audio/webm',
-};
-
-const extensionByType = new Map(Object.entries(audioTypes).map(([extension, type]) => [type, extension]));
-extensionByType.set('audio/ogg', '.ogg');
-extensionByType.set('audio/x-flac', '.flac');
-extensionByType.set('audio/x-wav', '.wav');
-extensionByType.set('audio/x-m4a', '.m4a');
-extensionByType.set('audio/opus', '.opus');
-extensionByType.set('application/ogg', '.ogg');
-
 interface Entry {
   media: ResolvedAudio;
   song: Song;
@@ -42,14 +24,8 @@ interface Entry {
 export class AudioSourceError extends Error {}
 
 function getAudioType(res: IncomingMessage, url: URL): string {
-  const header = res.headers['content-type']?.split(';')[0].trim().toLowerCase();
-  const detected = header && extensionByType.get(header);
-  if (detected) return audioTypes[detected];
-
-  const extension = path.extname(url.pathname).toLowerCase();
-  if ((!header || header === 'application/octet-stream') && Object.hasOwn(audioTypes, extension)) {
-    return audioTypes[extension];
-  }
+  const type = audioContentType(res, url);
+  if (type) return type;
   throw new AudioSourceError('音源没有返回可识别的音频。');
 }
 
@@ -154,7 +130,7 @@ export class RemoteAudio {
     let incoming: IncomingMessage | undefined;
     try {
       const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
-      incoming = await openPublicHttps(entry.url, { signal, range });
+      incoming = await openPublicHttps(entry.url, { signal, range, media: true });
       signal.throwIfAborted();
       const status = incoming.statusCode ?? 502;
       if (status === 416) {

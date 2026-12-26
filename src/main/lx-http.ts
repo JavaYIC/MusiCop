@@ -1,3 +1,4 @@
+import { sourceError, type ReportIssue } from '../shared/source-diagnostics.js';
 import { searchCatalog } from '../shared/kuwo-direct.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
 import { openPublicHttps, publicHttpsUrl } from './public-https.js';
@@ -72,11 +73,11 @@ export function lxQuery(value: unknown) {
 }
 
 // Never follow redirects, forward browser state, or expose Set-Cookie to a script.
-export async function lxRequest(value: unknown, signal: AbortSignal) {
+export async function lxRequest(value: unknown, signal: AbortSignal, report?: ReportIssue) {
   const url = lxQuery(value);
-  if (!url) return;
+  if (!url) { report?.('blocked'); return; }
   const complete = circuit.begin(url.origin, signal);
-  if (!complete) return;
+  if (!complete) { if (!signal.aborted) report?.('cooldown'); return; }
   try {
     const response = await openPublicHttps(url, { signal, accept: 'application/json, text/plain' });
     try {
@@ -103,7 +104,8 @@ export async function lxRequest(value: unknown, signal: AbortSignal) {
       complete();
       return { statusCode, headers, body: text };
     } finally { response.destroy(); }
-  } catch {
+  } catch (error) {
+    if (!signal.aborted) report?.(sourceError(error));
     complete(0);
     return;
   }

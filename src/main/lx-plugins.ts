@@ -1,3 +1,4 @@
+import type { ReportIssue } from '../shared/source-diagnostics.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ export interface LxScript {
   source: string;
 }
 export interface LxRuntime {
-  run(script: LxScript, signal: AbortSignal, song?: Song): Promise<string | undefined>;
+  run(script: LxScript, signal: AbortSignal, song?: Song, report?: ReportIssue): Promise<string | undefined>;
 }
 
 async function readText(file: string, limit: number): Promise<string> {
@@ -119,7 +120,7 @@ export class LxPlugins {
     });
   }
 
-  async resolve(song: Song, signal: AbortSignal) {
+  async resolve(song: Song, signal: AbortSignal, report?: ReportIssue) {
     if (song.source !== 'netease' || !/^[1-9]\d{0,19}$/.test(song.id) || !(song.durationMs > 0)) return;
     const budget = AbortSignal.any([signal, AbortSignal.timeout(lxLimits.chainMs)]);
     for (const script of [...this.installed.values()]) {
@@ -129,7 +130,8 @@ export class LxPlugins {
       const scope = this.active.get(id) ?? new AbortController();
       this.active.set(id, scope);
       const cancel = AbortSignal.any([budget, scope.signal, AbortSignal.timeout(lxLimits.lookupMs)]);
-      const result = await this.runtime.run(script, cancel, song).catch(() => undefined);
+      const result = await this.runtime.run(script, cancel, song, report).catch(() => undefined);
+      if (cancel.aborted && !signal.aborted && !scope.signal.aborted) report?.('timeout');
       const url = anonymousUrl(result);
       if (url && !cancel.aborted && this.installed.get(id) === script) {
         return { url, pluginId: id, providerName: name + ' · LX' };

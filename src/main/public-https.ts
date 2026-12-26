@@ -3,6 +3,7 @@ import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import { isKuwoRequest } from '../shared/kuwo-direct.js';
 import { isLxCatalogQuery } from './lx-catalog.js';
+import { isMediaProxyAddress } from './media-proxy.js';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
@@ -61,7 +62,7 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export async function openPublicHttps(
   input: URL,
-  options: { signal?: AbortSignal; accept?: string; range?: string } = {},
+  options: { signal?: AbortSignal; accept?: string; media?: boolean; range?: string } = {},
 ): Promise<IncomingMessage> {
   const url = publicHttpsUrl(input.href);
   if (!url) throw new Error('非有效的公网 HTTPS 地址');
@@ -70,8 +71,9 @@ export async function openPublicHttps(
   const signal = options.signal ? AbortSignal.any([options.signal, connectionDeadline]) : connectionDeadline;
   const addresses = await withAbort(lookup(url.hostname, { all: true, family: 4 }), signal);
   const address = addresses[0]?.address;
-  if (!address || addresses.some(({ address: ip }) => !isPublicIpv4(ip) && !isBuiltInProxyAddress(ip, url))) {
-    throw new Error('音源地址解析到了受限制的网络');
+  if (!address || addresses.some(({ address: ip }) => !isPublicIpv4(ip) && !isBuiltInProxyAddress(ip, url) &&
+      !(options.media && isMediaProxyAddress(ip, url)))) {
+    throw Object.assign(new Error('音源地址解析到了受限制的网络'), { code: 'ERR_RESTRICTED_ADDRESS' });
   }
   signal.throwIfAborted();
 

@@ -1,3 +1,4 @@
+import { sourceError, type MediaVerdict, type ReportIssue } from '../shared/source-diagnostics.js';
 import type { Song } from '../shared/contracts.js';
 import type { LxCatalog, LxMatch } from './lx-catalog.js';
 import { anonymousUrl } from './lx-http.js';
@@ -77,18 +78,48 @@ export async function resolveLx(
   song: Song, offers: LxOffers, signal: AbortSignal,
   catalog: Pick<LxCatalog, 'find'>,
   invoke: (play: LxPlay) => Promise<string | undefined>,
+  checks?: { inspect(url: URL, durationMs: number, signal: AbortSignal): Promise<MediaVerdict>; report?: ReportIssue },
 ): Promise<string | undefined> {
   for (const { source, type } of lxPlatforms(offers)) {
     if (signal.aborted) return;
     let match: LxMatch | undefined;
     if (source !== 'wy') {
-      match = await catalog.find(source, song, signal).catch(() => undefined);
+      let failed = false;
+      const fail: ReportIssue = issue => {
+        failed = true;
+        if (!signal.aborted) checks?.report?.(issue);
+      };
+      try {
+        match = await catalog.find(source, song, signal, fail);
+      } catch (error) { fail(sourceError(error)); }
       if (signal.aborted) return;
-      if (!match || match.source !== source || !match.songmid) continue;
+      if (!match || match.source !== source || !match.songmid) {
+        if (!failed) checks?.report?.('no-match');
+        continue;
+      }
     }
-    const result = await invoke(playRequest(song, type, match)).catch(() => undefined);
+    const result = await invoke(playRequest(song, type, match)).catch((error: unknown) => {
+      if (!signal.aborted) checks?.report?.(sourceError(error));
+      return undefined;
+    });
     if (signal.aborted) return;
     const url = anonymousUrl(result);
-    if (url) return url.href;
+    if (!url) {
+      if (result) checks?.report?.('blocked');
+      continue;
+    }
+    if (checks) {
+      let status: MediaVerdict;
+      try {
+        status = await checks.inspect(url, song.durationMs, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        checks.report?.(sourceError(error));
+        continue;
+      }
+      if (signal.aborted || status === 'cancelled') return;
+      if (status !== 'ok') { checks.report?.(status); continue; }
+    }
+    return url.href;
   }
 }
