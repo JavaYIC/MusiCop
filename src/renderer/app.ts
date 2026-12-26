@@ -1,7 +1,7 @@
 import { computed, createApp, h, nextTick, shallowRef, type VNode } from 'vue';
 import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
 import { AppearanceController } from './appearance.js';
-import { stagePatch, stageSettings } from '../shared/refined.js';
+import { NowPage } from './refined/now-page.js';
 import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
@@ -103,7 +103,7 @@ const appearances = new AppearanceController(state.appearance, (appearance) => {
     lyricSettings.value = next;
     player.lyricsPanel.update(next);
   }
-  player.lyricsPanel.configureStage(stageSettings(appearance));
+  nowPage.apply();
   publishTimeline();
 });
 const language = shallowRef(getLanguage());
@@ -126,8 +126,7 @@ const activePinnedPlaylist = shallowRef<string>();
 const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
 const lyricSettings = shallowRef(lyricPreferences(state.appearance));
 player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
-player.lyricsPanel.onLayer = (key, value) => appearances.update(stagePatch(appearances.current, key, value));
-player.lyricsPanel.configureStage(stageSettings(appearances.current));
+const nowPage = new NowPage(appearances, player, api, notify);
 const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,
@@ -261,6 +260,7 @@ function toggleNow(open: boolean): void {
   if (open && root.dataset.windowMode !== 'normal') fireWindow('normal');
   get('now-title').setAttribute('aria-level', open ? '1' : '2');
   root.dataset.presentation = open ? 'now' : 'library';
+  nowPage.setPage(open);
   if (open) {
     get('close-now').focus({ preventScroll: true });
     requestAnimationFrame(() => player.centerLyrics());
@@ -891,10 +891,12 @@ document.addEventListener('keydown', event => {
 root.dataset.windowMode = 'normal';
 root.dataset.hasTrack = 'false';
 root.dataset.presentation = 'library';
-api.onWindowState?.(({ maximized, lyricsVisible: visible, mode }) => {
+api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) => {
   lyricsVisible = visible;
   publishTimeline();
   root.dataset.windowMode = mode;
+  root.dataset.stageFullscreen = String(!!fullscreen);
+  nowPage.setPage(mode === 'normal' && root.dataset.presentation === 'now');
   root.dataset.maximized = String(maximized);
   const label = maximized ? 'ui.restoreWindow' : 'ui.maximize';
   localizeAttribute(get('window-maximize'), 'aria-label', label);

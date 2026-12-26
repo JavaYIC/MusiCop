@@ -57,7 +57,7 @@ export function normalizeAppearance(value: unknown): UiAppearance {
     ...(data.refined !== undefined ? { refined: normalizeStage(data.refined) } : {}),
     language: data.language === 'en' || data.language === 'zh-CN' ? data.language : undefined,
     theme: options(data.theme, ['system', 'light', 'dark'], initialAppearance.theme),
-    playerTheme: options(data.playerTheme, ['app', 'light', 'dark'], initialAppearance.playerTheme),
+    playerTheme: options(data.playerTheme, ['app', 'system', 'light', 'dark'], initialAppearance.playerTheme),
     accent,
     coverTone: options(data.coverTone, ['off', 'soft', 'vivid', 'tinted'], initialAppearance.coverTone),
     playerDisplay: options(data.playerDisplay, ['both', 'lyrics', 'cover'], initialAppearance.playerDisplay),

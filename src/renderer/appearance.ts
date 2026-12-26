@@ -8,9 +8,6 @@ type Rgb = readonly [number, number, number];
 const choices = {
   language: [['zh-CN', 'appearance.chinese'], ['en', 'appearance.english']],
   theme: [['system', 'appearance.system'], ['light', 'appearance.day'], ['dark', 'appearance.night']],
-  playerTheme: [['app', 'appearance.followApp'], ['light', 'appearance.light'], ['dark', 'appearance.dark']],
-  coverTone: [['off', 'appearance.off'], ['vivid', 'appearance.vivid'], ['soft', 'appearance.soft'], ['tinted', 'appearance.tinted']],
-  playerDisplay: [['both', 'appearance.both'], ['lyrics', 'appearance.lyricsOnly'], ['cover', 'appearance.coverOnly']],
   miniStyle: [['classic', 'appearance.classic'], ['adaptive', 'appearance.adaptive']],
   miniVariant: [['strip', 'appearance.strip'], ['cover', 'appearance.coverCard'], ['wide', 'appearance.wide']],
 } as const;
@@ -169,11 +166,6 @@ export class AppearanceController {
     ];
     if (!this.mobile) sections.push(['ui.miniPlayer', this.miniSettings()], ['lyrics.desktop', this.desktopLyricsSettings()]);
     this.bindSettings('app-settings', 'appearance-settings-dialog', 'ui.settings', sections);
-    this.bindSettings('now-settings', 'player-settings-dialog', 'ui.playerSettings', [
-      ['appearance.tab', this.playerAppearance()],
-      ['appearance.background', this.playerBackground()],
-      ['ui.lyrics', this.playerLyricsSettings()],
-    ]);
     this.darkSystem.addEventListener('change', () => this.apply());
     this.apply();
   }
@@ -221,7 +213,8 @@ export class AppearanceController {
     const lyrics = get('toggle-lyrics');
     lyrics.setAttribute('aria-expanded', String(playerDisplay !== 'cover'));
     localize(lyrics, playerDisplay === 'cover' ? 'app.showLyrics' : 'app.hideLyrics');
-    this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme : playerTheme;
+    this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme :
+      playerTheme === 'system' ? (this.darkSystem.matches ? 'dark' : 'light') : playerTheme;
     this.root.dataset.playerDisplay = playerDisplay;
     this.root.dataset.coverTone = coverTone;
     this.root.dataset.lyricShadow = String(lyricShadow);
@@ -506,34 +499,6 @@ export class AppearanceController {
     });
     this.refreshControls.push(() => { input.value = String(this.appearance.desktopOffsetMs); });
     section.append(delay);
-    return section;
-  }
-
-  private playerAppearance(): HTMLElement {
-    const section = element('section', 'appearance-section');
-    section.append(
-      this.selection('playerDisplay', 'appearance.playerDisplay', choices.playerDisplay),
-      this.selection('playerTheme', 'appearance.colorMode', choices.playerTheme),
-    );
-    return section;
-  }
-
-  private playerBackground(): HTMLElement {
-    const section = element('section', 'appearance-section');
-    section.append(this.selection('coverTone', 'appearance.coverColors', choices.coverTone));
-    return section;
-  }
-
-  private playerLyricsSettings(): HTMLElement {
-    const section = element('section', 'appearance-section');
-    if (this.mobile) section.append(
-      this.switchControl('lyrics.timePlugin', () => this.appearance.timedLyrics !== false, value => this.update({ timedLyrics: value })),
-      this.switchControl('lyrics.studyPlugin', () => this.appearance.wordLyrics !== false, value => this.update({ wordLyrics: value })),
-    );
-    section.append(
-      this.switchControl('appearance.textShadow', () => this.appearance.lyricShadow, (checked) => this.update({ lyricShadow: checked })),
-      this.switchControl('appearance.inlineLyrics', () => this.appearance.inlineLyrics, (checked) => this.update({ inlineLyrics: checked })),
-    );
     return section;
   }
 }

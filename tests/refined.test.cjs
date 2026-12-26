@@ -5,6 +5,15 @@ const {
 } = require('../.test-build/shared/refined.js');
 const { normalizeAppearance, appearanceSnapshot } = require('../.test-build/shared/ui-state.js');
 
+test('explicit system colors stay independent from the previous follow-app preference', () => {
+  const old = normalizeAppearance({ theme: 'dark', playerTheme: 'app' });
+  assert.equal(old.playerTheme, 'app');
+  const system = appearanceSnapshot({ ...old, ...stagePatch(old, 'color-scheme', 'auto') });
+  assert.equal(system.playerTheme, 'system');
+  assert.equal(stageSettings(system)['color-scheme'], 'auto');
+  assert.equal(system.theme, 'dark');
+});
+
 test('RefinedNowPlaying 2.19.5 has eight sections, 51 unique controls and 40 initially visible', () => {
   assert.deepEqual(sections.map(s => s[1]), ['外观', '封面', '背景', '歌词', '字体', '杂项', '实验', '关于']);
   assert.equal(fields.length, 51);

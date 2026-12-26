@@ -117,23 +117,6 @@
 
 .appearance-dialog::backdrop { background: #14141255; }
 
-#player-settings-dialog {
-  --panel: color-mix(in srgb, var(--player-canvas), var(--player-text) 6%);
-  --surface: color-mix(in srgb, var(--player-canvas), var(--player-text) 10%);
-  --surface-hover: color-mix(in srgb, var(--player-canvas), var(--player-text) 16%);
-  --line: color-mix(in srgb, var(--player-canvas), var(--player-text) 20%);
-  --text: var(--player-text);
-  --muted: var(--player-muted);
-  --accent: var(--player-accent);
-  --accent-text: var(--player-accent-text);
-  --appearance-raised: color-mix(in srgb, var(--surface), var(--player-canvas) 30%);
-  --appearance-border: color-mix(in srgb, var(--line), var(--muted) 18%);
-  --appearance-selected: color-mix(in srgb, var(--accent), var(--surface) 88%);
-}
-
-:root[data-player-theme='light'] #player-settings-dialog { color-scheme: light; }
-:root[data-player-theme='dark'] #player-settings-dialog { color-scheme: dark; }
-
 .appearance-dialog-header {
   display: flex;
   align-items: center;

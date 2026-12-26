@@ -169,7 +169,7 @@ export function stageSettings(a: Readonly<UiAppearance>): StageSettings {
   return {
     ...stageDefaults, ...a.refined,
     'exclusive-modes': layouts[a.playerDisplay],
-    'color-scheme': a.playerTheme === 'app' ? 'auto' : a.playerTheme,
+    'color-scheme': a.playerTheme === 'app' || a.playerTheme === 'system' ? 'auto' : a.playerTheme,
     'accent-color-variant': colors[a.coverTone],
     'text-shadow': a.lyricShadow,
     'text-glow': !a.lyricShadow && !!a.refined?.['text-glow'],
@@ -179,7 +179,7 @@ export function stageSettings(a: Readonly<UiAppearance>): StageSettings {
 
 export function stagePatch(a: Readonly<UiAppearance>, key: StageKey, value: StageValue): Partial<UiAppearance> {
   if (key === 'exclusive-modes') return { playerDisplay: value === 'lyric-only' ? 'lyrics' : value === 'song-info-only' ? 'cover' : 'both' };
-  if (key === 'color-scheme') return { playerTheme: value === 'light' || value === 'dark' ? value : 'app' };
+  if (key === 'color-scheme') return { playerTheme: value === 'light' || value === 'dark' ? value : 'system' };
   if (key === 'accent-color-variant') return {
     coverTone: value === 'primary' ? 'vivid' : value === 'secondary' ? 'soft' : value === 'tertiary' ? 'tinted' : 'off',
   };
