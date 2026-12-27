@@ -50,6 +50,19 @@ try {
     await frame();
     const { width, height, issues } = await page.evaluate(() => {
       const issues = [];
+      const { presentation, windowMode } = document.documentElement.dataset;
+      if (windowMode === 'normal') {
+        const panel = document.querySelector('.now-playing');
+        if (presentation === 'library') {
+          const workspace = document.querySelector('.workspace').getBoundingClientRect();
+          const library = document.querySelector('.library').getBoundingClientRect();
+          if (panel.getClientRects().length) issues.push('unexpected now-playing sidebar');
+          if (Math.abs(library.right - workspace.right) > 1 || Math.abs(library.left - workspace.left) > 1 ||
+              Math.abs(library.height - workspace.height) > 1) issues.push('library does not fill workspace');
+        } else if (presentation === 'now' && !panel.getClientRects().length) {
+          issues.push('missing now-playing page');
+        }
+      }
       for (const node of document.querySelectorAll('.app-shell, .titlebar, .library, .view, .player, .playlist-actions, .track-list, .now-playing, .library-playback-status, .playback-status, dialog[open], .appearance-dialog-content')) {
         if (node.offsetWidth && node.scrollWidth > node.clientWidth + 2) issues.push((node.id || node.className) + ' width ' + node.scrollWidth + '/' + node.clientWidth);
       }
@@ -193,9 +206,8 @@ try {
   await key('Escape');
   await key('Escape');
   assert.equal(await attr('html', 'data-presentation'), 'library');
-  await click('#toggle-lyrics');
-  assert.equal(await attr('#toggle-lyrics', 'aria-expanded'), 'false');
-  await click('#toggle-lyrics');
+  assert.ok(await page.locator('.now-playing').isHidden());
+  assert.ok(await page.locator('#lyrics-panel').isHidden());
   await click('#show-queue');
   await inspect('queue');
   await click('#queue-results .row-remove');

@@ -831,14 +831,6 @@ get('main-favorite').addEventListener('click', () => { if (player.current) libra
 get('main-add-playlist').addEventListener('click', () => {
   if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
 });
-get('toggle-lyrics').addEventListener('click', () => {
-  const toggle = get('toggle-lyrics');
-  const hidden = appearances.value.playerDisplay !== 'cover';
-  appearances.update({ playerDisplay: hidden ? 'cover' : 'both' });
-  toggle.setAttribute('aria-expanded', String(!hidden));
-  localize(toggle, hidden ? 'app.showLyrics' : 'app.hideLyrics');
-  if (!hidden) requestAnimationFrame(() => player.centerLyrics());
-});
 get('show-now').addEventListener('click', () => toggleNow(true));
 get('close-now').addEventListener('click', () => {
   toggleNow(false);

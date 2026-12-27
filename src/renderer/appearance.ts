@@ -1,4 +1,3 @@
-import { get } from './dom.js';
 import type { UiAppearance } from '../shared/contracts.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
@@ -210,9 +209,6 @@ export class AppearanceController {
     const { coverTone, hiddenNav, inlineLyrics, lyricShadow, miniStyle, miniVariant, playerDisplay, playerTheme } = this.appearance;
     this.root.dataset.theme = this.theme;
     this.root.classList.toggle('dark', this.theme === 'dark');
-    const lyrics = get('toggle-lyrics');
-    lyrics.setAttribute('aria-expanded', String(playerDisplay !== 'cover'));
-    localize(lyrics, playerDisplay === 'cover' ? 'app.showLyrics' : 'app.hideLyrics');
     this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme :
       playerTheme === 'system' ? (this.darkSystem.matches ? 'dark' : 'light') : playerTheme;
     this.root.dataset.playerDisplay = playerDisplay;

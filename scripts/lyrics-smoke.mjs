@@ -53,6 +53,11 @@ async function halfSung(page, selector) {
 
 async function checkLyrics(page, timed, study) {
   await checkSwitches(page, timed, study);
+  const fromLibrary = await page.locator('html').getAttribute('data-presentation') === 'library';
+  if (fromLibrary) {
+    assert.ok(await page.locator('.now-playing').isHidden());
+    await page.locator('#show-now').click();
+  }
   const active = page.locator('#lyrics-scroll .lyric-line.active');
   if (study) {
     const first = active.locator('[data-study-word="僕"]');
@@ -74,6 +79,7 @@ async function checkLyrics(page, timed, study) {
   } else {
     assert.equal(await page.locator('#lyrics-scroll .timed-word, #inline-lyric .timed-word').count(), 0);
   }
+  if (fromLibrary) await page.locator('#close-now').click();
 }
 
 async function seek(page, time) {

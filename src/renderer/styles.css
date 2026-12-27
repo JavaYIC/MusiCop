@@ -300,12 +300,10 @@ audio { display: none; }
 
 .workspace {
   grid-area: workspace;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(255px, 24vw, 356px);
   min-width: 0;
   min-height: 0;
 }
-.library { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; container: library / inline-size; }
+.library { height: 100%; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; container: library / inline-size; }
 .view { max-width: 1120px; min-width: 0; margin-inline: auto; padding: 26px clamp(20px, 4.8cqi, 46px) 42px; }
 .view-header, .results-header {
   display: flex;
@@ -417,25 +415,13 @@ audio { display: none; }
 .plugin-details { margin-block-start: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .now-playing {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
+  display: none;
   min-width: 0;
   min-height: 0;
-  padding: 20px clamp(12px, 1.75vw, 24px) 13px;
   overflow: hidden;
-  border-inline-start: 1px solid var(--line);
-  background: var(--panel);
 }
 .stage-song { min-width: 0; flex: none; }
-:root[data-presentation="library"][data-player-display="cover"] .stage-lyrics { display: none; }
-:root[data-presentation="library"][data-player-display="cover"] .artwork { width: min(100%, 300px, 40dvh); }
 :root:not([data-has-track]) .app-shell { visibility: hidden; }
-:root[data-presentation="library"] .stage-song { max-height: 74%; overflow: auto; }
-:root[data-presentation="library"][data-player-display="cover"] .stage-song { max-height: 100%; }
-.now-heading { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-block-end: 10px; }
-.now-heading h2 { font-size: 14px; white-space: nowrap; }
-.now-heading .text-button { padding-inline: 6px; color: var(--muted); font-size: 12px; }
 .artwork, .playlist-hero-art, .mini-cover {
   display: grid;
   place-items: center;
@@ -804,9 +790,6 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 }
 @media (max-width: 960px) {
   :root { --sidebar-size: 171px; }
-  :root[data-presentation="library"] .workspace { display: block; }
-  :root[data-presentation="library"] .workspace .now-playing { display: none; }
-  :root[data-presentation="library"] .library { height: 100%; }
   #search-shortcut { display: none; }
   .title-search { padding-inline-start: 10px; gap: 4px; }
   .sidebar { padding-inline: 8px; }
@@ -821,7 +804,6 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 @media (max-height: 640px) {
   :root { --header-height: 54px; --footer-height: 80px; }
   .view { padding-block-start: 18px; }
-  .now-playing { padding-block-start: 13px; }
   .artwork { width: min(100%, 137px, 22dvh); }
 }
 
@@ -885,7 +867,7 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 :root[data-presentation="now"] .titlebar button:hover:not(#window-close),
 :root[data-presentation="now"] .player .icon-button:hover:not(:disabled),
 :root[data-presentation="now"] .lyric-actions .icon-button:hover:not(:disabled) { background: color-mix(in srgb, var(--stage-text) 12%, transparent); }
-:root[data-presentation="now"] .workspace { grid-column: 1 / -1; display: block; }
+:root[data-presentation="now"] .workspace { grid-column: 1 / -1; }
 :root[data-presentation="now"] .now-playing {
   display: grid;
   grid-template-columns: minmax(192px, 1fr) minmax(0, 1fr);
@@ -899,7 +881,6 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
   background: transparent;
 }
 :root[data-presentation="now"] .stage-song { align-self: center; overflow: auto; max-height: 100%; padding: 5px 4px 10px; text-align: center; }
-:root[data-presentation="now"] .now-heading { display: none; }
 :root[data-presentation="now"][data-window-mode="normal"]:has(#playback-status:not([hidden])) .notice {
   top: 8px;
   bottom: auto;

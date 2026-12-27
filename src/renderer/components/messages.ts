@@ -87,6 +87,4 @@ export const appMessages = {
   'app.readPluginsFailed': ['无法读取已安装插件。', 'Could not read installed plugins.'],
   'app.installedPlugin': ['已安装 · {name}', 'Installed · {name}'],
   'app.installPluginFailed': ['插件安装失败。', 'Could not install the plugin.'],
-  'app.showLyrics': ['显示歌词', 'Show lyrics'],
-  'app.hideLyrics': ['收起歌词', 'Hide lyrics'],
 } as const;
