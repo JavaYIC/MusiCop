@@ -7,6 +7,7 @@ import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
 import { lyricPreferences } from './lyrics.js';
+import { activeCue } from '../shared/lyric-display.js';
 import { lyricJobs } from './lyric-jobs.js';
 import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import type { LyricPreferences } from '../shared/contracts.js';
@@ -303,6 +304,7 @@ function toggleNow(open: boolean): void {
 
 let lyricFrame = 0;
 let lyricsVisible = false;
+let nextDesktopCue: number | undefined;
 const inline = get('cover-lyric');
 let inlineWords: ReturnType<Player['lyricAt']>['words'];
 function paintingBar(): boolean {
@@ -311,10 +313,12 @@ function paintingBar(): boolean {
 function paintCurrentWords(): void {
   lyricFrame = 0;
   const bar = paintingBar();
-  if ((!player.lyricsPanel.timed && !bar) || !player.isPlaying || document.hidden) return;
-  if (bar) appearances.lyricBar.syncPlayback(player.lyricsPanel, player.elapsed, true, player.current?.title);
-  if (player.lyricsPanel.timed) player.lyricsPanel.sync(player.elapsed);
-  if (!inline.hidden && inlineWords) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
+  const panel = player.lyricsPanel;
+  if (!panel.hasTimestamps || !player.isPlaying || document.hidden) return;
+  const elapsed = player.elapsed;
+  if (bar) appearances.lyricBar.syncPlayback(panel, elapsed, true, player.current?.title);
+  if (panel.timed || root.dataset.presentation === 'now') panel.sync(elapsed);
+  if (root.dataset.presentation === 'now' && appearances.current.playerDisplay === 'cover') syncCover(elapsed);
   lyricFrame = requestAnimationFrame(paintCurrentWords);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) publishTimeline(); });
@@ -324,12 +328,30 @@ function publishTimeline(): void {
   nowPage.timeline();
   const playing = player.isPlaying;
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
+  const elapsed = player.elapsed;
+  appearances.lyricBar.syncPlayback(player.lyricsPanel, elapsed, playing, song?.title);
+  syncCover(elapsed);
+  if (!lyricFrame && playing && !document.hidden && player.lyricsPanel.hasTimestamps) {
+    lyricFrame = requestAnimationFrame(paintCurrentWords);
+  }
+  if (song && playing && songKey(song) !== lastPlayed) {
+    lastPlayed = songKey(song);
+    library.play(song);
+  }
+  publishDesktopLine();
+}
+
+// Selecting a new line and updating its words must use the same audio sample.
+// A timeupdate can be several syllables apart, even while frames are smooth.
+function syncCover(elapsed: number): void {
   const settings = appearances.current;
-  const line = player.lyricAt();
-  appearances.lyricBar.syncPlayback(player.lyricsPanel, player.elapsed, playing, song?.title);
-  const showInline = Boolean(root.dataset.presentation === 'now' && settings.playerDisplay === 'cover'
-    && song && line.text && settings.inlineLyrics);
-  if (showInline && (line.words !== inlineWords || (!line.words && inline.textContent !== line.text))) {
+  const show = root.dataset.presentation === 'now' && settings.playerDisplay === 'cover' && settings.inlineLyrics;
+  const line = show ? player.lyricsPanel.activeAt(elapsed) : undefined;
+  if (!line?.text) {
+    if (!inline.hidden) inline.hidden = true;
+    return;
+  }
+  if (line.words !== inlineWords || (!line.words && inline.textContent !== line.text)) {
     inlineWords = line.words;
     if (line.words) renderWords(inline, line.words);
     else {
@@ -337,22 +359,36 @@ function publishTimeline(): void {
       inline.textContent = line.text;
     }
   }
-  if (line.words && showInline) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
-  inline.hidden = !showInline;
-  if (!lyricFrame && (player.lyricsPanel.timed || paintingBar()) && playing) paintCurrentWords();
-  if (song && playing && songKey(song) !== lastPlayed) {
-    lastPlayed = songKey(song);
-    library.play(song);
-  }
+  if (line.words) syncWords(inline, elapsed + player.lyricsPanel.offset);
+  if (inline.hidden) inline.hidden = false;
+}
 
+function publishDesktopLine(): void {
+  window.clearTimeout(nextDesktopCue);
+  nextDesktopCue = undefined;
+  const settings = appearances.current;
   const offsetMs = settings.desktopOffsetMs;
-  const desktopLine = offsetMs === 0 ? line : player.lyricAt(offsetMs);
+  const panel = player.lyricsPanel;
+  const position = player.elapsed - offsetMs / 1000;
+  const seconds = position + panel.offset;
+  const desktopLine = panel.activeAt(position);
+  const playing = player.isPlaying && !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+  // The independent window can stay visible when the main window has no
+  // animation frames. Wake once at the next line, then re-read the media clock.
+  if (lyricsVisible && playing && audio.playbackRate > 0 && panel.hasTimestamps) {
+    const times = panel.barTimes;
+    const next = times[activeCue(times, seconds) + 1];
+    const delay = (next - seconds) * 1000 / audio.playbackRate;
+    if (delay > 0 && delay < 2_147_483_647) {
+      nextDesktopCue = window.setTimeout(publishDesktopLine, Math.max(8, Math.ceil(delay)));
+    }
+  }
   const snapshot = {
-    title: song?.title ?? '',
+    title: player.current?.title ?? '',
     line: desktopLine.text,
     translation: desktopLine.translation,
     timing: lyricsVisible && desktopLine.words ? {
-      words: desktopLine.words, seconds: player.elapsed + player.lyricsPanel.offset - offsetMs / 1000, playing,
+      words: desktopLine.words, seconds, playing,
     } : undefined,
     offsetMs,
     theme: appearances.theme,
@@ -364,6 +400,10 @@ function publishTimeline(): void {
     desktopSnapshot = value;
     void api.publishDesktopLyrics(snapshot).catch(() => {});
   }
+}
+
+for (const event of ['waiting', 'seeking', 'ratechange']) {
+  audio.addEventListener(event, () => { if (lyricsVisible) publishDesktopLine(); });
 }
 
 function trackChanged(keepHistory = false): void {
