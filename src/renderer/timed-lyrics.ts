@@ -1,11 +1,12 @@
 import { wordProgress, type TimedWord } from '../shared/timed-lyrics.js';
-import { longNote } from '../shared/lyric-display.js';
+import { longNote, singleVocal } from '../shared/lyric-display.js';
 import './timed-lyrics.css';
 
 interface PaintedWord {
   startTime: number;
   duration: number;
   progress: number;
+  active: boolean;
 }
 
 const painted = new WeakMap<Element, PaintedWord>();
@@ -25,6 +26,7 @@ export function renderWords(
     if (to <= from) continue;
     const element = document.createElement('span');
     element.className = 'timed-word';
+    if (singleVocal(word.text)) element.classList.add('vocal-unit');
     if (longNote(word, words[index + 1])) element.classList.add('long-note');
     element.textContent = word.text.slice(from, to);
     const part = from > 0 || to < length;
@@ -35,6 +37,7 @@ export function renderWords(
       startTime: word.startTime + word.duration * offset / units,
       duration: word.duration * width / units,
       progress: 0,
+      active: false,
     });
     fragment.append(element);
     if (range && position >= range.end) break;
@@ -55,12 +58,13 @@ export function syncWords(container: HTMLElement, timeSeconds: number): void {
     const word = painted.get(span);
     if (!word) continue;
     const progress = Math.round(wordProgress(word, timeMs) * 1000);
-    if (word.progress === progress) continue;
+    const active = timeMs >= word.startTime && timeMs < word.startTime + word.duration;
+    if (word.progress === progress && word.active === active) continue;
     span.style.setProperty('--word-progress', progress / 10 + '%');
-    const active = progress > 0 && progress < 1000;
     span.classList.toggle('singing', active);
     span.style.setProperty('--word-lift', active ? String(Math.sin(Math.PI * progress / 1000)) : '0');
     word.progress = progress;
+    word.active = active;
   }
 }
 

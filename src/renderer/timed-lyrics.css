@@ -10,6 +10,10 @@
 
 @supports (background-clip: text) or (-webkit-background-clip: text) {
   @media (forced-colors: none) {
+    /* Mark the attack at once. The original sweep still shows duration. */
+    .timed-active .timed-word.vocal-unit.singing {
+      --word-waiting: color-mix(in srgb, var(--word-sung) 58%, currentColor);
+    }
     .timed-active .timed-word {
       background-image: linear-gradient(to right,
         var(--word-sung) var(--word-progress, 0%), var(--word-waiting) var(--word-progress, 0%));

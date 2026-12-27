@@ -58,6 +58,10 @@
   transform: translateY(calc(var(--mc-pulse) * var(--mc-lift))) scale(calc(1 + .07 * var(--mc-pulse)));
 }
 .mc-bar-char > span { opacity: .4; }
+.mc-bar-char.is-voiced > span {
+  color: color-mix(in srgb, var(--mc-highlight) 65%, currentColor);
+  opacity: .88;
+}
 .mc-bar-char::after {
   position: absolute;
   inset: 0;

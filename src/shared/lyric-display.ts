@@ -9,6 +9,15 @@ const ascii: Record<string, string> = {
 export function latinLine(text: string): boolean {
   return /[a-z]/i.test(text) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
 }
+
+// A timestamp may describe an entire phrase. Give the whole token an onset
+// only for single characters and single Latin words, never an entire line.
+export function singleVocal(text: string): boolean {
+  const value = text.trim();
+  return /^.\p{M}*$/u.test(value) ||
+    (/\p{Script=Latin}/u.test(value) && /^[\p{Script=Latin}\p{M}\p{N}\p{P}]+$/u.test(value));
+}
+
 export function displayPunctuation(text: string): string {
   return text.replace(/[‘’“”！？，。：；（）　]/g, c => ascii[c]);
 }

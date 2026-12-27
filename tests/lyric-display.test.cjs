@@ -1,6 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { latinLine, displayPunctuation, longNote, activeCue, cueRange, displayCueTimes } = require('../.test-build/shared/lyric-display.js');
+const { latinLine, displayPunctuation, longNote, activeCue, cueRange, displayCueTimes, singleVocal } = require('../.test-build/shared/lyric-display.js');
+
+test('only individual vocal units light up together, not whole phrases', () => {
+  for (const token of [' 歌 ', '海', 'Don’t ', '“Hello!”', 'Été', 'e\u0301', 'co-op']) assert.ok(singleVocal(token));
+  for (const phrase of ['', ' ', 'the song', '一段歌词', '朝の光', '你好A']) assert.ok(!singleVocal(phrase));
+});
 
 function cue(time, startTime, duration) {
   return { text: '声', time, words: [{ text: '声', startTime, duration }] };

@@ -27,10 +27,11 @@ try {
     const demo = req('./dist/shared/demo.js');
     const original = demo.demoLyrics;
     demo.demoLyrics = id => id === 'morning' ? {
-      primary: '[00:00]甲\n[00:01]乙\n[00:02.50]丙\n[00:04]丁',
+      primary: '[00:00]甲\n[00:01]乙\n[00:02.50]丙\n[00:04]丁\n[00:07]Light me\n[00:12]无声',
       translated: '',
       yrc: '[0,1000](0,1000,0)甲\n[1000,1500](1000,1500,0)乙\n' +
-        '[2500,1500](2500,1500,0)丙\n[4000,2000](4000,2000,0)丁',
+        '[2500,1500](2500,1500,0)丙\n[4000,2000](4000,2000,0)丁\n' +
+        '[7000,5000](7000,3000,0)Light (10000,2000,0)me\n[12000,2000](12000,2000,0)无声',
     } : original(id);
   });
   const page = await app.firstWindow();
@@ -69,7 +70,26 @@ try {
   await page.evaluate(() => document.querySelector('#audio').pause());
   await seek(4.2);
   await check('丁', '丁');
+  await page.locator('#close-now').click();
+  const active = '#inline-lyric .is-current .mc-bar-char.is-voiced';
+  const expectWord = async (seconds, text) => {
+    await seek(seconds);
+    await page.waitForFunction(([selector, expected]) => {
+      const units = [...document.querySelectorAll(selector)];
+      return units.map(el => el.textContent).join('') === expected &&
+        units.every(el => Number(getComputedStyle(el.firstElementChild).opacity) > .75);
+    }, [active, text], { timeout: 1500 });
+  };
+  await expectWord(7.01, 'Light');
+  assert.equal(await page.locator('#lyrics-scroll .active .singing.vocal-unit').textContent(), 'Light ');
+  await expectWord(9.91, 'Light');
+  assert.equal(await page.locator('#inline-lyric .is-current .is-active').textContent(), 't');
+  await expectWord(10.01, 'me');
+  await expectWord(12.1, '无');
+  await expectWord(13.1, '声');
+  await expectWord(7.01, 'Light');
   assert.deepEqual(errors, []);
+  console.log('Immediate word onset, held vowels, untimed spaces, separate CJK glyphs and backward seeking passed.');
   console.log('Cover and desktop line changes, independent offset, paused seeks and resume passed without timeupdate.');
 } finally {
   if (app) await app.close();
