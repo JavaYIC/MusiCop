@@ -1,0 +1,70 @@
+/* Keep the two columns optically centered, with a dedicated gutter for the lyric switches. */
+:root[data-presentation="now"][data-window-mode="normal"][data-player-display="both"]:not([data-platform="ios"]) {
+  --study-edge: clamp(14px, 2.6vw, 36px);
+  --compact-cover: clamp(112px, min(13.67vw, 22.1dvh), 260px);
+
+  & .now-playing {
+    padding: 10px calc(var(--study-edge) + 70px) 12px clamp(32px, 5.9vw, 86px);
+    column-gap: clamp(44px, 7.5vw, 108px);
+  }
+  & .stage-song { position: relative; padding-block: 18px; }
+  & #now-artwork {
+    width: var(--compact-cover);
+    box-shadow: 0 0 7px 1px color-mix(in srgb, var(--cover-accent) 32%, transparent),
+                0 8px 22px -9px rgb(0 0 0 / 38%);
+  }
+  &:not(.round-cover) #now-artwork { border-radius: 10px; }
+  & .now-info {
+    display: flex;
+    flex-direction: column;
+    margin-block-start: clamp(14px, 2.65dvh, 26px);
+  }
+  & .now-info > * {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & #now-title {
+    display: block;
+    font-size: clamp(26px, min(4.05vw, 6.55dvh), 58px);
+    line-height: 1.16;
+    font-weight: 620;
+    letter-spacing: .012em;
+  }
+  & :is(#now-alias, #now-album) {
+    margin-block-start: 8px;
+    font-size: clamp(14px, 1.45vw, 19px);
+    font-weight: 450;
+    line-height: 1.46;
+    letter-spacing: .1em;
+    color: var(--stage-muted);
+  }
+  & #now-alias:not([hidden]) ~ #now-album,
+  & #now-album[data-repeats-title] { display: none; }
+  & #now-artist {
+    order: 1;
+    margin-block-start: 7px;
+    font-size: clamp(15px, 1.64vw, 22px);
+    font-weight: 510;
+    line-height: 1.35;
+    letter-spacing: .055em;
+    color: color-mix(in srgb, var(--stage-text) 87%, var(--stage-muted));
+  }
+
+  /* Source on cover hover. Credits, licenses, download feedback and errors stay in flow. */
+  & #now-media:not(:has(.now-credit:not([hidden]), #download-status:not([hidden]))) { margin: 0; }
+  & .now-media-actions {
+    position: absolute;
+    inset: calc(var(--compact-cover) - 16px) 4px auto;
+    pointer-events: none;
+    opacity: 0;
+  }
+  & .stage-song:has(#now-artwork:hover) .now-media-actions { opacity: 1; }
+  & #now-source {
+    max-width: 100%;
+    padding: 3px 10px;
+    color: var(--stage-text);
+    background: color-mix(in srgb, var(--stage-canvas) 90%, transparent);
+    border-radius: 14px;
+  }
+}

@@ -12,6 +12,7 @@ import { StageControls } from './controls.js';
 import { SongComments } from './comments.js';
 import { StageMenu } from './stage-menu.js';
 import './scene.css';
+import './compact-cover.css';
 
 export class NowPage {
   private readonly root = document.documentElement;
@@ -105,7 +106,14 @@ export class NowPage {
     this.song = song;
     this.menu.close();
     this.controls.hidePreview();
-    get('now-alias').textContent = song?.alias ?? '';
+    const title = song?.title.trim() ?? '';
+    const album = get('now-album');
+    album.toggleAttribute('data-repeats-title', !!title && title === album.textContent?.trim());
+    get('now-alias').textContent = song?.alias?.trim() ?? '';
+    for (const id of ['now-title', 'now-alias', 'now-artist', 'now-album']) {
+      const line = get(id);
+      line.title = line.textContent ?? '';
+    }
     get('stage-mini-title').textContent = song?.title ?? '';
     get('stage-mini-artist').textContent = song?.artist ?? '';
     this.updateArtwork();
@@ -128,7 +136,8 @@ export class NowPage {
   private updateArtwork(): void {
     const s = this.options.value;
     this.comments.setTrack(this.song, !this.active || s['hide-comments']);
-    get('now-alias').hidden = !this.active || !this.song?.alias || s['hide-song-alias-name'];
+    const alias = this.song?.alias?.trim();
+    get('now-alias').hidden = !this.active || !alias || alias === this.song?.title.trim() || s['hide-song-alias-name'];
     const mini = this.active && s['exclusive-modes'] === 'lyric-only' && !!this.song;
     get('stage-mini-info').hidden = !mini;
     const original = coverFor(this.song);

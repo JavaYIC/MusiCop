@@ -167,7 +167,10 @@ const layouts = { both: 'all', lyrics: 'lyric-only', cover: 'song-info-only' } a
 const colors = { off: 'off', soft: 'secondary', vivid: 'primary', tinted: 'tertiary' } as const;
 export function stageSettings(a: Readonly<UiAppearance>): StageSettings {
   return {
-    ...stageDefaults, ...a.refined,
+    ...stageDefaults,
+    // The split view centers the cover and caption as a unit. Keep explicit alignment preferences.
+    ...(a.playerDisplay === 'both' ? { 'horizontal-align': 'center', 'vertical-align': 'middle' } as const : {}),
+    ...a.refined,
     'exclusive-modes': layouts[a.playerDisplay],
     'color-scheme': a.playerTheme === 'app' || a.playerTheme === 'system' ? 'auto' : a.playerTheme,
     'accent-color-variant': colors[a.coverTone],

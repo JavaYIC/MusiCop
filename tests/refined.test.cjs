@@ -5,6 +5,17 @@ const {
 } = require('../.test-build/shared/refined.js');
 const { normalizeAppearance, appearanceSnapshot } = require('../.test-build/shared/ui-state.js');
 
+test('only the split player centers a cover by default and keeps explicit choices', () => {
+  const align = input => {
+    const s = stageSettings(normalizeAppearance(input));
+    return [s['horizontal-align'], s['vertical-align']];
+  };
+  assert.deepEqual(align({ playerDisplay: 'both' }), ['center', 'middle']);
+  assert.deepEqual(align({ playerDisplay: 'cover' }), ['left', 'bottom']);
+  assert.deepEqual(align({ playerDisplay: 'both', refined: { 'horizontal-align': 'left' } }), ['left', 'middle']);
+  assert.deepEqual(align({ playerDisplay: 'both', refined: { 'vertical-align': 'bottom' } }), ['center', 'bottom']);
+});
+
 test('explicit system colors stay independent from the previous follow-app preference', () => {
   const old = normalizeAppearance({ theme: 'dark', playerTheme: 'app' });
   assert.equal(old.playerTheme, 'app');

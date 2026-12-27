@@ -79,6 +79,10 @@ async function checkPanel(page) {
   await pick('color-scheme', 'auto');
   await pick('rectangle-cover');
   assert.equal(await style('#now-artwork', 'borderRadius'), '50%');
+  await pick('horizontal-align', 'left');
+  await pick('vertical-align', 'bottom');
+  assert.equal(await style('.now-info', 'textAlign'), 'left');
+  assert.equal(await style('.stage-song', 'alignSelf'), 'end');
   await pick('horizontal-align', 'center');
   await pick('vertical-align', 'middle');
   assert.equal(await style('.stage-song', 'alignSelf'), 'center');
@@ -285,6 +289,20 @@ async function checkSongActions(page) {
   await click('#show-now');
   await page.waitForFunction(() => document.querySelector('#now-cover').naturalWidth > 0);
   assert.equal(await page.locator('#now-alias').textContent(), '测试别名');
+  const caption = await page.locator('.now-info').evaluate(info => {
+    const art = document.querySelector('#now-artwork').getBoundingClientRect();
+    const lines = [...info.children].filter(line => line.getClientRects().length);
+    return {
+      lines: lines.map(line => line.id),
+      centered: lines.every(line => {
+        const box = line.getBoundingClientRect();
+        return getComputedStyle(line).textAlign === 'center' &&
+          Math.abs(box.x + box.width / 2 - art.x - art.width / 2) < 1;
+      }),
+      square: art.width === art.height && art.width < innerWidth * .15,
+    };
+  });
+  assert.deepEqual(caption, { lines: ['now-title', 'now-alias', 'now-artist'], centered: true, square: true });
   assert.equal(await state.evaluate(obj => obj.comments), 0);
   await click('#now-comments');
   await page.locator('#stage-comments li').waitFor();
@@ -299,6 +317,8 @@ async function checkSongActions(page) {
   await page.keyboard.press('Escape');
   assert.ok(await page.locator('#now-comments').isHidden());
   assert.ok(await page.locator('#now-alias').isHidden());
+  assert.ok(await page.locator('#now-album').isVisible());
+  assert.equal(await page.locator('#now-album').innerText(), 'Live');
   assert.equal(await page.locator('#now-cover').getAttribute('src'), cover + '?param=800y800');
   await click('#now-settings');
   await click('#rnp-hide-song-alias-name');
