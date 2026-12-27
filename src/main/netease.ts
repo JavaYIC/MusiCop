@@ -9,6 +9,9 @@ import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatu
 import { playbackMessages } from '../shared/playback.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
+import { findPublicRelease } from '../shared/other-release.js';
+import { SourceCircuit } from '../shared/source-circuit.js';
+import { hasEdition } from '../shared/recording.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -165,6 +168,8 @@ async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [2
 }
 
 export class NeteaseProvider {
+  private readonly releases = new Map<string, { id?: string; expires: number }>();
+  private readonly releaseCircuit = new SourceCircuit<'catalogue'>();
   private cookie?: string;
   private profile?: Account;
   private accountRequest?: Promise<Account | null>;
@@ -239,6 +244,48 @@ export class NeteaseProvider {
     const track = requireId(id);
     const { body } = await request(() => this.client().song_detail({ ...requestOptions, ids: track }));
     return array(record(body).songs).map(song).find((item) => item?.id === track);
+  }
+
+  // No session credentials or media links are saved for other catalogue releases.
+  async publicRelease(track: Song, signal: AbortSignal): Promise<string | undefined> {
+    const keywords = (track.title + ' ' + track.artist).trim();
+    if (signal.aborted || !keywords || keywords.length > 120 || hasEdition(track.title) || hasEdition(track.album)) return;
+    const complete = this.releaseCircuit.begin('catalogue', signal);
+    if (!complete) return;
+    try {
+      const url = await this.lookupRelease(track, keywords, signal);
+      complete();
+      return url;
+    } catch (error) {
+      complete(error instanceof NeteaseError ? error.statusCode ?? 0 : 0);
+      return;
+    }
+  }
+
+  private async lookupRelease(track: Song, keywords: string, signal: AbortSignal): Promise<string | undefined> {
+    const key = JSON.stringify([track.id, track.title, track.artist, track.album, track.durationMs, track.isrc]);
+    const cached = this.releases.get(key);
+    let id = cached?.id;
+    if (!cached || cached.expires <= Date.now()) {
+      const { body } = await request(() => this.client().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
+      if (signal.aborted) return;
+      id = findPublicRelease(track, record(record(body).result).songs);
+      if (this.releases.size >= 100) this.releases.delete(this.releases.keys().next().value!);
+      this.releases.set(key, { id, expires: Date.now() + 300_000 });
+    }
+    if (!id || signal.aborted) return;
+    const { body } = await request(() => this.client().song_url({ ...requestOptions, id, br: 128000 }));
+    const item = record(array(record(body).data)[0]);
+    if (item.code === 403 || item.code === 429) throw requestError({ status: item.code });
+    if (signal.aborted || neteaseId(item.id) !== id || item.code !== 200 || item.freeTrialInfo || item.preview ||
+        item.time !== track.durationMs || !number(item.size) || !number(item.br) ||
+        Math.abs(number(item.size) * 8000 / number(item.br) - track.durationMs) > 3000) return;
+    const url = cdnUrl(item.url);
+    if (!url) return;
+    const media = new URL(url);
+    if (!/^(?:m|iot)\d{1,3}\.music\.126\.net$/.test(media.hostname) ||
+        !/\.mp3$/i.test(media.pathname) || media.hash || /%(?:2f|5c|00|0a|0d)/i.test(media.pathname)) return;
+    return url;
   }
 
   async stream(id: string): Promise<string> {
@@ -329,6 +376,7 @@ export class NeteaseProvider {
       throw new NeteaseError('网易云没有确认登录，请重新扫码。');
     }
     if (!await this.persistSession(pending.confirmedCookie, pending)) return { status: 'expired' };
+    this.releases.clear();
     this.cookie = pending.confirmedCookie;
     this.accountRequest = undefined;
     this.profile = profile;
@@ -404,6 +452,7 @@ export class NeteaseProvider {
     } catch {
       throw new NeteaseError('无法删除本地登录信息，请检查应用数据目录后重试。');
     }
+    this.releases.clear();
     this.cookie = undefined;
     this.profile = undefined;
     this.accountRequest = undefined;
