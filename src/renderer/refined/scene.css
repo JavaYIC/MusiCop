@@ -62,9 +62,12 @@
   filter: blur(var(--stage-blur)) saturate(1.4);
 }
 :root[data-stage-partial="true"][data-presentation="now"][data-window-mode="normal"] #stage-backdrop {
-  inset: clamp(8px, 3.5vw, 38px);
-  border-radius: 18px;
+  inset: 60px 30px var(--footer-height);
+  border-radius: 16px;
   opacity: var(--stage-opacity);
+}
+:root[data-platform="ios"][data-stage-partial="true"][data-presentation="now"][data-window-mode="normal"] #stage-backdrop {
+  inset: var(--header-height) 8px var(--footer-height);
 }
 :root[data-presentation="now"] :is(.now-info, .lyric-line, #stage-mini-info, .lyric-credits) {
   font-family: var(--rnp-font, inherit);

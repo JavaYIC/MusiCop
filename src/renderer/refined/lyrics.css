@@ -8,7 +8,7 @@
 #lyrics-scroll[data-translation="false"] .lyric-translation,
 #lyrics-scroll[data-pronunciation="false"] .lyric-pronunciation,
 #lyrics-scroll[data-credits="hide"] .lyric-credits { display: none; }
-#lyric-copy-mode, #word-timing-indicator { width: auto; padding-inline: 6px; white-space: nowrap; }
+#lyric-copy-mode, #lyric-select-all, #word-timing-indicator { width: auto; padding-inline: 6px; white-space: nowrap; }
 #word-timing-indicator[aria-pressed="false"] { color: inherit; background: transparent; }
 .lyric-credits {
   margin: 1.4em 10px;
@@ -32,11 +32,31 @@
 #lyrics-panel:has(.has-times) { container-type: size; }
 :root[data-presentation="now"] #lyrics-scroll.has-times {
   flex: 1;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
   /* Percent padding uses the inline axis. Use the panel's block dimension instead. */
   padding-top: max(0px, calc(var(--line-anchor-count, 50) * 1cqh - var(--lyric-size, 32px)));
   padding-bottom: max(0px, calc((100 - var(--line-anchor-count, 50)) * 1cqh - var(--lyric-size, 32px)));
 }
+:root[data-presentation="now"] #lyrics-scroll.has-times:is(:hover,:focus-within,.copy-mode) {
+  scrollbar-color: color-mix(in srgb, var(--stage-text) 36%, transparent) transparent;
+}
+:root[data-presentation="now"] #lyrics-scroll:not(.has-times)::before {
+  content: '歌词暂不支持滚动';
+  display: block;
+  padding: 8px 10px;
+  color: var(--stage-muted);
+  font-size: 14px;
+}
+:root[lang="en"][data-presentation="now"] #lyrics-scroll:not(.has-times)::before {
+  content: 'No timestamps for automatic scrolling';
+}
+:root[data-presentation="now"] #lyrics-scroll.copy-mode.has-times { padding-block: 12px; }
+:root[data-presentation="now"] #lyrics-scroll.copy-mode .lyric-line {
+  font-size: clamp(16px, var(--lyric-size), 23px);
+  padding-block: .45em;
+}
+:root[data-playback-active="false"] #lyrics-scroll .lyric-gap .lyric-original::before { animation-play-state: paused; }
 :root[data-presentation="now"] #lyrics-scroll .lyric-line {
   font-size: var(--lyric-size, 32px);
   line-height: 1.35;

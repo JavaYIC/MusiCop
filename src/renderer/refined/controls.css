@@ -13,7 +13,6 @@
 :root[data-stage-fullscreen="true"] .window-controls { display: none; }
 :root[data-stage-fullscreen="true"] .app-shell { border-radius: 0; }
 :root[data-stage-fullscreen="true"] .now-titlebar { padding-inline-end: 66px; }
-#lyric-select-all { width: auto; padding-inline: 6px; }
 #duration[role="button"] { padding: 6px 0; cursor: pointer; border-radius: 4px; }
 #duration[role="button"]:hover { color: var(--stage-accent); }
 #stage-seek-preview {
@@ -60,9 +59,15 @@
   grid-template-areas: "favorite actions transport elapsed total options" "seek seek seek seek seek seek";
 }
 :root.pin-progress[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) #seek {
-  justify-self: center;
-  width: 100vw;
-  transform: translateY(6px);
+  position: absolute;
+  grid-area: auto;
+  inset: auto 0 0;
+  width: 100%;
+  height: 20px;
+  padding-top: 16px;
+}
+:root.pin-progress[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) #seek:is(:hover,:focus-visible) {
+  padding-top: 8px;
 }
 @media (max-width: 740px) {
   :root.pin-progress[data-platform="ios"][data-presentation="now"][data-window-mode="normal"] .player {

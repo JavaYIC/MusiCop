@@ -25,6 +25,7 @@ export class NowPage {
   private readonly menu: StageMenu;
   private readonly comments: SongComments;
   private song?: Song;
+  private failedCover?: string;
 
   constructor(
     private readonly appearances: AppearanceController,
@@ -100,6 +101,7 @@ export class NowPage {
   }
 
   onTrack(song?: Song): void {
+    if (song !== this.song) this.failedCover = undefined;
     this.song = song;
     this.menu.close();
     this.controls.hidePreview();
@@ -132,11 +134,18 @@ export class NowPage {
     const original = coverFor(this.song);
     const publicArt = this.song?.source === 'netease' && stageLink('cover', original);
     const size = s['album-size'];
-    const desired = publicArt && this.active ? publicArt + '?param=' + size + 'y' + size : original;
+    const variant = publicArt && this.active ? publicArt + '?param=' + size + 'y' + size : undefined;
+    const desired = variant && variant !== this.failedCover ? variant : original;
     const image = get<HTMLImageElement>('now-cover');
     if (desired && image.getAttribute('src') !== desired) {
       setImage(image, desired);
-      if (desired !== original) image.onerror = () => setImage(image, original);
+      if (desired !== original) image.onerror = () => {
+        if (image.getAttribute('src') !== desired) return;
+        this.failedCover = desired;
+        setImage(image, original);
+        if (get('stage-mini-info').hidden) return;
+        setImage(get<HTMLImageElement>('stage-mini-cover'), original);
+      };
     }
     const thumbnail = get<HTMLImageElement>('stage-mini-cover');
     if (mini && thumbnail.getAttribute('src') !== (desired ?? null)) setImage(thumbnail, desired);

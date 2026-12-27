@@ -84,7 +84,9 @@ async function checkPanel(page) {
   assert.equal(await style('.stage-song', 'alignSelf'), 'center');
   await pick('rectangle-cover');
   await pick('partial-bg');
-  assert.equal(await style('#stage-backdrop', 'borderRadius'), '18px');
+  assert.equal(await style('#stage-backdrop', 'borderRadius'), '16px');
+  const area = await page.locator('#stage-backdrop').boundingBox();
+  assert.deepEqual([area.x, area.y, area.width], [30, 60, 1220]);
   await pick('partial-bg');
   await pick('lyric-rotate');
   await pick('lyric-rotate');
@@ -171,6 +173,7 @@ async function checkControls(page) {
   await click('#rnp-hide-entire-bottombar-when-idle');
   await escape();
   const seek = await page.locator('#seek').boundingBox();
+  assert.equal(Math.round(seek.y + seek.height), await page.evaluate(() => innerHeight));
   assert.ok(seek.y > (await page.locator('.transport').boundingBox()).y);
   await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
   const preview = page.locator('#stage-seek-preview');

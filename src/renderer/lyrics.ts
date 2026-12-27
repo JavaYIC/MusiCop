@@ -163,9 +163,11 @@ export class LyricsPanel {
     onLanguageChange(copyLabel);
     get('lyric-copy-mode').addEventListener('click', () => this.setCopyMode(!this.copying));
     const selectAll = () => {
+      if (!this.elements.length) return;
       this.scroll.focus({ preventScroll: true });
       const range = document.createRange();
-      range.selectNodeContents(this.scroll);
+      range.setStartBefore(this.elements[0]);
+      range.setEndAfter(this.elements[this.elements.length - 1]);
       getSelection()?.removeAllRanges();
       getSelection()?.addRange(range);
     };
