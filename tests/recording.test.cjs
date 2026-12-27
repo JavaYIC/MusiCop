@@ -57,6 +57,73 @@ test('detail responses must prove the selected recording again, including identi
   }
 });
 
+test('a named screen credit can identify a unique single in either direction', () => {
+  for (const [target, row] of [
+    [
+      { ...song, title: '舍得', artist: '王唯旖', album: '哈NI，非WO陌属', durationMs: 262339 },
+      { ...item, song: '舍得-《双世宠妃》网剧片尾曲', singer: '王唯旖', album: '舍得', time: '262' },
+    ],
+    [
+      { ...song, title: '天赋', artist: '唐嫣 / 罗晋', album: '天赋', durationMs: 277524 },
+      { ...item, song: '天赋-《锦绣未央》电视剧片尾曲', singer: '唐嫣&罗晋', album: '锦绣未央 电视剧原声带', time: 277 },
+    ],
+  ]) {
+    const [match] = rankedRecordings(target, [row]);
+    assert.equal(match.basis, 'single');
+    assert.equal(recordingId(target, row), undefined);
+    assert.ok(verifyRecording(target, { ...row, id: 19 }, match));
+    assert.deepEqual(rankedRecordings(target, [row, { ...row, rid: 'MUSIC_21' }]), []);
+    assert.deepEqual(rankedRecordings({ ...target, isrc: code }, [{ ...row, isrc: other }]), []);
+    for (const patch of [
+      { time: Number(row.time) - 1 }, { singer: '其他歌手' }, { explicit: true },
+      { song: target.title + '-电视剧片尾曲' }, { song: target.title + '-《剧名》片尾曲' },
+      { song: target.title + '-《剧名》电视剧翻唱片尾曲' }, { song: target.title + '-《现场》电影主题曲' },
+      { song: target.title + '-《剧名》电视剧片尾曲 (Live)' }, { album: '演唱会' },
+    ]) {
+      assert.deepEqual(rankedRecordings(target, [{ ...row, ...patch }]), []);
+      assert.equal(verifyRecording(target, { ...row, ...patch }, match), false);
+    }
+  }
+});
+
+test('artist-prefixed album labels must retain the complete edition and exact artist', () => {
+  const target = { ...song, title: '遗失的心跳', artist: '萧亚轩', album: '我爱我 (心跳100影音庆功版)', durationMs: 216960 };
+  const row = { ...item, song: target.title, singer: target.artist, album: '萧亚轩 (我爱我) 心跳100 (影音庆功版)', time: '216' };
+  const [match] = rankedRecordings(target, [row]);
+  assert.equal(match.basis, 'album');
+  assert.ok(verifyRecording(target, { ...row, id: 19 }, match));
+  assert.equal(recordingId({ ...target, isrc: code }, { ...row, isrc: other }), undefined);
+  for (const patch of [
+    { album: '我爱我 心跳100 (影音庆功版)' }, { album: '萧亚轩 (我爱我) 心跳100' },
+    { album: '萧亚轩 (我爱我) 心跳101 (影音庆功版)' }, { album: '萧亚轩 (我爱我) 心跳100 (影音庆功版) Live' },
+    { album: '萧亚轩 (我爱我) 心跳100 (影音庆功版' }, { album: '萧亚轩与嘉宾 (我爱我) 心跳100 (影音庆功版)' },
+    { time: 218 }, { singer: '其他歌手' }, { song: target.title + '-《剧名》电视剧片尾曲' },
+  ]) {
+    assert.equal(recordingId(target, { ...row, ...patch }), undefined);
+    assert.equal(verifyRecording(target, { ...row, ...patch }, match), false);
+  }
+});
+
+test('a product theme with a separate language reference needs an exact album and original artist', () => {
+  const target = { ...song, title: 'Always Online', artist: '林俊杰', album: 'JJ陆', durationMs: 225013 };
+  const row = { ...item, song: 'Always Online-联想idea Pad S9/S10笔记本主题曲|《Cries In A Distance》国语版',
+    singer: target.artist, album: target.album, time: '225' };
+  const [match] = rankedRecordings(target, [row]);
+  assert.equal(match.basis, 'album');
+  assert.ok(verifyRecording(target, { ...row, id: 19 }, match));
+  assert.equal(recordingId({ ...target, isrc: code }, { ...row, isrc: other }), undefined);
+  for (const patch of [
+    { time: 224 }, { album: target.title }, { singer: '其他歌手' }, { album: '林俊杰 (JJ陆)' },
+    { song: 'Always Online-《Cries In A Distance》国语版' },
+    { song: row.song.replace('笔记本主题曲', '宣传') }, { song: row.song.replace('Cries In A Distance', target.title) },
+    { song: row.song.replace('Cries In A Distance', 'Cries In A Distance Remix') },
+    ...['伴奏', '翻唱', '混音', '纯 音乐', 'Live', 'Cover'].map(label => ({ song: row.song.replace('联想', label + '联想') })),
+  ]) {
+    assert.equal(recordingId(target, { ...row, ...patch }), undefined);
+    assert.equal(verifyRecording(target, { ...row, ...patch }, match), false);
+  }
+});
+
 test('LX ranks the entire result page and scopes cached IDs by normalized target ISRC', async () => {
   let queries = 0;
   const catalog = new LxCatalog(async () => {

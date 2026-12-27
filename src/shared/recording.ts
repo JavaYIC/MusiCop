@@ -50,6 +50,36 @@ function title(value: unknown): string {
   return name.slice(0, suffix.index);
 }
 
+// Cross-release singles need a narrower exception than the same-album title
+// matcher: only a named film or series followed by its soundtrack credit.
+function singleTitle(target: string, value: unknown): boolean {
+  const name = text(value);
+  if (name === target) return true;
+  return name.startsWith(target) && !hasEdition(value) &&
+    /^[-–—]《[^《》|–—-]{1,80}》(?:网剧|电视剧|电影)(?:主题曲|主题歌|片头曲|片尾曲|插曲)$/u.test(name.slice(target.length));
+}
+
+// A catalog may prepend the artist and wrap the album title and edition
+// separately. Keep every character of the edition, including its digits.
+function prefixedAlbum(album: string, singer: string, target: string): boolean {
+  if (!album.startsWith(singer + '(')) return false;
+  const unwrap = (s: string) => s.replace(/\(([^()]+)\)/gu, '$1');
+  const plain = unwrap(target);
+  return !/[()]/u.test(plain) && plain === unwrap(album.slice(singer.length));
+}
+
+// A product theme and a cross-reference to a different English title can
+// occur together. Never strip a standalone language or rendition label.
+function productCredit(target: string, value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const name = text(value);
+  if (!name.startsWith(target)) return false;
+  const note = name.slice(target.length);
+  const match = /^[-–—][\p{Script=Han}a-z0-9/]{1,60}(?:笔记本(?:电脑)?|手机|平板电脑)主题曲\|《([a-z]{2,80})》国语版$/u.exec(note);
+  return !!match && match[1] !== target && !hasEdition(value.trim().slice(0, -3)) && !hasEdition(note.slice(0, -3)) &&
+    !/(?:live|mix|cover|karaoke|instrumental|demo|remaster|acoustic)/u.test(note);
+}
+
 export function searchable(song: Song): boolean {
   return song.source === 'netease' && /^\d{1,20}$/.test(song.id) && Number.isFinite(song.durationMs) &&
     song.durationMs > 0 && song.title.length <= 200 && !!title(song.title) && !!artist(song.artist) && !!text(song.album);
@@ -66,16 +96,24 @@ function candidate(song: Song, input: unknown, index: number): Candidate | undef
   if ((typeof time !== 'number' && typeof time !== 'string') || !/^[1-9]\d{0,5}$/.test(String(time)) ||
       !Number.isFinite(song.durationMs) || song.durationMs <= 0) return;
   const deltaMs = Math.abs(Number(time) * 1000 - song.durationMs);
-  if (deltaMs > 2000 || !title(song.title) || title(row.song) !== title(song.title)) return;
+  const target = title(song.title);
+  if (deltaMs > 2000 || !target) return;
   const wanted = normalizeIsrc(song.isrc);
   const isrc = normalizeIsrc(row.isrc ?? row.ISRC);
   if (wanted && isrc && wanted !== isrc) return;
   const album = text(row.album);
   const singer = artist(row.singer);
-  const sameAlbum = album === text(song.album);
-  if (!album || !text(song.album) || !singer || (sameAlbum
-    ? !sameArtist(singer, artist(song.artist), deltaMs)
-    : singer !== artist(song.artist))) return;
+  const targetAlbum = text(song.album);
+  const targetArtist = artist(song.artist);
+  const exactAlbum = album === targetAlbum;
+  if (!album || !targetAlbum || !singer || (exactAlbum
+    ? !sameArtist(singer, targetArtist, deltaMs)
+    : singer !== targetArtist)) return;
+  const strict = deltaMs <= 1000 && singer === targetArtist && !hasEdition(song.title);
+  const plain = text(song.title);
+  if (title(row.song) !== target && !(strict && exactAlbum && !hasEdition(song.album) &&
+      productCredit(plain, row.song))) return;
+  const sameAlbum = exactAlbum || (strict && plain === text(row.song) && prefixedAlbum(album, singer, targetAlbum));
   const explicit = row.explicit ?? row.EXPLICIT;
   if ((explicit === true || explicit === 1 || explicit === '1' || explicit === 'true') &&
       !/\bexplicit\b/i.test(song.title + ' ' + song.album)) return;
@@ -83,8 +121,8 @@ function candidate(song: Song, input: unknown, index: number): Candidate | undef
   if (!sameAlbum && (hasEdition(song.album) || hasEdition(row.album))) return;
   if (wanted && isrc) return { ...base, basis: 'isrc' };
   if (sameAlbum) return { ...base, basis: 'album' };
-  if (deltaMs > 1000 || text(song.title) !== text(row.song) || hasEdition(song.title)) return;
-  const single = text(song.title) === album || text(song.title) === text(song.album);
+  if (!strict || !singleTitle(plain, row.song)) return;
+  const single = plain === album || plain === targetAlbum;
   return { ...base, basis: single ? 'single' : 'other' };
 }
 
