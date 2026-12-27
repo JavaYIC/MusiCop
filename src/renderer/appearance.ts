@@ -1,4 +1,7 @@
 import type { UiAppearance } from '../shared/contracts.js';
+import { materialDefaults } from '../shared/material.js';
+import { MaterialSkin } from './material/skin.js';
+import { paletteFor, sampleMaterialCover } from './material/colors.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
 type SettingsSection = readonly [name: MessageKey, contents: HTMLElement];
@@ -147,7 +150,10 @@ export class AppearanceController {
   private readonly mobile = this.root.dataset.platform === 'ios';
   private readonly darkSystem = matchMedia('(prefers-color-scheme: dark)');
   private readonly refreshControls: Array<() => void> = [];
-  private readonly sampledColors = new Map<string, string | undefined>();
+  private readonly sampledColors = new Map<string, { classic?: string; material?: string }>();
+  private readonly skins: MaterialSkin;
+  private materialColor?: string;
+  private requestedMaterial = false;
   private appearance: UiAppearance;
   private artwork?: string;
   private sampledArtwork?: string;
@@ -159,9 +165,14 @@ export class AppearanceController {
     this.appearance = { ...initial, hiddenNav: [...initial.hiddenNav] };
     if (initial.language) setLanguage(initial.language);
     this.bindPalette();
+    this.skins = new MaterialSkin(patch => this.update(patch), () => {
+      this.closePalette?.();
+      this.sampleArtwork(true);
+    });
     const sections: SettingsSection[] = [
       ['appearance.tab', this.generalAppearance()],
       ['appearance.sidebar', this.sidebarSettings()],
+      ['skin.tab', this.skinSettings()],
     ];
     if (!this.mobile) sections.push(['ui.miniPlayer', this.miniSettings()], ['lyrics.desktop', this.desktopLyricsSettings()]);
     this.bindSettings('app-settings', 'appearance-settings-dialog', 'ui.settings', sections);
@@ -174,6 +185,24 @@ export class AppearanceController {
   get value(): UiAppearance { return { ...this.appearance, hiddenNav: [...this.appearance.hiddenNav] }; }
 
   get theme(): 'light' | 'dark' {
+    const palette = this.palette;
+    if (palette) return palette.light ? 'light' : 'dark';
+    return this.defaultTheme;
+  }
+
+  private get palette() {
+    return this.appearance.skin === 'material'
+      ? paletteFor(this.appearance.material ?? materialDefaults, this.materialColor, this.darkSystem.matches)
+      : undefined;
+  }
+
+  private get needsCoverSeed(): boolean {
+    const options = this.appearance.material ?? materialDefaults;
+    return this.skins.trigger.getAttribute('aria-expanded') === 'true' ||
+      (this.appearance.skin === 'material' && options.source === 'cover' && options.scheme.startsWith('dynamic-'));
+  }
+
+  private get defaultTheme(): 'light' | 'dark' {
     const preference = this.appearance.theme;
     return preference === 'system' ? (this.darkSystem.matches ? 'dark' : 'light') : preference;
   }
@@ -200,6 +229,8 @@ export class AppearanceController {
     this.artwork = url;
     this.sampledArtwork = undefined;
     this.coverColor = undefined;
+    // Keep the last palette while the next cover loads to avoid a flash of fallback purple.
+    if (!url || !this.needsCoverSeed) this.materialColor = undefined;
     this.root.style.setProperty('--art-image', url ? `url(${JSON.stringify(url)})` : 'none');
     this.applyColors();
     this.sampleArtwork();
@@ -209,7 +240,8 @@ export class AppearanceController {
     const { coverTone, hiddenNav, inlineLyrics, lyricShadow, miniStyle, miniVariant, playerDisplay, playerTheme } = this.appearance;
     this.root.dataset.theme = this.theme;
     this.root.classList.toggle('dark', this.theme === 'dark');
-    this.root.dataset.playerTheme = playerTheme === 'app' ? this.theme :
+    const playerBase = this.appearance.material?.ignorePlayer ? this.defaultTheme : this.theme;
+    this.root.dataset.playerTheme = playerTheme === 'app' ? playerBase :
       playerTheme === 'system' ? (this.darkSystem.matches ? 'dark' : 'light') : playerTheme;
     this.root.dataset.playerDisplay = playerDisplay;
     this.root.dataset.coverTone = coverTone;
@@ -226,34 +258,64 @@ export class AppearanceController {
 
   private applyColors(): void {
     const { accent, coverTone } = this.appearance;
-    const accentSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
+    const palette = this.palette;
+    this.skins.sync(this.appearance, this.materialColor, palette);
+    const originalSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
+    const accentSeed = palette ? rgb(palette.primary) : originalSeed;
     const dark = this.theme === 'dark';
-    const appBackground = rgb(dark ? '#2a2a28' : '#f1f0ef');
+    const appBackground = rgb(palette?.background ?? (dark ? '#2a2a28' : '#f1f0ef'));
     const focus = readableAccent(accentSeed, appBackground);
     const fillText = contrast(focus, white) > contrast(focus, black) ? '#ffffff' : '#151914';
     this.root.style.setProperty('--appearance-accent', hex(accentSeed));
     this.root.style.setProperty('--accent', hex(focus));
     this.root.style.setProperty('--accent-text', fillText);
+    if (palette) {
+      this.root.style.setProperty('--my-ink', hex(readableAccent(rgb(palette.secondary), appBackground)));
+      this.root.style.setProperty('--my-contrast', contrast(appBackground, white) > contrast(appBackground, black) ? '#fff' : '#000');
+      this.root.style.setProperty('--my-on-primary', contrast(accentSeed, white) > contrast(accentSeed, black) ? '#fff' : '#111');
+    } else {
+      this.root.style.removeProperty('--my-ink');
+      this.root.style.removeProperty('--my-contrast');
+      this.root.style.removeProperty('--my-on-primary');
+    }
 
     const playerDark = this.root.dataset.playerTheme === 'dark';
-    const base = rgb(playerDark ? '#191918' : '#f8f8f6');
-    const coverSeed = this.coverColor ? rgb(this.coverColor) : accentSeed;
+    const useSkin = palette && !this.appearance.material?.ignorePlayer && this.appearance.playerTheme === 'app';
+    const originalDark = this.appearance.playerTheme === 'app' ? this.defaultTheme === 'dark' : playerDark;
+    const base = rgb(originalDark ? '#191918' : '#f8f8f6');
+    const coverSeed = this.coverColor ? rgb(this.coverColor) : originalSeed;
     const tones = { off: 0, soft: 0.08, vivid: 0.22, tinted: 0.14 };
-    const tint = coverTone === 'tinted' ? blend(coverSeed, accentSeed, 0.6) : coverSeed;
-    const playerBackground = blend(base, tint, tones[coverTone]);
-    const playerAccent = readableAccent(coverTone === 'off' ? accentSeed : tint, playerBackground);
+    const tint = coverTone === 'tinted' ? blend(coverSeed, originalSeed, 0.6) : coverSeed;
+    const originalBackground = blend(base, tint, tones[coverTone]);
+    const originalAccent = readableAccent(coverTone === 'off' ? originalSeed : tint, originalBackground);
+    const playerBackground = useSkin ? appBackground : originalBackground;
+    const playerAccent = useSkin ? focus : originalAccent;
+    this.root.toggleAttribute('data-material-player', !!useSkin);
+    if (palette && this.appearance.material?.ignoreComments) {
+      this.root.style.setProperty('--my-comment-canvas', hex(originalBackground));
+      this.root.style.setProperty('--my-comment-accent', hex(originalAccent));
+      this.root.style.setProperty('--my-comment-text', originalDark ? '#f2f3ed' : '#232822');
+      this.root.style.setProperty('--my-comment-muted', originalDark ? '#c4cbc0' : '#4b564c');
+    } else {
+      for (const key of ['canvas', 'accent', 'text', 'muted']) this.root.style.removeProperty('--my-comment-' + key);
+    }
     this.root.style.setProperty('--cover-accent', hex(coverSeed));
     this.root.style.setProperty('--player-canvas', hex(playerBackground));
     this.root.style.setProperty('--player-accent', hex(playerAccent));
     this.root.style.setProperty('--player-accent-text', contrast(playerAccent, white) > contrast(playerAccent, black) ? '#ffffff' : '#151914');
   }
 
-  private sampleArtwork(): void {
+  private sampleArtwork(preview = false): void {
     const url = this.artwork;
-    if (!url || this.appearance.coverTone === 'off' || url === this.sampledArtwork) return;
+    const material = preview || this.needsCoverSeed;
+    if (!url || (!material && this.appearance.coverTone === 'off')) return;
+    if (url === this.sampledArtwork && (!material || this.requestedMaterial)) return;
     this.sampledArtwork = url;
-    if (this.sampledColors.has(url)) {
-      this.coverColor = this.sampledColors.get(url);
+    this.requestedMaterial = material;
+    const cached = this.sampledColors.get(url);
+    if (cached && (!material || 'material' in cached)) {
+      this.coverColor = cached.classic;
+      this.materialColor = cached.material;
       this.applyColors();
       return;
     }
@@ -264,20 +326,22 @@ export class AppearanceController {
     image.onload = () => {
       let color: string | undefined;
       try { color = colorFromArtwork(image); } catch { /* This image cannot be sampled. */ }
-      this.storeArtworkColor(url, color);
+      this.storeArtworkColor(url, color, material ? sampleMaterialCover(image) : undefined, material);
     };
-    image.onerror = () => this.storeArtworkColor(url);
+    image.onerror = () => this.storeArtworkColor(url, undefined, undefined, material);
     image.src = url;
   }
 
-  private storeArtworkColor(url: string, color?: string): void {
+  private storeArtworkColor(url: string, color: string | undefined, seed: string | undefined, material: boolean): void {
+    if (!material && this.sampledColors.get(url)?.material) return;
     if (this.sampledColors.size >= 24) {
       const oldest = this.sampledColors.keys().next();
       if (!oldest.done) this.sampledColors.delete(oldest.value);
     }
-    this.sampledColors.set(url, color);
+    this.sampledColors.set(url, { classic: color, ...(material ? { material: seed } : {}) });
     if (url === this.artwork) {
       this.coverColor = color;
+      this.materialColor = seed;
       this.applyColors();
     }
   }
@@ -444,8 +508,40 @@ export class AppearanceController {
       this.refreshControls.push(() => button.setAttribute('aria-pressed', String(getLanguage() === language)));
     }
     languages.append(segments);
-    section.append(languages,
-      this.selection('theme', 'appearance.colorMode', choices.theme), this.accentPicker());
+    const theme = this.selection('theme', 'appearance.colorMode', choices.theme);
+    const accent = this.accentPicker();
+    const hint = element('p', 'appearance-hint', 'skin.hint');
+    const configure = action('skin.configure', 'appearance-action', () => this.skins.openFromSettings());
+    this.refreshControls.push(() => {
+      const enabled = this.appearance.skin === 'material';
+      theme.hidden = accent.hidden = enabled;
+      hint.hidden = configure.hidden = !enabled;
+    });
+    section.append(languages, theme, accent, hint, configure);
+    return section;
+  }
+
+  private skinSettings(): HTMLElement {
+    const section = element('section', 'appearance-section');
+    const list = element('div', 'skin-list');
+    for (const id of ['default', 'material'] as const) {
+      const button = action(undefined, 'skin-choice', () => this.update({ skin: id }));
+      button.id = 'skin-' + id;
+      const preview = element('span', 'skin-sample');
+      preview.setAttribute('aria-hidden', 'true');
+      preview.append(element('i'), element('i'), element('i'));
+      const title = element('span', 'skin-name', id === 'default' ? 'skin.default' : undefined);
+      if (id === 'material') title.textContent = 'Material You';
+      button.append(preview, title);
+      list.append(button);
+      this.refreshControls.push(() => {
+        button.setAttribute('aria-pressed', String(id === (this.appearance.skin ?? 'default')));
+        if (id === 'default') button.style.setProperty('--skin-sample', this.appearance.accent);
+      });
+    }
+    const configure = action('skin.configure', 'appearance-action', () => this.skins.openFromSettings());
+    configure.id = 'skin-configure';
+    section.append(list, configure);
     return section;
   }
 

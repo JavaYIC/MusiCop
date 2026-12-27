@@ -1,0 +1,98 @@
+import {
+  Hct, MaterialDynamicColors, QuantizerCelebi, Score,
+  SchemeExpressive, SchemeFidelity, SchemeNeutral, SchemeTonalSpot, SchemeVibrant,
+  argbFromHex, argbFromRgb, hexFromArgb, themeFromSourceColor,
+} from '@material/material-color-utilities';
+import type { MaterialPreferences } from '../../shared/material.js';
+import { families, presets, type MaterialPalette } from '../../shared/material-presets.js';
+
+const size = 48;
+const schemeTypes = {
+  'tonal-spot': SchemeTonalSpot,
+  vibrant: SchemeVibrant,
+  expressive: SchemeExpressive,
+  fidelity: SchemeFidelity,
+  neutral: SchemeNeutral,
+};
+
+export function sampleMaterialCover(image: HTMLImageElement): string | undefined {
+  if (!image.naturalWidth || !image.naturalHeight) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return;
+
+  let data: Uint8ClampedArray;
+  try {
+    context.drawImage(image, 0, 0, size, size);
+    data = context.getImageData(0, 0, size, size).data;
+  } catch {
+    // The cover can still be displayed when the host disallows pixel access.
+    return;
+  }
+
+  const colors: number[] = [];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 255) colors.push(argbFromRgb(data[i], data[i + 1], data[i + 2]));
+  }
+  if (!colors.length) return;
+  const histogram = QuantizerCelebi.quantize(colors, 128);
+  return hexFromArgb(Score.score(histogram)[0]);
+}
+
+type Palettes = Readonly<Record<string, MaterialPalette>>;
+let last: { color: number; palettes: Palettes } | undefined;
+
+// Auto shares the current system mode's colors with the corresponding light or dark tile.
+export function dynamicPalettes(seed: string): Palettes {
+  const color = argbFromHex(/^#[\da-f]{6}$/i.test(seed) ? seed : '#6750a4');
+  if (last?.color === color) return last.palettes;
+
+  const palettes: Record<string, MaterialPalette> = {};
+  const hct = Hct.fromInt(color);
+  const base = themeFromSourceColor(color);
+  const { neutral } = base.palettes;
+  for (const family of families) {
+    for (const mode of ['light', 'dark'] as const) {
+      const id = `dynamic-${family}-${mode}`;
+      const light = mode === 'light';
+      if (family === 'default') {
+        // Material You Theme's original Default uses inverse-on-surface and two
+        // specific neutral tones instead of the newer dynamic surface roles.
+        const scheme = base.schemes[mode];
+        palettes[id] = {
+          light,
+          primary: hexFromArgb(scheme.primary),
+          secondary: hexFromArgb(scheme.secondary),
+          background: hexFromArgb(scheme.inverseOnSurface),
+          surface: hexFromArgb(Hct.from(neutral.hue, neutral.chroma, light ? 97.5 : 15).toInt()),
+        };
+      } else {
+        const scheme = new schemeTypes[family](hct, !light, 0);
+        palettes[id] = {
+          light,
+          primary: hexFromArgb(MaterialDynamicColors.primary.getArgb(scheme)),
+          secondary: hexFromArgb(MaterialDynamicColors.secondary.getArgb(scheme)),
+          background: hexFromArgb(MaterialDynamicColors.background.getArgb(scheme)),
+          surface: hexFromArgb(MaterialDynamicColors.surfaceContainerLowest.getArgb(scheme)),
+        };
+      }
+    }
+  }
+  last = { color, palettes };
+  return palettes;
+}
+
+export function seedFor(options: MaterialPreferences, cover?: string): string {
+  return options.source === 'custom' ? options.seed : cover ?? '#6750a4';
+}
+
+export function paletteFor(options: MaterialPreferences, cover: string | undefined, dark: boolean): MaterialPalette {
+  const id = options.scheme;
+  if (id === 'custom') {
+    return { ...options, secondary: options.linkSecondary ? options.primary : options.secondary };
+  }
+  if (Object.hasOwn(presets, id)) return presets[id];
+  const key = id.replace(/-auto$/, dark ? '-dark' : '-light');
+  return dynamicPalettes(seedFor(options, cover))[key] ?? presets['dark-blue'];
+}

@@ -66,7 +66,7 @@ try {
       for (const node of document.querySelectorAll('.app-shell, .titlebar, .library, .view, .player, .playlist-actions, .track-list, .now-playing, .library-playback-status, .playback-status, dialog[open], .appearance-dialog-content')) {
         if (node.offsetWidth && node.scrollWidth > node.clientWidth + 2) issues.push((node.id || node.className) + ' width ' + node.scrollWidth + '/' + node.clientWidth);
       }
-      const toolbar = document.querySelectorAll('.titlebar .search, #account-button, #app-theme, #app-settings, #window-mini, #app-update, .window-controls');
+      const toolbar = document.querySelectorAll('.titlebar .search, #account-button, #material-palette, #app-theme, #app-settings, #window-mini, #app-update, .window-controls');
       let lastRight = 0;
       for (const item of toolbar) {
         const rect = item.getBoundingClientRect();

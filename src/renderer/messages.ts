@@ -1,4 +1,9 @@
 export const messages = {
+  'skin.palette': ['调色盘 · Material You', 'Palette · Material You'],
+  'skin.tab': ['皮肤', 'Skins'],
+  'skin.default': ['默认', 'Default'],
+  'skin.configure': ['打开调色盘', 'Open palette'],
+  'skin.hint': ['明暗和主题色由 Material You 调色盘控制。', 'Choose colors and brightness in the Material You palette.'],
   'lyrics.engine': ['选择 SOFA 目录', 'Choose SOFA folder'],
   'lyrics.engineReady': ['SOFA 已就绪', 'SOFA ready'],
   'lyrics.engineMissing': ['选择可信的 SOFA 目录以启用本地生成。', 'Choose a trusted SOFA folder to enable local alignment.'],

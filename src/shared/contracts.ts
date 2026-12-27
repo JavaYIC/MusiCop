@@ -75,6 +75,8 @@ export interface LyricPreferences {
 }
 
 export interface UiAppearance extends Partial<LyricPreferences> {
+  skin?: 'default' | 'material';
+  material?: import('./material.js').MaterialPreferences;
   refined?: import('./refined.js').StagePreferences;
   language?: Language;
   theme: 'system' | 'light' | 'dark';

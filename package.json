@@ -46,6 +46,7 @@
     "@capacitor/core": "8.6.3",
     "@capacitor/ios": "8.6.3",
     "@electron/asar": "4.3.4",
+    "@material/material-color-utilities": "0.2.7",
     "@radix-ui/colors": "3.0.0",
     "@tabler/icons": "3.58.0",
     "@types/node": "24.19.4",
