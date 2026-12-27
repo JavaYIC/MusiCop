@@ -160,6 +160,11 @@ export interface SearchResult {
   onlineNotice?: string;
 }
 
+export interface SearchHint {
+  display: string;
+  query: string;
+}
+
 export interface PlaylistResult {
   items: Playlist[];
   onlineNotice?: string;
@@ -227,9 +232,13 @@ interface DesktopPlugins {
   setPluginEnabled(id: string, enabled: boolean): Promise<boolean>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins {}
+interface DesktopSearch {
+  searchHint(): Promise<SearchHint | undefined>;
+}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins> {
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopSearch {}
+
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopSearch> {
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

@@ -14,6 +14,7 @@ import SidebarPlaylists from './components/SidebarPlaylists.vue';
 import { trackLists } from './track-list.js';
 import { PlaylistCache } from './playlist-cache.js';
 import { bindSearch } from './search-history.js';
+import './shell-chrome.css';
 import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
 import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { Library, songKey } from './library.js';
@@ -954,3 +955,4 @@ void login.initialize().then(() => {
   }
 });
 root.dataset.ready = 'true';
+void searchHistory.recommend(api.searchHint);

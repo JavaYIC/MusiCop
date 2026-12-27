@@ -95,7 +95,8 @@ try {
   await page.locator('#app-settings').click();
   await settings.getByText('English', { exact: true }).click();
   await page.waitForFunction(() => document.documentElement.lang === 'en');
-  assert.equal(await page.locator('#search-input').getAttribute('placeholder'), 'Search songs, artists, or albums');
+  assert.equal(await page.locator('label[for="search-input"]').textContent(), 'Song, artist, or album');
+  assert.ok(await page.locator('#search-input').getAttribute('placeholder'));
   await page.waitForFunction(async () => (await window.music.uiState()).appearance.language === 'en');
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true' && document.documentElement.lang === 'en');

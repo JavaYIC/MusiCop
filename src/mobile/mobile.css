@@ -34,7 +34,6 @@
 [data-platform="ios"] .sidebar,
 [data-platform="ios"] .lyrics-scroll { overscroll-behavior: contain; }
 
-[data-platform="ios"] #search-shortcut { display: none; }
 @media (min-width: 741px) {
   [data-platform="ios"] .search-anchor { width: clamp(330px, 40vw, 480px); }
 }

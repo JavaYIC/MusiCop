@@ -1,0 +1,68 @@
+/* Keep the library toolbar independent of the compact player and the Now Playing stage. */
+:root[data-presentation="library"][data-window-mode="normal"]:not([data-platform="ios"]) {
+  @media (min-height: 641px) {
+    --header-height: 64px;
+  }
+
+  .brand-name {
+    color: var(--my-primary, var(--accent));
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 600;
+  }
+
+  .title-tools :is(.icon-button, .account-button) {
+    height: 36px;
+  }
+  .title-tools .icon-button {
+    width: 36px;
+    padding: 0;
+  }
+  .window-controls {
+    align-self: center;
+    margin: 0 10px 0 4px;
+    gap: 0;
+  }
+  .window-controls button {
+    height: 40px;
+    padding: 0;
+  }
+  @media (min-width: 961px) {
+    .window-controls button { width: 42px; }
+  }
+
+  &[data-skin="material"] {
+    .sidebar {
+      --rail-inset: 12px;
+      padding-block-start: 14px;
+      padding-inline: var(--rail-inset) 16px;
+      border-inline-end: 0;
+      background-color: var(--my-background);
+    }
+    .sidebar :is(.nav-button, .sidebar-playlists button) {
+      color: var(--my-secondary);
+    }
+    .sidebar :is(.nav-button, .sidebar-playlists button):hover:not(.active, [aria-current="page"]) {
+      background-color: color-mix(in srgb, var(--my-secondary) 5%, transparent);
+    }
+    .sidebar :is(.active, [aria-current="page"]) {
+      background-color: color-mix(in srgb, var(--my-primary) 12%, transparent);
+      font-weight: 700;
+    }
+    &:not(.my-classicLayout, .my-capsule) .sidebar :is(.active, [aria-current="page"]) {
+      margin-inline-start: calc(-1 * var(--rail-inset));
+      width: calc(100% + var(--rail-inset));
+      padding-inline-start: calc(11px + var(--rail-inset));
+      border-radius: 0 20px 20px 0;
+    }
+    &.my-transparent .sidebar {
+      background-color: color-mix(in srgb, var(--my-background) 64%, transparent);
+    }
+    @media (max-width: 960px) {
+      .sidebar { --rail-inset: 8px; padding-inline-end: 8px; }
+    }
+  }
+}
+
+/* The rail in a theme thumbnail uses the same role as the live sidebar. */
+:root:not([data-platform="ios"]) .my-mini-side { background-color: var(--tile-bg); }

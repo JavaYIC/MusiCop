@@ -1,22 +1,38 @@
 import { get } from './dom.js';
-import { localize, localizeAttribute, t } from './i18n.js';
+import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t } from './i18n.js';
 import type { Library } from './library.js';
+import type { RendererMusicApi, SearchHint } from '../shared/contracts.js';
+import { demoSongs } from '../shared/demo.js';
 
 export function bindSearch(library: Library, search: (query: string) => void) {
   const input = get<HTMLInputElement>('search-input');
   const form = get<HTMLFormElement>('search-form');
   const popup = get('search-history');
   const anchor = form.parentElement!;
-  // Updates and window controls share this row. Keep the full accessible
-  // label even when there is room for only a short visual hint.
-  const size = new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width;
-    if (!width) return;
-    const ems = width / Number.parseFloat(getComputedStyle(input).fontSize);
+  let hint: SearchHint | undefined;
+  function updateHint(): void {
+    if (hint) {
+      clearLocalization(input, 'placeholder');
+      input.placeholder = getLanguage() === 'zh-CN' ? hint.display : hint.query;
+      input.required = false;
+      return;
+    }
+    const ems = input.clientWidth / Number.parseFloat(getComputedStyle(input).fontSize);
     const key = ems < 11.5 ? 'ui.compactSearch' : ems < 16.5 ? 'ui.searchLabel' : 'ui.searchPlaceholder';
     if (input.dataset.i18nPlaceholder !== key) localizeAttribute(input, 'placeholder', key);
-  });
+  }
+  const size = new ResizeObserver(updateHint);
   size.observe(input);
+  async function recommend(loadHint?: RendererMusicApi['searchHint']): Promise<void> {
+    if (!loadHint) return;
+    // No keystrokes or listening history are sent to the recommendation service.
+    const result = await loadHint().catch(() => undefined);
+    const sample = demoSongs[new Date().getDate() % demoSongs.length];
+    hint = result ?? { display: sample.title, query: sample.title };
+    size.disconnect();
+    onLanguageChange(updateHint);
+    updateHint();
+  }
   const options = document.createElement('div');
   options.id = 'search-options';
   options.setAttribute('role', 'listbox');
@@ -88,6 +104,12 @@ export function bindSearch(library: Library, search: (query: string) => void) {
 
   form.addEventListener('submit', event => {
     event.preventDefault();
+    if (hint && input.value === '' && active < 0) {
+      input.value = hint.query;
+      input.focus();
+      close();
+      return;
+    }
     submit(matches[active] ?? input.value);
   });
   input.addEventListener('focus', open);
@@ -125,6 +147,5 @@ export function bindSearch(library: Library, search: (query: string) => void) {
   document.addEventListener('pointerdown', event => {
     if (event.target instanceof Node && !anchor.contains(event.target)) close();
   });
-  if (/Mac|iPhone|iPad/.test(navigator.platform)) get('search-shortcut').textContent = '⌘ K';
-  return { close, get open() { return !popup.hidden; } };
+  return { close, recommend, get open() { return !popup.hidden; } };
 }

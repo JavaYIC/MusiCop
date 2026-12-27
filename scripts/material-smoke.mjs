@@ -139,7 +139,9 @@ async function verifyPreviews() {
       const previewStyle = getComputedStyle(preview);
       if (button.getAttribute('aria-pressed') !== 'true' || document.documentElement.dataset.scheme !== id ||
           shell.backgroundColor !== previewStyle.backgroundColor ||
-          sidebar.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-list i')).backgroundColor ||
+          sidebar.backgroundColor !== previewStyle.backgroundColor ||
+          sidebar.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-side')).backgroundColor ||
+          getComputedStyle(document.querySelector('.brand-name')).color !== play.backgroundColor ||
           play.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-bottom i')).backgroundColor) {
         failures.push(id);
       }

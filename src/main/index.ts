@@ -160,6 +160,7 @@ function connectWindow(
     });
   }
 
+  handle('searchHint', () => netease.searchHint());
   handle('search', async (input) => {
     const query = validateText(input, 100);
     const key = query.toLowerCase();

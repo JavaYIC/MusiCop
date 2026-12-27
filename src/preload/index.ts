@@ -28,6 +28,7 @@ ipcRenderer.on('music:window-state', (_event, state: DesktopWindowState) => {
 const music: RendererMusicApi = {
   onBeforeClose: listener => { flush = listener; },
   search: (query) => call('search', query),
+  searchHint: () => call('searchHint'),
   lyrics: (source, id) => call('lyrics', source, id),
   songComments: id => call('songComments', id),
   openStageLink: (kind, cover) => call('openStageLink', kind, cover),

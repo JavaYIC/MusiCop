@@ -175,18 +175,6 @@ audio { display: none; }
 .update-button[aria-busy="true"] { opacity: .75; }
 
 .search-anchor { position: relative; min-width: 0; width: clamp(220px, 31vw, 450px); }
-#search-shortcut {
-  margin-inline-end: 10px;
-  padding: 1px 5px;
-  border: 1px solid var(--sand-6);
-  border-radius: 4px;
-  color: var(--muted);
-  line-height: 1.4;
-  font-family: inherit;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.search:focus-within kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
 .search {
   position: relative;
   display: flex;
@@ -806,11 +794,10 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (max-width: 1080px) {
-  .titlebar:has(#app-update:not([hidden])) :is(#account-name, #search-shortcut) { display: none; }
+  .titlebar:has(#app-update:not([hidden])) #account-name { display: none; }
 }
 @media (max-width: 960px) {
   :root { --sidebar-size: 171px; }
-  #search-shortcut { display: none; }
   .title-search { padding-inline-start: 10px; gap: 4px; }
   .sidebar { padding-inline: 8px; }
   .view { padding-inline: 17px; }

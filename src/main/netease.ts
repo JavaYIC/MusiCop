@@ -188,6 +188,16 @@ export class NeteaseProvider {
     }
   }
 
+  async searchHint(): Promise<import('../shared/contracts.js').SearchHint | undefined> {
+    const { body } = await request(() => this.client().search_default({ ...requestOptions }));
+    const data = record(record(body).data);
+    const clean = (value: unknown) => string(value).replace(/\s+/gu, ' ').trim();
+    const query = clean(data.realkeyword);
+    if (!query || query.length > 100) return;
+    const display = clean(data.showKeyword);
+    return { query, display: display && display.length <= 100 ? display : query };
+  }
+
   async search(query: string): Promise<Song[]> {
     if (typeof query !== 'string') throw new NeteaseError('请输入歌曲或歌手。');
     const keywords = query.trim();

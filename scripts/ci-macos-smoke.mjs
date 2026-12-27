@@ -61,14 +61,15 @@ try {
 
   const settings = page.locator('#appearance-settings-dialog');
   await page.locator('#app-settings').click();
-  for (const [language, label, placeholder] of [
-    ['zh-CN', '简体中文', '搜索歌曲、歌手或专辑'],
-    ['en', 'English', 'Search songs, artists, or albums'],
+  for (const [language, label, searchLabel] of [
+    ['zh-CN', '简体中文', '歌曲、歌手或专辑'],
+    ['en', 'English', 'Song, artist, or album'],
   ]) {
     await settings.getByRole('button', { name: label, exact: true }).click();
-    await page.waitForFunction(({ language, placeholder }) =>
-      document.documentElement.lang === language && document.querySelector('#search-input')?.placeholder === placeholder,
-    { language, placeholder });
+    await page.waitForFunction(({ language, searchLabel }) =>
+      document.documentElement.lang === language && document.querySelector('#search-input')?.placeholder &&
+      document.querySelector('label[for="search-input"]').textContent === searchLabel,
+    { language, searchLabel });
   }
   await page.waitForFunction(async () => (await window.music.uiState()).appearance.language === 'en');
   await settings.locator('.appearance-close').click();

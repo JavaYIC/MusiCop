@@ -423,7 +423,10 @@ try {
   for (const [width, height] of [[820, 560], [900, 660], [1024, 768], [1100, 720]]) {
     await resize(width, height);
     await inspect('update');
-    if (width === 820) assert.equal(await attr('#search-input', 'placeholder'), 'Search music');
+    if (width === 820) {
+      assert.equal(await content('label[for="search-input"]'), 'Song, artist, or album');
+      assert.ok(await attr('#search-input', 'placeholder'));
+    }
   }
   await resize(820, 560);
   await update.click();
