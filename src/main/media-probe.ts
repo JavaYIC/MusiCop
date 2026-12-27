@@ -86,7 +86,8 @@ function inspect(data: Buffer, total: number | undefined, expectedMs: number): M
   return total !== undefined && (total - offset) / minBytesPerMs < expectedMs * 0.9 ? 'short-media' : 'ok';
 }
 
-async function check(response: IncomingMessage, url: URL, expectedMs: number, consumed?: Buffer[]): Promise<MediaProbeResult> {
+async function check(response: IncomingMessage, url: URL, expectedMs: number, consumed?: Buffer[],
+  maxBytes?: number): Promise<MediaProbeResult> {
   const status = response.statusCode ?? 0;
   if ((status >= 300 && status < 400) || status === 401 || status === 403 || status === 451) return 'blocked';
   if (status === 429) return 'rate-limit';
@@ -105,6 +106,10 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number, co
     if (total !== undefined && total < need) return 'invalid-media';
   }
   if (total !== undefined && (!Number.isSafeInteger(total) || total <= 0)) return 'invalid-media';
+  // A short 206 can end before handoff. Enforce the full size here, or the
+  // advertised range size as a lower bound when the total is unknown.
+  const declared = total ?? need;
+  if (maxBytes !== undefined && declared !== undefined && declared > maxBytes) return 'invalid-media';
   const buffer = Buffer.alloc(prefixBytes);
   let used = 0;
   for await (const chunk of response.iterator({ destroyOnReturn: !consumed })) {
@@ -115,12 +120,14 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number, co
     used += bytes.copy(buffer, used, 0, prefixBytes - used);
     if (used === prefixBytes) break; // A 200 response may ignore Range.
   }
-  if (need !== undefined && used !== Math.min(need, prefixBytes)) return 'invalid-media';
+  if (need !== undefined && used !== Math.min(need, prefixBytes)) {
+    return consumed && used < need ? 'network' : 'invalid-media';
+  }
   return inspect(buffer.subarray(0, used), total ?? (status === 200 && used < prefixBytes ? used : undefined), expectedMs);
 }
 
 export async function probeMedia(url: URL, expectedMs: number, signal: AbortSignal,
-  options: { open?: typeof openPublicHttps; timeoutMs?: number;
+  options: { open?: typeof openPublicHttps; timeoutMs?: number; maxBytes?: number;
     onStream?(response: IncomingMessage, consumed: Buffer[]): void } = {}): Promise<MediaProbeResult> {
   if (signal.aborted) return 'cancelled';
   const target = anonymousUrl(url.href);
@@ -139,11 +146,14 @@ export async function probeMedia(url: URL, expectedMs: number, signal: AbortSign
       signal: scope.signal, range: consumed ? 'bytes=0-' : 'bytes=0-' + (prefixBytes - 1), media: true,
     });
     combined.throwIfAborted();
-    const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed);
+    const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed, options.maxBytes);
     combined.throwIfAborted();
-    if (result === 'ok' && consumed && !response.destroyed && !response.readableEnded) {
-      options.onStream!(response, consumed);
-      response = undefined;
+    if (result === 'ok' && consumed) {
+      if (response.errored || response.aborted || (response.destroyed && !response.readableEnded)) return 'network';
+      if (!response.readableEnded) {
+        options.onStream!(response, consumed);
+        response = undefined;
+      }
     }
     return result;
   } catch (error) {

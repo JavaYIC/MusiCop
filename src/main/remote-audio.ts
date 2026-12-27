@@ -11,6 +11,7 @@ import type { Language, ResolvedAudio, Song, StreamResult } from '../shared/cont
 import { openPublicHttps, publicHttpsUrl } from './public-https.js';
 import { probeMedia, type MediaProbeResult } from './media-probe.js';
 import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
+import { OggTail } from './ogg-tail.js';
 
 const maxAudioBytes = 128 * 1024 * 1024;
 const lifetimeMs = 60 * 60 * 1000;
@@ -74,6 +75,9 @@ export class RemoteAudio {
   private prepared?: {
     key: string; incoming: IncomingMessage; prefix: Buffer[]; timer: ReturnType<typeof setTimeout>;
   };
+  private suffix?: {
+    key: string; tail: OggTail; take(range: string): Response | undefined; timer: ReturnType<typeof setTimeout>;
+  };
 
   get activeDownload() { return this.transfer; }
 
@@ -83,6 +87,7 @@ export class RemoteAudio {
   ) {}
 
   discardPrepared(): void {
+    this.discardSuffix();
     const pending = this.prepared;
     if (!pending) return;
     this.prepared = undefined;
@@ -90,27 +95,58 @@ export class RemoteAudio {
     pending.incoming.destroy();
   }
 
+  private discardSuffix(): void {
+    const active = this.suffix;
+    this.suffix = undefined;
+    if (!active) return;
+    clearTimeout(active.timer);
+    active.tail.cancel();
+  }
+
   // Only the built-in Kuwo reader may pass its already validated stream to
   // the audio element. Keep one unopened stream, scoped to a single grant.
-  async prepareKuwo(song: Song, url: URL, signal: AbortSignal): Promise<MediaProbeResult | URL> {
+  async prepareKuwo(song: Song, url: URL, signal: AbortSignal, readTail = false): Promise<MediaProbeResult | URL> {
+    if (signal.aborted) return 'cancelled';
     if (kuwoMediaUrl(url.href)?.href !== url.href) return 'blocked';
-    let granted: URL | undefined;
+    const tail = readTail ? OggTail.start(url, maxAudioBytes) : undefined;
+    const abort = () => tail?.cancel();
+    signal.addEventListener('abort', abort, { once: true });
+    let body: { incoming: IncomingMessage; prefix: Buffer[] } | undefined;
     const result = await probeMedia(url, song.durationMs, signal, {
-      onStream: (incoming, prefix) => {
-        checkSize(incoming);
-        const playback = this.register(song, {
-          providerKind: 'builtin', providerId: 'kuwo', providerName: '酷我音乐',
-          url: url.href, durationMs: song.durationMs, downloadAllowed: false,
-        });
-        if (!playback.ok) throw new AudioSourceError('音源地址格式有误。');
-        this.discardPrepared();
-        granted = new URL(playback.url);
-        const timer = setTimeout(() => this.discardPrepared(), 2000);
-        timer.unref();
-        this.prepared = { key: playback.url, incoming, prefix, timer };
-      },
+      maxBytes: maxAudioBytes,
+      onStream: (incoming, prefix) => { body = { incoming, prefix }; },
     });
-    return result === 'ok' && granted ? granted : result;
+    signal.removeEventListener('abort', abort);
+    if (signal.aborted || result !== 'ok') {
+      body?.incoming.destroy();
+      tail?.cancel();
+      return signal.aborted ? 'cancelled' : result;
+    }
+    // Always use the restricted reader, even if a short initial response
+    // already ended and the player must reopen it with its own Range.
+    const playback = this.register(song, {
+      providerKind: 'builtin', providerId: 'kuwo', providerName: '酷我音乐',
+      url: url.href, durationMs: song.durationMs, downloadAllowed: false,
+    });
+    if (!playback.ok) {
+      body?.incoming.destroy();
+      tail?.cancel();
+      return 'invalid-media';
+    }
+    this.discardPrepared();
+    const key = playback.url;
+    if (body) {
+      const timer = setTimeout(() => this.discardPrepared(), 2000);
+      timer.unref();
+      this.prepared = { key, ...body, timer };
+    }
+    const take = body && tail?.bind(body.incoming);
+    if (take && tail) {
+      const timer = setTimeout(() => this.discardSuffix(), 2000);
+      timer.unref();
+      this.suffix = { key, tail, take, timer };
+    } else tail?.cancel();
+    return new URL(key);
   }
 
   revokePlugin(id: string): void {
@@ -166,6 +202,12 @@ export class RemoteAudio {
     let incoming: IncomingMessage | undefined;
     try {
       const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
+      signal.throwIfAborted();
+      if (range && range !== 'bytes=0-' && this.suffix?.key === 'app://player/stream/' + token) {
+        const reply = this.suffix.take(range);
+        this.discardSuffix();
+        if (reply) return reply;
+      }
       const start = this.prepared;
       let prefix: Buffer[] | undefined;
       if (start?.key === 'app://player/stream/' + token) {
