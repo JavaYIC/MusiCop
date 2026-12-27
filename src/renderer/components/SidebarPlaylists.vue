@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick } from 'vue';
 import type { LocalPlaylist, Playlist } from '../../shared/contracts.js';
 import { t } from '../i18n.js';
 type SidebarPlaylist = LocalPlaylist | Playlist;
@@ -34,7 +35,13 @@ function reorder(event: KeyboardEvent, index: number): void {
   event.preventDefault();
   const step = event.key === 'ArrowUp' ? -1 : 1;
   if (!props.items[index + step]) return;
+  const button = event.currentTarget as HTMLButtonElement;
   emit('move', props.items[index].id, props.items[step > 0 ? index + 2 : index - 1]?.id ?? '');
+  // Re-inserting a keyed button can move keyboard focus back to the document.
+  void nextTick(() => {
+    if (document.activeElement === document.body && button.isConnected) button.focus({ preventScroll: true });
+    if (document.activeElement === button) button.scrollIntoView({ block: 'nearest' });
+  });
 }
 </script>
 

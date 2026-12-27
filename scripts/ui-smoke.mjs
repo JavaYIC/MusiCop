@@ -275,13 +275,16 @@ try {
   await name.press('Enter');
   const before = await local.allTextContents();
   const counts = () => local.evaluateAll(items => items.map(item => item.dataset.count));
+  const focused = item => item.evaluate(el => document.activeElement === el);
   assert.deepEqual(await counts(), ['1', '0']);
   await local.first().press('Alt+ArrowDown');
   assert.deepEqual(await local.allTextContents(), before.toReversed());
   assert.deepEqual(await counts(), ['0', '1']);
-  await local.last().press('Alt+ArrowUp');
+  assert.ok(await focused(local.last()));
+  await key('Alt+ArrowUp');
   assert.deepEqual(await local.allTextContents(), before);
   assert.deepEqual(await counts(), ['1', '0']);
+  assert.ok(await focused(local.first()), 'Focus stays on the moved playlist across consecutive shortcuts');
   await page.locator('#sidebar-local-playlists').getByText('本机歌单').click();
   const decide = async accept => {
     await click('#action-body .action-danger');
