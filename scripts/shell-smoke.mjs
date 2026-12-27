@@ -75,6 +75,9 @@ try {
         'previous-track', 'play-toggle', 'next-track', 'desktop-lyrics-toggle', 'current-time',
         'duration', 'mute', 'refresh-stream', 'download-track', 'show-queue']
         .map(id => bounds('#' + id)).filter(b => b.width > 0);
+      const icons = [...document.querySelectorAll('.sidebar .nav-icon, #new-playlist')]
+        .map(icon => getComputedStyle(icon, '::before'));
+      const active = $('.sidebar [aria-current="page"]');
       return {
         middle, ordered: controls.every((b, i) => !i || b.x + 1 >= controls[i - 1].right),
         seekTop: bounds('#seek').y + bounds('#seek').height / 2 - bounds('.player').y,
@@ -82,16 +85,30 @@ try {
         width: innerWidth, spread: Math.max(...centers) - Math.min(...centers), y: centers[0],
         brandMatches: getComputedStyle($('.brand-name')).color === color('#play-toggle'),
         sideMatches: color('.sidebar') === color('.app-shell'),
-        active: color('.nav-button.active'), sidebar: color('.sidebar'),
-        navTop: $('.nav-button.active').getBoundingClientRect().top,
+        activeMatches: getComputedStyle(active).backgroundColor === color('#play-toggle') &&
+          getComputedStyle(active).color === getComputedStyle($('#play-toggle')).color,
+        icons: icons.every(icon => icon.maskImage !== 'none') && new Set(icons.map(icon => icon.maskImage)).size,
+        iconSize: getComputedStyle($('#nav-search .nav-icon'), '::before').width,
+        addSize: bounds('#new-playlist').width,
+        radius: getComputedStyle(active).borderRadius,
+        inset: bounds('#nav-search').left - bounds('.sidebar').left,
+        navTop: bounds('#nav-search').top,
+        rowHeight: bounds('#nav-search').height,
       };
     });
     assert.ok(layout.spread <= 1 && layout.brandMatches && layout.sideMatches, JSON.stringify(layout));
+    assert.ok(layout.activeMatches, JSON.stringify(layout));
+    assert.equal(layout.icons, 6);
+    assert.equal(layout.iconSize, '21px');
+    assert.equal(layout.addSize, 26);
+    assert.equal(layout.radius, '8px');
+    assert.equal(layout.inset, width <= 960 ? 8 : 13);
+    assert.equal(layout.rowHeight, 40);
     assert.ok(layout.ordered && Math.abs(layout.seekTop) < 4, JSON.stringify(layout));
     assert.ok(Math.abs(layout.middle[2] - width / 2) < 1);
     assert.equal(layout.timeline, width > 1000);
     if (width === 1039) {
-      assert.equal(layout.navTop, 78);
+      assert.equal(layout.navTop, 72);
       assert.equal(layout.y, 32);
       console.log('Title and sidebar:', JSON.stringify(layout));
     }

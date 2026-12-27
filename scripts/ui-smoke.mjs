@@ -255,11 +255,16 @@ try {
   await name.fill('本机歌单');
   await name.press('Enter');
   assert.equal(await content('#playlist-title'), '本机歌单');
+  const local = page.locator('#sidebar-local-playlists button');
+  assert.equal(await local.getAttribute('data-count'), '0');
   for (let i = 0; i < 2; i++) {
     await click('#main-add-playlist');
     await page.locator('#action-body').getByText('本机歌单', { exact: true }).click();
   }
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 1);
+  assert.equal(await local.getAttribute('data-count'), '1');
+  assert.equal(await local.evaluate(el => getComputedStyle(el, '::after').content), '"1"');
+  assert.match(await local.getAttribute('aria-description'), /1 首/);
   await page.locator('#playlist-filter').fill('zzz');
   assert.ok(await page.locator('#play-playlist').isDisabled());
   await page.locator('#playlist-filter').fill('潮');
@@ -268,12 +273,15 @@ try {
   await click('#new-playlist');
   await name.fill('第二张');
   await name.press('Enter');
-  const local = page.locator('#sidebar-local-playlists button');
   const before = await local.allTextContents();
+  const counts = () => local.evaluateAll(items => items.map(item => item.dataset.count));
+  assert.deepEqual(await counts(), ['1', '0']);
   await local.first().press('Alt+ArrowDown');
   assert.deepEqual(await local.allTextContents(), before.toReversed());
+  assert.deepEqual(await counts(), ['0', '1']);
   await local.last().press('Alt+ArrowUp');
   assert.deepEqual(await local.allTextContents(), before);
+  assert.deepEqual(await counts(), ['1', '0']);
   await page.locator('#sidebar-local-playlists').getByText('本机歌单').click();
   const decide = async accept => {
     await click('#action-body .action-danger');
@@ -291,6 +299,7 @@ try {
   await decide(false);
   await decide(true);
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 0);
+  assert.deepEqual(await counts(), ['0', '0']);
   await click('#playlist-pin');
   await decide(false);
   await decide(true);
@@ -313,10 +322,24 @@ try {
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 1);
   await click('#playlist-pin');
   assert.equal(await attr('#playlist-pin', 'aria-pressed'), 'true');
+  const pinned = page.locator('#sidebar-pinned-playlists button');
+  assert.equal(await pinned.getAttribute('data-count'), '211');
+  await resize(820, 560);
+  assert.ok(await pinned.evaluate(button => {
+    const name = button.lastElementChild;
+    const count = getComputedStyle(button, '::after');
+    const icon = button.querySelector('.nav-icon');
+    const localIcon = document.querySelector('#sidebar-local-playlists .nav-icon');
+    return count.content === '"211"' && count.color === getComputedStyle(button).color &&
+      getComputedStyle(icon, '::before').maskImage !== getComputedStyle(localIcon, '::before').maskImage &&
+      name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis' &&
+      button.scrollWidth <= button.clientWidth;
+  }), 'Long saved playlist keeps its bookmark and readable count on a narrow sidebar');
   await page.locator('#playlist-filter').fill('');
   for (const size of sizes) { await resize(...size); await inspect('list'); }
   await resize(1280, 800);
   await click('#playlist-pin');
+  assert.equal(await pinned.count(), 0);
   await click('#playlist-back');
   await page.locator('#playlist-catalog').waitFor();
   console.log('Playlist create, validation, rename, add, deduplication, reorder, remove, delete, history and 211-row paging passed');

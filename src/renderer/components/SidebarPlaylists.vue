@@ -1,11 +1,22 @@
 <script setup lang="ts">
+import type { LocalPlaylist, Playlist } from '../../shared/contracts.js';
 import { t } from '../i18n.js';
+type SidebarPlaylist = LocalPlaylist | Playlist;
+
 const props = defineProps<{
-  items: readonly { id: string; name: string }[];
+  items: readonly SidebarPlaylist[];
   activeId?: string;
   kind: 'lists' | 'pinned';
 }>();
 const emit = defineEmits<{ select: [id: string]; move: [id: string, before: string] }>();
+
+function trackCount(item: SidebarPlaylist): number {
+  return 'entries' in item ? item.entries.length : item.trackCount;
+}
+
+function description(count: number): string {
+  return t(count === 1 ? 'app.oneTrack' : 'app.trackCount', { count }) + ' · ' + t('app.reorderPlaylist');
+}
 
 function dragType(): string { return 'text/musicop-' + props.kind; }
 
@@ -35,8 +46,9 @@ function reorder(event: KeyboardEvent, index: number): void {
     class="nav-button sidebar-list-button"
     :class="{ active: item.id === activeId }"
     :title="item.name"
+    :data-count="trackCount(item)"
     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-    :aria-description="t('app.reorderPlaylist')"
+    :aria-description="description(trackCount(item))"
     @keydown="reorder($event, index)"
     :aria-label="item.name"
     :aria-current="item.id === activeId ? 'page' : undefined"

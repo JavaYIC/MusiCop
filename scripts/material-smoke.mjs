@@ -137,11 +137,16 @@ async function verifyPreviews() {
       const shell = getComputedStyle(document.querySelector('.app-shell'));
       const sidebar = getComputedStyle(document.querySelector('.sidebar'));
       const play = getComputedStyle(document.querySelector('#play-toggle'));
+      const active = document.querySelector('.sidebar [aria-current="page"]');
+      const row = getComputedStyle(active);
       const previewStyle = getComputedStyle(preview);
       if (button.getAttribute('aria-pressed') !== 'true' || document.documentElement.dataset.scheme !== id ||
           shell.backgroundColor !== previewStyle.backgroundColor ||
           sidebar.backgroundColor !== previewStyle.backgroundColor ||
           sidebar.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-side')).backgroundColor ||
+          row.backgroundColor !== play.backgroundColor || row.color !== play.color ||
+          getComputedStyle(active.querySelector('.nav-icon'), '::before').backgroundColor !== row.color ||
+          getComputedStyle(preview.querySelector('.my-mini-side'), '::after').backgroundColor !== row.backgroundColor ||
           getComputedStyle(document.querySelector('.brand-name')).color !== play.backgroundColor ||
           getComputedStyle(document.querySelector('.brand-mark circle')).fill !== play.backgroundColor ||
           getComputedStyle(document.querySelector('.brand-mark path')).fill !== play.color ||

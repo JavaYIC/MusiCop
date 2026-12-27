@@ -30,38 +30,133 @@
     .window-controls button { width: 42px; }
   }
 
-  &[data-skin="material"] {
-    .sidebar {
-      --rail-inset: 12px;
-      padding-block-start: 14px;
-      padding-inline: var(--rail-inset) 16px;
-      border-inline-end: 0;
-      background-color: var(--my-background);
+  &[data-skin="material"]:not(.my-capsule) .sidebar {
+    border-inline-end: 0;
+    background-color: var(--my-background);
+  }
+  &[data-skin="material"].my-transparent .sidebar {
+    background-color: color-mix(in srgb, var(--my-background) 64%, transparent);
+  }
+
+  /* Keep the filled icons and counts local to the desktop rail. The playlist
+     catalog, mobile navigation and player share some of the same controls. */
+  .sidebar {
+    --rail-ink: color-mix(in srgb, var(--text) 84%, var(--muted));
+    --rail-hover: color-mix(in srgb, var(--text) 6%, transparent);
+    --rail-gap: 12px;
+    padding: 8px 13px 12px;
+    font-family: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    scrollbar-width: thin;
+
+    :is(.nav, .nav-group, .sidebar-playlists) { gap: 0; }
+    .nav-group { position: relative; margin-top: 17px; }
+    .nav-group::before {
+      content: "";
+      position: absolute;
+      inset: -7px 10px auto;
+      height: 1px;
+      background: color-mix(in srgb, var(--text) 11%, transparent);
+      pointer-events: none;
     }
-    .sidebar :is(.nav-button, .sidebar-playlists button) {
-      color: var(--my-secondary);
+    .nav-label {
+      display: flex;
+      align-items: center;
+      height: 28px;
+      margin: 0;
+      padding-inline: 11px 6px;
+      font-weight: 610;
+      line-height: 18px;
+      letter-spacing: .04em;
     }
-    .sidebar :is(.nav-button, .sidebar-playlists button):hover:not(.active, [aria-current="page"]) {
-      background-color: color-mix(in srgb, var(--my-secondary) 5%, transparent);
+    .nav-group-heading { padding-inline-end: 6px; }
+    .nav-group > :is(.nav-label, .nav-group-heading) { margin-bottom: 2px; }
+    #new-playlist {
+      --glyph: url("./sidebar-icons/plus-bold.svg?inline");
+      --icon-size: 15px;
+      width: 26px;
+      height: 26px;
+      min-width: 0;
+      min-height: 0;
+      padding: 0;
+      border-radius: 7px;
+      color: var(--muted);
     }
-    .sidebar :is(.active, [aria-current="page"]) {
-      background-color: color-mix(in srgb, var(--my-primary) 12%, transparent);
-      font-weight: 700;
+    #new-playlist:hover { color: var(--accent); background: var(--rail-hover); }
+
+    .nav-button {
+      gap: var(--rail-gap);
+      border-radius: 8px;
+      color: var(--rail-ink);
+      font-size: 14px;
+      font-weight: 510;
+      letter-spacing: .01em;
     }
-    &:not(.my-classicLayout, .my-capsule) .sidebar :is(.active, [aria-current="page"]) {
-      margin-inline-start: calc(-1 * var(--rail-inset));
-      width: calc(100% + var(--rail-inset));
-      padding-inline-start: calc(11px + var(--rail-inset));
-      border-radius: 0 20px 20px 0;
+    .nav-button:hover { background: var(--rail-hover); color: var(--text); }
+    .nav-icon {
+      --icon-size: 21px;
+      flex-basis: 21px;
+      width: 21px;
+      height: 21px;
+      color: color-mix(in srgb, var(--rail-ink) 88%, var(--muted));
     }
-    &.my-transparent .sidebar {
-      background-color: color-mix(in srgb, var(--my-background) 64%, transparent);
+    #nav-search .nav-icon { --glyph: url("./sidebar-icons/house-simple-fill.svg?inline"); }
+    #nav-recent .nav-icon { --glyph: url("./sidebar-icons/clock-fill.svg?inline"); }
+    #nav-plugins .nav-icon { --glyph: url("./sidebar-icons/puzzle-piece-fill.svg?inline"); }
+    #nav-collection .nav-icon { --glyph: url("./sidebar-icons/heart-straight-fill.svg?inline"); }
+    #nav-playlists .nav-icon { --glyph: url("./sidebar-icons/squares-four-fill.svg?inline"); }
+    #sidebar-local-playlists .nav-icon { --glyph: url("./sidebar-icons/vinyl-record-fill.svg?inline"); }
+    #sidebar-pinned-playlists .nav-icon { --glyph: url("./sidebar-icons/bookmark-simple-fill.svg?inline"); }
+
+    .sidebar-list-button { font-weight: 455; }
+    .sidebar-list-button .nav-icon { --icon-size: 20px; color: var(--muted); }
+    .sidebar-list-button > span:last-child { flex: 1; }
+    .sidebar-list-button::after {
+      content: attr(data-count);
+      flex: none;
+      margin-inline-start: calc(5px - var(--rail-gap));
+      color: var(--muted);
+      font: 500 12px/16px "Segoe UI", sans-serif;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: normal;
+    }
+    .nav-button:is(.active, [aria-current="page"]) {
+      background: var(--my-primary, var(--accent));
+      color: var(--my-on-primary, var(--accent-text));
+      font-weight: 670;
+
+      .nav-icon, &::after { color: inherit; }
+      &:focus-visible { outline-color: currentColor; outline-offset: -4px; }
     }
     @media (max-width: 960px) {
-      .sidebar { --rail-inset: 8px; padding-inline-end: 8px; }
+      --rail-gap: 8px;
+      padding-inline: 8px;
+      .nav-button { padding-inline: 9px; font-size: 13.5px; }
+      .sidebar-list-button::after { font-size: 11px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .nav-icon { transition: transform 150ms ease; }
+      .nav-button:hover .nav-icon { transform: translateY(-1px); }
+    }
+    @media (forced-colors: active) {
+      .nav-button:is(.active, [aria-current="page"]) {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+        .nav-icon::before { color: HighlightText; }
+      }
     }
   }
+  &.my-capsule .sidebar { padding-inline: 9px; }
+  &.my-capsule .sidebar .nav-button { border-radius: 20px; }
 }
 
 /* The rail in a theme thumbnail uses the same role as the live sidebar. */
 :root:not([data-platform="ios"]) .my-mini-side { background-color: var(--tile-bg); }
+:root:not([data-platform="ios"]) .my-mini-side::after {
+  content: "";
+  position: absolute;
+  inset: 8px 4px auto;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--tile-primary);
+}

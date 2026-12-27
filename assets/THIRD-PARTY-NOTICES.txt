@@ -3,10 +3,13 @@ MusiCop visual resources
 Tabler Icons
 Copyright (c) 2020-2026 Paweł Kuna
 
+Phosphor Icons (sidebar, @phosphor-icons/core 2.1.1)
+Copyright (c) 2023 Phosphor Icons
+
 Radix Colors
 Copyright (c) 2021 Radix
 
-Both are distributed under the MIT License.
+All are distributed under the MIT License.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
