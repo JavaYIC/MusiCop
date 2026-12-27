@@ -109,24 +109,29 @@ async function checkStudyRail(page) {
     const book = getComputedStyle(buttons[0], '::before');
     return {
       size: [rail.width, rail.height],
+      positioned: Math.abs(rail.top + rail.height / 2 - innerHeight * .55) < 1,
       iconOnly: !buttons[0].textContent && book.maskImage !== 'none' &&
-        book.width === '16px' && book.height === '16px' && buttons[0].title === '学习模式' &&
+        book.width === '15px' && book.height === '15px' && buttons[0].title === '学习模式' &&
         buttons[0].getAttribute('aria-label') === '学习模式',
       compact: buttons.every(button => {
         const style = getComputedStyle(button);
-        return style.backgroundClip === 'padding-box' && button.clientWidth === 32 && button.clientHeight === 32;
+        // Chromium snaps the transparent border to device pixels under fractional scaling.
+        return style.backgroundClip === 'padding-box' && button.clientWidth === button.clientHeight &&
+          Math.abs(button.clientWidth - 30) <= 1;
       }),
       clear: panel.right <= rail.left && rail.right <= innerWidth &&
         document.querySelector('#now-settings').getBoundingClientRect().bottom < rail.top &&
         rail.bottom < document.querySelector('.player').getBoundingClientRect().top,
-      aligned: rects.every((r, i) => r.width >= 38 && r.height >= 38 &&
+      aligned: rects.every((r, i) => r.width === 34 && r.height === 34 &&
         Math.abs(r.left + r.width / 2 - rail.left - rail.width / 2) < 1 &&
         (!i || rects[i - 1].bottom <= r.top) &&
         document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === buttons[i]),
       labelled: buttons.every(button => button.title && button.getAttribute('aria-label')),
     };
   });
-  assert.deepEqual(layout, { size: [46, 168], iconOnly: true, compact: true, clear: true, aligned: true, labelled: true });
+  assert.deepEqual(layout, {
+    size: [40, 148], positioned: true, iconOnly: true, compact: true, clear: true, aligned: true, labelled: true,
+  });
   const translation = page.locator('#lyrics-scroll .active .lyric-translation');
   const toggle = id => page.locator('#' + id).click();
   await toggle('lyric-translation-toggle');
@@ -137,14 +142,14 @@ async function checkStudyRail(page) {
   assert.ok(await page.locator('#study-glosses').isHidden());
   assert.ok(await page.locator('#study-readings').isHidden());
   assert.ok(await page.locator('#lyric-pronunciation-toggle').isVisible());
-  assert.equal(await page.locator('.study-rail').evaluate(el => el.offsetHeight), 130);
+  assert.equal(await page.locator('.study-rail').evaluate(el => el.offsetHeight), 114);
   assert.ok(await translation.isHidden());
   await toggle('lyric-translation-toggle');
   assert.ok(await translation.isVisible());
   await page.locator('#study-toggle').press('Space');
   await page.locator('#lyrics-scroll .active .study-reading').first().waitFor();
   assert.equal(await page.locator('#study-toggle').getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.locator('.study-rail').evaluate(el => el.offsetHeight), 168);
+  assert.equal(await page.locator('.study-rail').evaluate(el => el.offsetHeight), 148);
   assert.equal(await page.locator('#study-glosses').getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('#lyrics-scroll .active .study-gloss').count(), 0);
   await toggle('study-glosses');
