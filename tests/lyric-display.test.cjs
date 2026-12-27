@@ -64,6 +64,18 @@ test('timed lines use the previous display cue when consecutive LRC stamps arriv
   assert.deepEqual(displayCueTimes([cue(2.2, 1000, 800), cue(2.6, 1900, 150)], true), [1, 1.9]);
 });
 
+test('an empty LRC cue waits for a sounding final character without moving the next line', () => {
+  const gap = { text: '', time: 248.82, words: [] };
+  const lines = [cue(248.79, 248790, 120), gap, cue(251.14, 251140, 770)];
+  const times = displayCueTimes(lines, true);
+  assert.deepEqual(times, [248.79, 248.91, 251.14]);
+  assert.equal(activeCue(times, 248.85), 0);
+  assert.equal(activeCue(times, 248.91), 1);
+  assert.equal(displayCueTimes(lines, false)[1], 248.82);
+  assert.equal(displayCueTimes([lines[0], gap, cue(248.88, 248880, 100)], true)[1], 248.82);
+  assert.equal(displayCueTimes([lines[0], { ...gap, text: 'plain' }], true)[1], 248.82);
+});
+
 test('explicit gaps and untimed lines keep their boundaries even with inconsistent word times', () => {
   const lines = [cue(0, 0, 9000), cue(2, 5500, 400), { text: '', time: 3, words: [] },
     { text: 'next', time: 4, words: [] }, cue(5, 4200, 300), cue(6, 4000, 600)];

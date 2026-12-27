@@ -91,11 +91,19 @@ export function displayCueTimes(lines: readonly WordLine[], timed: boolean): num
     times.push(first < line.time && first > previous ? first : line.time);
   }
   for (let i = 1; i < lines.length; i++) {
-    const first = lines[i].words[0]?.startTime / 1000;
-    if (!(first > times[i]) || !lines[i - 1].words.length) continue;
+    const previous = lines[i - 1].words;
+    const tail = previous.at(-1);
+    if (!tail) continue;
+    // A blank LRC cue can land inside the final sung character. Finish that
+    // character before showing the gap, without moving a later lyric or
+    // reviving a note that hasn't even begun at the gap boundary.
+    const gap = !lines[i].text.trim() && !lines[i].words.length && tail.startTime / 1000 <= times[i];
+    const first = gap ? Infinity : lines[i].words[0]?.startTime / 1000;
+    if (!(first > times[i])) continue;
     // Don't erase a sung ending just because the next line's LRC cue
     // anticipates its YRC. An overlapping new vocal still takes priority.
-    const end = lines[i - 1].words.reduce((max, w) => Math.max(max, w.startTime + w.duration), 0) / 1000;
+    const end = gap ? (tail.startTime + tail.duration) / 1000
+      : previous.reduce((max, w) => Math.max(max, w.startTime + w.duration), 0) / 1000;
     const change = Math.min(first, end);
     if (change > times[i] && change < (times[i + 1] ?? Infinity)) times[i] = change;
   }
