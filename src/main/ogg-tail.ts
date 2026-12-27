@@ -44,10 +44,11 @@ async function readSuffix(url: URL, signal: AbortSignal, maxBytes: number): Prom
 }
 
 // A suffix is never playable by itself. Only a successful ordinary probe of
-// the same entity may claim it. A miss, different range or slow read falls
-// back to the normal pinned request without waiting for this operation.
+// the same entity may claim it. An exact tail read gets a brief opportunity
+// to finish; ordinary seeks never wait for an unrelated speculative read.
 export class OggTail {
   private readonly scope = new AbortController();
+  private readonly ready: Promise<void>;
   private data?: Suffix;
 
   static start(url: URL, maxBytes: number): OggTail | undefined {
@@ -57,7 +58,7 @@ export class OggTail {
 
   private constructor(readonly url: URL, maxBytes: number) {
     const signal = AbortSignal.any([this.scope.signal, AbortSignal.timeout(2000)]);
-    void readSuffix(url, signal, maxBytes).then(data => {
+    this.ready = readSuffix(url, signal, maxBytes).then(data => {
       if (!signal.aborted) this.data = data;
     }, () => { /* Optional acceleration never overrides the original stream. */ });
   }
@@ -67,17 +68,25 @@ export class OggTail {
     this.data = undefined;
   }
 
-  bind(head: IncomingMessage): ((range: string) => Response | undefined) | undefined {
+  bind(head: IncomingMessage): ((range: string) => Promise<Response | undefined>) | undefined {
     const etag = strongTag(head);
     const type = audioContentType(head, this.url);
     const total = Number(head.statusCode === 200 ? head.headers['content-length'] :
       /^bytes 0-\d+\/(\d+)$/.exec(head.headers['content-range'] ?? '')?.[1]);
     if (!etag || !type || !Number.isSafeInteger(total) || total <= capacity || head.headers['content-encoding']) return;
-    return range => {
-      const data = this.data;
+    return async range => {
       const offset = Number(/^bytes=(\d+)-$/.exec(range)?.[1]);
-      if (!data || data.etag !== etag || data.type !== type || data.total !== total ||
-          !Number.isSafeInteger(offset) || offset < total - capacity || offset >= total) return;
+      if (!Number.isSafeInteger(offset) || offset < total - capacity || offset >= total) return;
+      if (!this.data && !this.scope.signal.aborted) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([this.ready, new Promise<void>(resolve => { timer = setTimeout(resolve, 48); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const data = this.data;
+      if (!data || data.etag !== etag || data.type !== type || data.total !== total) return;
       this.data = undefined;
       return new Response(Uint8Array.from(data.bytes.subarray(offset - (total - capacity))), {
         status: 206,

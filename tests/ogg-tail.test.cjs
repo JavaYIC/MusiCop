@@ -27,6 +27,7 @@ async function fixture(t, options = {}) {
     assert.equal(media, true);
     calls.push(range);
     if (range === 'bytes=-98304') {
+      if (options.pending) await options.pending.promise;
       if (options.hang) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('abort'))));
       const suffix = stream(size - suffixSize, options.headers);
       if (options.invalid) suffix.statusCode = 200;
@@ -53,6 +54,15 @@ test('Ogg duration read uses a bounded, single-use slice of the matching file', 
   assert.deepEqual(calls.sort(), ['bytes=-98304', 'bytes=0-']);
   await (await get(start)).arrayBuffer();
   assert.equal(calls.length, 3);
+});
+
+test('an in-flight matching suffix can finish without duplicating the HTTP read', async t => {
+  const pending = Promise.withResolvers();
+  const { get, calls } = await fixture(t, { pending });
+  const reading = get(start);
+  pending.resolve();
+  assert.deepEqual(Buffer.from(await (await reading).arrayBuffer()), data.subarray(start));
+  assert.equal(calls.length, 2);
 });
 
 for (const [what, options] of Object.entries({

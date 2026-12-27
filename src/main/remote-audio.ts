@@ -76,7 +76,7 @@ export class RemoteAudio {
     key: string; incoming: IncomingMessage; prefix: Buffer[]; timer: ReturnType<typeof setTimeout>;
   };
   private suffix?: {
-    key: string; tail: OggTail; take(range: string): Response | undefined; timer: ReturnType<typeof setTimeout>;
+    key: string; tail: OggTail; take(range: string): Promise<Response | undefined>; timer: ReturnType<typeof setTimeout>;
   };
 
   get activeDownload() { return this.transfer; }
@@ -204,9 +204,16 @@ export class RemoteAudio {
       const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
       signal.throwIfAborted();
       if (range && range !== 'bytes=0-' && this.suffix?.key === 'app://player/stream/' + token) {
-        const reply = this.suffix.take(range);
-        this.discardSuffix();
-        if (reply) return reply;
+        const suffix = this.suffix;
+        this.suffix = undefined;
+        clearTimeout(suffix.timer);
+        try {
+          const reply = await suffix.take(range);
+          signal.throwIfAborted();
+          if (reply) return reply;
+        } finally {
+          suffix.tail.cancel();
+        }
       }
       const start = this.prepared;
       let prefix: Buffer[] | undefined;
