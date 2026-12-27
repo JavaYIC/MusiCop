@@ -1,6 +1,32 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { latinLine, displayPunctuation, longNote, activeCue, cueRange } = require('../.test-build/shared/lyric-display.js');
+const { latinLine, displayPunctuation, longNote, activeCue, cueRange, displayCueTimes } = require('../.test-build/shared/lyric-display.js');
+
+function cue(time, startTime, duration) {
+  return { text: '声', time, words: [{ text: '声', startTime, duration }] };
+}
+
+test('an early LRC change keeps the previous vocal alive until the next word or the end', () => {
+  const lines = [cue(.6, 400, 620), cue(.84, 1020, 620), cue(1.5, 1790, 500), cue(2, 2100, 470)];
+  const times = displayCueTimes(lines, true);
+  assert.deepEqual(times, [.4, 1.02, 1.64, 2.1]);
+  assert.equal(activeCue(times, 1.01), 0);
+  assert.equal(activeCue(times, 1.02), 1);
+  assert.deepEqual(cueRange(times, 1, .1), { start: 1.02 - .1, end: 1.64 - .1 });
+  assert.deepEqual(displayCueTimes(lines, false), [.6, .84, 1.5, 2]);
+  assert.deepEqual(lines.map(x => x.time), [.6, .84, 1.5, 2]);
+});
+
+test('timed lines use the previous display cue when consecutive LRC stamps arrive late', () => {
+  assert.deepEqual(displayCueTimes([cue(2.2, 1000, 800), cue(2.6, 1900, 150)], true), [1, 1.9]);
+});
+
+test('explicit gaps and untimed lines keep their boundaries even with inconsistent word times', () => {
+  const lines = [cue(0, 0, 9000), cue(2, 5500, 400), { text: '', time: 3, words: [] },
+    { text: 'next', time: 4, words: [] }, cue(5, 4200, 300), cue(6, 4000, 600)];
+  assert.deepEqual(displayCueTimes(lines, true), [0, 2, 3, 4, 4.2, 6]);
+  assert.deepEqual(displayCueTimes([], true), []);
+});
 
 test('global offset and line seeking are inverse for early and late cues', () => {
   const times = [0, 1, 15.25, 19.75, 30];

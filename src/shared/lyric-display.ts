@@ -1,4 +1,4 @@
-import type { TimedWord } from './timed-lyrics.js';
+import type { TimedWord, WordLine } from './timed-lyrics.js';
 
 // Keep the source strings and word boundaries intact for matching and study annotations.
 const ascii: Record<string, string> = {
@@ -17,6 +17,28 @@ export function longNote(word: TimedWord, next?: TimedWord): boolean {
   if (word.duration < 800 || !word.text.trim()) return false;
   return !next || /\s$/.test(word.text) || /^\s/.test(next.text) ||
     next.startTime - (word.startTime + word.duration) >= 250;
+}
+
+// A line stamp can introduce a verse early or arrive after its first word.
+// Keep the source stamps for translation. Only the display clock moves.
+export function displayCueTimes(lines: readonly WordLine[], timed: boolean): number[] {
+  if (!timed) return lines.map(line => line.time);
+  const times: number[] = [];
+  for (const line of lines) {
+    const first = line.words[0]?.startTime / 1000;
+    const previous = times.at(-1) ?? -1;
+    times.push(first < line.time && first > previous ? first : line.time);
+  }
+  for (let i = 1; i < lines.length; i++) {
+    const first = lines[i].words[0]?.startTime / 1000;
+    if (!(first > times[i]) || !lines[i - 1].words.length) continue;
+    // Don't erase a sung ending just because the next line's LRC cue
+    // anticipates its YRC. An overlapping new vocal still takes priority.
+    const end = lines[i - 1].words.reduce((max, w) => Math.max(max, w.startTime + w.duration), 0) / 1000;
+    const change = Math.min(first, end);
+    if (change > times[i] && change < (times[i + 1] ?? Infinity)) times[i] = change;
+  }
+  return times;
 }
 
 export function activeCue(times: readonly number[], time: number): number {

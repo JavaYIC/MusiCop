@@ -7,7 +7,7 @@ import { getLanguage, onLanguageChange, type MessageKey } from './i18n.js';
 
 import { alignLyrics, readLrc } from '../shared/lyrics.js';
 import type { GenerationInput } from '../shared/lyric-generation.js';
-import { activeCue, cueRange, displayPunctuation, latinLine } from '../shared/lyric-display.js';
+import { activeCue, cueRange, displayCueTimes, displayPunctuation, latinLine } from '../shared/lyric-display.js';
 import { stageDefaults, type StageSettings } from '../shared/refined.js';
 import { LyricMotion } from './refined/lyric-motion.js';
 import './refined/lyrics.css';
@@ -229,10 +229,7 @@ export class LyricsPanel {
       return;
     }
 
-    this.times = timed.map((line, i) => {
-      const first = line.words[0]?.startTime / 1000;
-      return this.settings.timedLyrics && first < line.time && first > (timed[i - 1]?.time ?? -1) ? first : line.time;
-    });
+    this.times = displayCueTimes(timed, this.settings.timedLyrics);
     this.repeatLine();
     this.active = -1;
     this.looping = -1;
