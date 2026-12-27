@@ -206,7 +206,11 @@ try {
   assert.equal(await page.locator('#audio').evaluate(a => a.paused), true);
   await click('#queue-results .row-remove');
   await page.locator('#queue-message').waitFor();
-  assert.equal(await attr('html', 'data-has-track'), 'false');
+  assert.equal(await attr('html', 'data-has-track'), 'true');
+  assert.equal(await content('#player-title'), '街角留灯');
+  assert.equal(await content('#now-title'), '街角留灯');
+  assert.ok(await page.locator('#play-toggle').isEnabled());
+  assert.ok(await page.locator('#audio').evaluate(audio => audio.paused && !audio.getAttribute('src')));
   await key('Escape');
   await click('#nav-collection');
   await inspect('collection');

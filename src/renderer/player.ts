@@ -4,9 +4,9 @@ import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, tr
 import { LyricsPanel } from './lyrics.js';
 import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
+import { demoSongs } from '../shared/demo.js';
 
-// Queue provenance stays in memory. The same track can also occur in a local
-// list or search result and must remain there after sign-out.
+// Only the current selection needs provenance on restart, never a private queue.
 interface QueueEntry extends LibraryEntry {
   fromAccount: boolean;
 }
@@ -39,6 +39,8 @@ export class Player {
     (range) => { this.lyricLoop = range; },
   );
   private entries: QueueEntry[] = [];
+  // Removing the final row empties the queue without blanking the player.
+  private standby: QueueEntry = { song: demoSongs[0], fromAccount: false, addedAt: 0 };
   private index = -1;
   private generation = 0;
   private loginVersion = 0;
@@ -177,7 +179,9 @@ export class Player {
   }
 
   get queue(): readonly LibraryEntry[] { return this.entries; }
-  get current(): Song | undefined { return this.entries[this.index]?.song; }
+  private get selected(): QueueEntry { return this.entries[this.index] ?? this.standby; }
+  get current(): Song { return this.selected.song; }
+  get currentFromAccount(): boolean { return this.selected.fromAccount; }
   get currentIndex(): number { return this.index; }
   get elapsed(): number { return this.audio.currentTime || 0; }
   get isPlaying(): boolean { return !this.audio.paused && !this.audio.ended && this.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA; }
@@ -185,6 +189,14 @@ export class Player {
   lyricAt(offsetMs = 0) { return this.lyricsPanel.activeAt(this.elapsed - offsetMs / 1000); }
 
   centerLyrics(): void { this.lyricsPanel.centerActive(); }
+
+  restoreSelection(song?: Song, fromAccount = false): void {
+    const restored = song?.source === 'demo' ? demoSongs.find(item => item.id === song.id) : song;
+    this.entries = restored ? [{ song: restored, addedAt: 0, fromAccount }] : [];
+    this.index = this.entries.length ? 0 : -1;
+    this.showSelection(true);
+    this.queueChanged();
+  }
 
   playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
     if (!songs[index]) return;
@@ -201,22 +213,27 @@ export class Player {
 
   enqueue(song: Song, fromAccount = false): void {
     this.entries.push({ song, addedAt: 0, fromAccount });
+    if (this.index < 0) {
+      this.index = 0;
+      this.showSelection(false);
+    }
     this.queueChanged();
     this.syncControls();
     this.notify(t('player.addedToQueue', { title: song.title }));
   }
 
   signOut(): void {
-    const current = this.entries[this.index];
-    if (current?.song.source === 'netease') this.showPlaybackBlock();
+    const current = this.selected;
+    if (current.song.source === 'netease') this.showPlaybackBlock();
     const remaining = this.entries.filter(entry => !entry.fromAccount);
-    if (remaining.length === this.entries.length) return;
+    if (remaining.length === this.entries.length && !current.fromAccount) return;
     this.entries = remaining;
-    if (current?.fromAccount) {
+    if (current.fromAccount) {
       // Stop a private track, including any in-flight stream or lyric request.
       // Do not start a different track on sign-out.
+      this.standby = { song: demoSongs[0], fromAccount: false, addedAt: 0 };
       this.reset();
-    } else if (current) {
+    } else {
       this.index = this.entries.indexOf(current);
       this.trackChanged(true);
     }
@@ -226,12 +243,15 @@ export class Player {
 
   removeAt(index: number): void {
     if (!this.entries[index]) return;
-    this.entries.splice(index, 1);
+    const [removed] = this.entries.splice(index, 1);
     if (index === this.index) {
       if (this.entries.length) {
         const next = Math.min(index, this.entries.length - 1);
         void this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
-      } else this.reset();
+      } else {
+        this.standby = removed;
+        this.reset();
+      }
     } else if (index < this.index) {
       this.index--;
       this.trackChanged(true);
@@ -241,7 +261,7 @@ export class Player {
   }
 
   private reset(): void {
-    this.index = -1;
+    this.index = this.entries.length ? 0 : -1;
     this.generation++;
     this.finishLoading();
     this.pending = this.desiredPlaying = false;
@@ -250,14 +270,33 @@ export class Player {
     this.audio.load();
     this.showMedia();
     this.showPlaybackBlock();
+    this.showSelection(false);
+  }
+
+  private showSelection(restoring: boolean): void {
     this.lyricsPanel.showStatus('ui.lyricsOnPlay');
-    localize(get('now-title'), 'ui.chooseTrack');
-    localize(get('player-title'), 'ui.notPlaying');
-    clearLocalization(get('now-album'));
-    for (const id of ['now-artist', 'now-album', 'player-artist']) get(id).textContent = '';
-    for (const id of ['now-cover', 'player-cover']) setImage(get<HTMLImageElement>(id));
+    this.renderTrack(this.current, restoring);
+  }
+
+  private renderTrack(song: Song, keepHistory: boolean): void {
+    const title = get('now-title');
+    const playerTitle = get('player-title');
+    clearLocalization(title);
+    clearLocalization(playerTitle);
+    title.textContent = song.title;
+    get('now-artist').textContent = song.artist;
+    if (song.source === 'demo') localize(get('now-album'), 'app.demoTracks');
+    else {
+      clearLocalization(get('now-album'));
+      get('now-album').textContent = song.album;
+    }
+    playerTitle.textContent = song.title;
+    get('player-artist').textContent = song.artist;
+    setImage(get<HTMLImageElement>('now-cover'), coverFor(song));
+    setImage(get<HTMLImageElement>('player-cover'), coverFor(song));
     this.syncTime();
-    this.trackChanged();
+    this.syncControls();
+    this.trackChanged(keepHistory);
   }
 
   select(index: number): void {
@@ -286,25 +325,8 @@ export class Player {
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
-    const title = get('now-title');
-    const playerTitle = get('player-title');
-    clearLocalization(title);
-    clearLocalization(playerTitle);
-    title.textContent = song.title;
-    get('now-artist').textContent = song.artist;
-    if (song.source === 'demo') localize(get('now-album'), 'app.demoTracks');
-    else {
-      clearLocalization(get('now-album'));
-      get('now-album').textContent = song.album;
-    }
-    playerTitle.textContent = song.title;
-    get('player-artist').textContent = song.artist;
-    setImage(get<HTMLImageElement>('now-cover'), coverFor(song));
-    setImage(get<HTMLImageElement>('player-cover'), coverFor(song));
     this.lyricsPanel.showStatus('lyrics.loading');
-    this.syncTime();
-    this.syncControls();
-    this.trackChanged();
+    this.renderTrack(song, false);
 
     void this.api.lyrics(song.source, song.id).then((lyrics) => {
       if (generation === this.generation) {
@@ -483,7 +505,7 @@ export class Player {
       return;
     }
     if (this.index === -1) {
-      this.select(0);
+      this.playFrom([this.current], 0, this.currentFromAccount);
       return;
     }
     if (!this.audio.getAttribute('src') || this.audio.error) {
@@ -560,7 +582,7 @@ export class Player {
   private syncControls(): void {
     const active = this.desiredPlaying || (!this.audio.paused && !this.audio.ended);
     const label = active ? 'ui.pause' : 'ui.play';
-    this.playButton.disabled = this.entries.length === 0;
+    this.playButton.disabled = false;
     this.playButton.dataset.playing = String(active);
     localizeAttribute(this.playButton, 'title', label);
     localizeAttribute(this.playButton, 'aria-label', label);

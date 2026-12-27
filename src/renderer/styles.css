@@ -430,9 +430,7 @@ audio { display: none; }
 .stage-song { min-width: 0; flex: none; }
 :root[data-presentation="library"][data-player-display="cover"] .stage-lyrics { display: none; }
 :root[data-presentation="library"][data-player-display="cover"] .artwork { width: min(100%, 300px, 40dvh); }
-:root[data-has-track="false"] #toggle-lyrics { visibility: hidden; }
-:root[data-has-track="false"] .lyrics-panel { border-top: 0; }
-:root[data-has-track="false"] .lyrics-message { padding-block: 0; font-size: 13px; }
+:root:not([data-has-track]) .app-shell { visibility: hidden; }
 :root[data-presentation="library"] .stage-song { max-height: 74%; overflow: auto; }
 :root[data-presentation="library"][data-player-display="cover"] .stage-song { max-height: 100%; }
 .now-heading { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-block-end: 10px; }

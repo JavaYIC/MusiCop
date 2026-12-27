@@ -11,6 +11,42 @@ const { parseUiState, normalizeUiState, libraryLimits } = require('../.test-buil
 const { demoSongs } = require('../.test-build/shared/demo.js');
 const defaults = normalizeUiState({});
 
+test('last selection survives restart independently of playback history and appearance', async t => {
+  const file = await profile(t);
+  const store = new UiStore(file);
+  const writes = [];
+  const library = new Library(store.read().library, state => writes.push(store.saveLibrary(state)), () => {}, assert.fail);
+  library.play(demoSongs[0]);
+  library.rememberSelection(demoSongs[1], false);
+  library.rememberSelection(demoSongs[2], false);
+  library.toggleLiked(demoSongs[1]);
+  await Promise.all([...writes, store.saveAppearance({ ...store.read().appearance, theme: 'dark' })]);
+  const saved = new UiStore(file).read();
+  assert.equal(saved.library.lastSelection.song.id, 'lantern');
+  assert.equal(saved.library.lastSelection.fromAccount, false);
+  assert.deepEqual(saved.library.recent.map(row => row.song.id), ['morning']);
+  assert.equal(saved.library.liked[0].song.id, 'shore');
+  assert.equal(saved.appearance.theme, 'dark');
+});
+
+test('invalid selection does not erase legacy history, and only safe metadata is restored', () => {
+  const recent = [{ song: demoSongs[0], addedAt: 1 }];
+  for (const lastSelection of [undefined, null, { song: { ...demoSongs[1], id: '../bad' } }]) {
+    const result = parseUiState(JSON.stringify({ library: { recent, lastSelection } }));
+    assert.equal(result.library.lastSelection, undefined);
+    assert.equal(result.library.recent[0].song.id, 'morning');
+  }
+  let stored;
+  const storage = { getItem: () => stored ?? null, setItem: (_, data) => { stored = data; } };
+  const song = { ...demoSongs[1], source: 'netease', id: '12345', cover: 'file:///not-art', stream: 'discard' };
+  new MobileUiState(storage).saveLibrary({ ...defaults.library, lastSelection: { song, fromAccount: true } });
+  const selected = new MobileUiState(storage).read().library.lastSelection;
+  assert.equal(selected.fromAccount, true);
+  assert.equal(selected.song.id, '12345');
+  assert.equal(selected.song.cover, undefined);
+  assert.ok(!stored.includes('discard'));
+});
+
 async function profile(t) {
   const folder = await mkdtemp(path.join(tmpdir(), 'musicop-data-test-'));
   t.after(() => rm(folder, { recursive: true, force: true }));

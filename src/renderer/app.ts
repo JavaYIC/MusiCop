@@ -327,12 +327,15 @@ function publishTimeline(): void {
 }
 
 function trackChanged(keepHistory = false): void {
-  if (!keepHistory) lastPlayed = '';
   const song = player.current;
+  if (!keepHistory) {
+    lastPlayed = '';
+    library.rememberSelection(song, player.currentFromAccount);
+  }
   appearances.setArtwork(coverFor(song));
   nowPage.onTrack(song);
-  root.dataset.hasTrack = String(Boolean(song));
-  playhead.value = { key: song ? songKey(song) : undefined, index: player.currentIndex };
+  root.dataset.hasTrack = 'true';
+  playhead.value = { key: songKey(song), index: player.currentIndex };
   updateFavorite();
   updateLocator();
   publishTimeline();
@@ -891,8 +894,11 @@ document.addEventListener('keydown', event => {
 });
 
 root.dataset.windowMode = 'normal';
-root.dataset.hasTrack = 'false';
 root.dataset.presentation = 'library';
+const savedSelection = library.value.lastSelection;
+// Older versions only saved listening history. Never expose an account selection
+// before session restoration, or replace a new selection made during login.
+player.restoreSelection(savedSelection?.fromAccount ? undefined : savedSelection?.song ?? library.value.recent[0]?.song);
 api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) => {
   lyricsVisible = visible;
   publishTimeline();
@@ -918,5 +924,9 @@ onLanguageChange(next => {
   publishTimeline();
 });
 await showHome(elapsedRoute);
-void login.initialize();
+void login.initialize().then(() => {
+  if (savedSelection?.fromAccount && login.connected && library.value.lastSelection === savedSelection) {
+    player.restoreSelection(savedSelection.song, true);
+  }
+});
 root.dataset.ready = 'true';

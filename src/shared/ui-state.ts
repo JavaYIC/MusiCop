@@ -143,7 +143,11 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
     unique.set(id, { id, name, entries: entries(list.entries, libraryLimits.tracks, mode) });
   }
   const queries = rows(data.searchHistory, libraryLimits.history, mode);
+  // An invalid optional selection must never make the rest of the library unreadable.
+  const selection = record(data.lastSelection);
+  const song = entries([selection], 1, 'normalize')[0]?.song;
   return {
+    ...(song ? { lastSelection: { song, fromAccount: selection.fromAccount === true } } : {}),
     liked: entries(data.liked, libraryLimits.tracks, mode),
     recent: entries(data.recent, libraryLimits.recent, mode),
     lists: [...unique.values()],

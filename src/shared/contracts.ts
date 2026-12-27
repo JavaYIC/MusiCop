@@ -102,6 +102,8 @@ export interface LocalPlaylist {
 }
 
 export interface UserLibrary {
+  /** Metadata only. Opening the app must not resolve a stream or play audio. */
+  lastSelection?: { song: Song; fromAccount: boolean };
   liked: LibraryEntry[];
   recent: LibraryEntry[];
   lists: LocalPlaylist[];

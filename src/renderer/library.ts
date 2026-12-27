@@ -33,6 +33,14 @@ export class Library {
     this.save({ recent: [this.entry(song), ...entries].slice(0, libraryLimits.recent) });
   }
 
+  rememberSelection(song: Song, fromAccount: boolean): void {
+    const previous = this.value.lastSelection;
+    if (previous?.song === song && previous.fromAccount === fromAccount) return;
+    // No history entry or list redraw until the audio actually starts.
+    this.value = { ...this.value, lastSelection: { song, fromAccount } };
+    this.persist(this.value);
+  }
+
   rememberSearch(query: string): void {
     if (this.value.searchHistory[0] === query) return;
     const normalized = query.toLowerCase();
