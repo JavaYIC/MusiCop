@@ -59,7 +59,6 @@ const plugins = [
 .sofa-panel { margin-top: 12px; font-size: 13px; }
 .sofa-panel summary { padding-block: 5px; cursor: pointer; }
 .sofa-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-#generate-words { font-size: 12px; color: inherit; }
 .lyric-switch:disabled { opacity: .45; cursor: default; }
 .lyric-switch {
   flex: none; padding: 0; width: 40px; height: 24px; border: 0; border-radius: 16px;

@@ -3,7 +3,7 @@ import type { LyricPreferences, RendererMusicApi } from '../shared/contracts.js'
 import type { GenerationAction, GenerationInput, GenerationStatus } from '../shared/lyric-generation.js';
 import type { LyricsPanel } from './lyrics.js';
 import { get } from './dom.js';
-import { localize, t, type MessageKey } from './i18n.js';
+import { t, type MessageKey } from './i18n.js';
 
 export type TaskCommand = 'engine' | 'library' | 'cancel' | 'manual';
 export type TaskView = GenerationStatus & { queued: number; choosing: boolean; canGenerate: boolean };
@@ -26,7 +26,6 @@ export function lyricJobs(
 ) {
   const view = shallowRef<TaskView>();
   const invoke = api.lyricGeneration;
-  const button = get<HTMLButtonElement>('generate-words');
   const queue: GenerationInput[] = [];
   let current: GenerationInput | undefined;
   let status: GenerationStatus = { configured: false, libraryConfigured: false, state: 'idle' };
@@ -39,10 +38,6 @@ export function lyricJobs(
 
   function render() {
     if (!invoke) return;
-    const busy = status.state === 'running';
-    button.hidden = !current;
-    button.disabled = busy || choosing;
-    localize(button, busy ? 'lyrics.activeTask' : 'lyrics.generate');
     view.value = { ...status, queued: queue.length, choosing, canGenerate: !!current };
   }
 
@@ -100,7 +95,6 @@ export function lyricJobs(
   }
 
   if (invoke) {
-    button.addEventListener('click', () => void command('manual'));
     let lastLookup: GenerationInput | undefined;
     panel.onGenerationInput = input => {
       current = input;

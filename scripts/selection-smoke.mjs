@@ -219,6 +219,15 @@ try {
   page = await open('Long fixture');
   await longTrack(page);
   await play(page, '#play-toggle');
+  // This non-demo track has timed lines but no words. Manual alignment belongs in SOFA only.
+  await page.locator('#show-now').click();
+  await page.locator('#lyrics-scroll .lyric-line.active').filter({ hasText: 'Long fixture' }).waitFor();
+  assert.equal(await page.locator('#generate-words, .stage-lyrics [data-i18n="lyrics.generate"]').count(), 0);
+  await page.locator('#close-now').click();
+  await page.locator('#nav-plugins').click();
+  await page.locator('#sofa-settings summary').click();
+  await page.locator('#sofa-run').waitFor();
+  assert.ok(await page.locator('#sofa-run').isEnabled());
   await seek(page, 137.4);
   await page.locator('#show-queue').click();
   await page.locator('#queue-results .row-remove').nth(1).click();
