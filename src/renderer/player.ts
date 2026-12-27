@@ -5,10 +5,13 @@ import { LyricsPanel } from './lyrics.js';
 import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
 import { demoSongs } from '../shared/demo.js';
+import type { PlaybackItem, PlaybackSelection } from '../shared/contracts.js';
 
-// Only the current selection needs provenance on restart, never a private queue.
-interface QueueEntry extends LibraryEntry {
-  fromAccount: boolean;
+interface QueueEntry extends LibraryEntry, PlaybackItem {}
+
+function restoreEntry(item: PlaybackItem): QueueEntry | undefined {
+  const song = item.song.source === 'demo' ? demoSongs.find(demo => demo.id === item.song.id) : item.song;
+  return song && { song, fromAccount: item.fromAccount, addedAt: 0 };
 }
 
 interface PlaybackBlock {
@@ -41,6 +44,7 @@ export class Player {
   private entries: QueueEntry[] = [];
   // Removing the final row empties the queue without blanking the player.
   private standby: QueueEntry = { song: demoSongs[0], fromAccount: false, addedAt: 0 };
+  private restoredAt = 0;
   private index = -1;
   private generation = 0;
   private loginVersion = 0;
@@ -74,7 +78,7 @@ export class Player {
     }
     this.downloadButton.addEventListener('click', () => { void this.downloadCurrent(); });
     this.previousButton.addEventListener('click', () => {
-      if (this.audio.currentTime > 4 || this.index === 0) this.seek(0);
+      if (this.elapsed > 4 || this.index === 0) this.seek(0);
       else this.select(this.index - 1);
     });
     this.nextButton.addEventListener('click', () => this.next());
@@ -183,23 +187,46 @@ export class Player {
   get current(): Song { return this.selected.song; }
   get currentFromAccount(): boolean { return this.selected.fromAccount; }
   get currentIndex(): number { return this.index; }
-  get elapsed(): number { return this.audio.currentTime || 0; }
+  get elapsed(): number {
+    if (this.restoredAt) return this.restoredAt;
+    return this.audio.currentTime || 0;
+  }
   get isPlaying(): boolean { return !this.audio.paused && !this.audio.ended && this.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA; }
 
   lyricAt(offsetMs = 0) { return this.lyricsPanel.activeAt(this.elapsed - offsetMs / 1000); }
 
   centerLyrics(): void { this.lyricsPanel.centerActive(); }
 
-  restoreSelection(song?: Song, fromAccount = false): void {
-    const restored = song?.source === 'demo' ? demoSongs.find(item => item.id === song.id) : song;
-    this.entries = restored ? [{ song: restored, addedAt: 0, fromAccount }] : [];
-    this.index = this.entries.length ? 0 : -1;
+  playbackSnapshot(): PlaybackSelection {
+    return {
+      song: this.current, fromAccount: this.currentFromAccount,
+      positionMs: this.audio.ended ? 0 : Math.round(this.elapsed * 1000),
+      queue: this.entries.slice(), index: this.index,
+    };
+  }
+
+  restoreSelection(saved: PlaybackSelection | undefined, signedIn = false): void {
+    const allowed = (item: PlaybackItem) => !item.fromAccount || signedIn;
+    const items = saved?.queue ?? (saved ? [saved] : []);
+    this.entries = [];
+    this.index = -1;
+    for (const [slot, item] of items.entries()) {
+      if (!allowed(item)) continue;
+      const entry = restoreEntry(item);
+      if (!entry) continue;
+      if (slot === (saved?.index ?? 0)) this.index = this.entries.length;
+      this.entries.push(entry);
+    }
+    const detached = saved && !items.length && allowed(saved) ? restoreEntry(saved) : undefined;
+    if (detached) this.standby = detached;
+    this.restoredAt = this.index >= 0 || detached ? (saved?.positionMs ?? 0) / 1000 : 0;
+    if (this.index < 0 && this.entries.length) this.index = 0;
     this.showSelection(true);
-    this.queueChanged();
   }
 
   playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
     if (!songs[index]) return;
+    this.restoredAt = 0;
     this.entries = songs.map(song => ({ song, addedAt: 0, fromAccount }));
     this.select(index);
     this.queueChanged();
@@ -214,6 +241,7 @@ export class Player {
   enqueue(song: Song, fromAccount = false): void {
     this.entries.push({ song, addedAt: 0, fromAccount });
     if (this.index < 0) {
+      this.restoredAt = 0;
       this.index = 0;
       this.showSelection(false);
     }
@@ -245,6 +273,7 @@ export class Player {
     if (!this.entries[index]) return;
     const [removed] = this.entries.splice(index, 1);
     if (index === this.index) {
+      this.restoredAt = 0;
       if (this.entries.length) {
         const next = Math.min(index, this.entries.length - 1);
         void this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
@@ -261,6 +290,7 @@ export class Player {
   }
 
   private reset(): void {
+    this.restoredAt = 0;
     this.index = this.entries.length ? 0 : -1;
     this.generation++;
     this.finishLoading();
@@ -302,6 +332,7 @@ export class Player {
   select(index: number): void {
     const song = this.entries[index]?.song;
     if (!song) return;
+    if (this.index !== index) this.restoredAt = 0;
     void this.load(song, index);
   }
 
@@ -357,7 +388,7 @@ export class Player {
       this.showMedia(song.source, result.media);
       this.watchLoading(25_000);
       this.audio.src = result.url;
-      if (this.expectedDurationMs === undefined) {
+      if (this.expectedDurationMs === undefined && !this.restoredAt) {
         this.pending = false;
         if (this.desiredPlaying) void this.play();
       }
@@ -438,7 +469,10 @@ export class Player {
     if (!this.desiredPlaying || this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.finishLoading();
     const expected = this.expectedDurationMs;
     if (expected === undefined) {
-      this.syncDownloadButton();
+      if (this.restoredAt) {
+        this.pending = false;
+        this.startValidatedMedia();
+      } else this.syncDownloadButton();
       return;
     }
     const duration = this.audio.duration * 1_000;
@@ -447,6 +481,16 @@ export class Player {
     if (!Number.isFinite(duration) || duration <= 0 || Math.abs(duration - expected) > tolerance) {
       this.stopWithError('player.durationMismatch');
       return;
+    }
+    this.startValidatedMedia();
+  }
+
+  private startValidatedMedia(): void {
+    // Seek after validation but before play(), so the opening is never heard first.
+    if (this.restoredAt) {
+      const seconds = this.restoredAt;
+      this.restoredAt = 0;
+      this.seek(seconds < this.audio.duration ? seconds : 0);
     }
     this.syncDownloadButton();
     if (this.desiredPlaying) void this.play();
@@ -552,6 +596,12 @@ export class Player {
 
   private seek(time: number): void {
     const duration = this.audio.duration;
+    if (!this.audio.getAttribute('src') && this.restoredAt && Number.isFinite(time)) {
+      this.restoredAt = Math.max(0, time);
+      this.syncTime();
+      this.trackChanged();
+      return;
+    }
     if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return;
     this.audio.currentTime = Math.min(duration, Math.max(0, time));
     this.syncTime();

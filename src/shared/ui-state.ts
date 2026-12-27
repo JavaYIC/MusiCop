@@ -1,4 +1,4 @@
-import type { LibraryEntry, Playlist, UiAppearance, UiState, UserLibrary } from './contracts.js';
+import type { LibraryEntry, PlaybackItem, PlaybackSelection, Playlist, UiAppearance, UiState, UserLibrary } from './contracts.js';
 import { normalizeStage } from './refined.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
@@ -129,6 +129,37 @@ function pinnedLists(value: unknown, mode: ReadMode): Playlist[] {
   return [...unique.values()];
 }
 
+function playbackItem(value: unknown): PlaybackItem | undefined {
+  const item = record(value);
+  const song = entries([item], 1, 'normalize')[0]?.song;
+  return song && { song, fromAccount: item.fromAccount === true };
+}
+
+function playbackSelection(value: unknown): PlaybackSelection | undefined {
+  const selected = playbackItem(value);
+  if (!selected) return;
+  const data = record(value);
+  const ms = Math.floor(number(data.positionMs));
+  const duration = selected.song.durationMs || Number.MAX_SAFE_INTEGER;
+  const result: PlaybackSelection = { ...selected, positionMs: ms < duration ? ms : 0 };
+  if (!Array.isArray(data.queue) || data.queue.length > libraryLimits.tracks) return result;
+  // A queue can contain the same recording more than once. Keep its exact slot
+  // even when an invalid row earlier in the queue must be dropped.
+  const queue: PlaybackItem[] = [];
+  let index = -1;
+  for (const [slot, raw] of data.queue.entries()) {
+    const item = playbackItem(raw);
+    if (!item) continue;
+    if (slot === data.index && item.song.id === selected.song.id &&
+        item.song.source === selected.song.source && item.fromAccount === selected.fromAccount) {
+      index = queue.length;
+    }
+    queue.push(item);
+  }
+  if (index < 0 && data.queue.length) return result;
+  return { ...result, queue, index };
+}
+
 export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): UserLibrary {
   const data = record(value);
   const unique = new Map<string, UserLibrary['lists'][number]>();
@@ -144,10 +175,9 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
   }
   const queries = rows(data.searchHistory, libraryLimits.history, mode);
   // An invalid optional selection must never make the rest of the library unreadable.
-  const selection = record(data.lastSelection);
-  const song = entries([selection], 1, 'normalize')[0]?.song;
+  const lastSelection = playbackSelection(data.lastSelection);
   return {
-    ...(song ? { lastSelection: { song, fromAccount: selection.fromAccount === true } } : {}),
+    ...(lastSelection ? { lastSelection } : {}),
     liked: entries(data.liked, libraryLimits.tracks, mode),
     recent: entries(data.recent, libraryLimits.recent, mode),
     lists: [...unique.values()],

@@ -17,8 +17,8 @@ test('last selection survives restart independently of playback history and appe
   const writes = [];
   const library = new Library(store.read().library, state => writes.push(store.saveLibrary(state)), () => {}, assert.fail);
   library.play(demoSongs[0]);
-  library.rememberSelection(demoSongs[1], false);
-  library.rememberSelection(demoSongs[2], false);
+  library.rememberSelection({ song: demoSongs[1], fromAccount: false });
+  library.rememberSelection({ song: demoSongs[2], fromAccount: false });
   library.toggleLiked(demoSongs[1]);
   await Promise.all([...writes, store.saveAppearance({ ...store.read().appearance, theme: 'dark' })]);
   const saved = new UiStore(file).read();
@@ -27,6 +27,33 @@ test('last selection survives restart independently of playback history and appe
   assert.deepEqual(saved.library.recent.map(row => row.song.id), ['morning']);
   assert.equal(saved.library.liked[0].song.id, 'shore');
   assert.equal(saved.appearance.theme, 'dark');
+});
+
+test('queue preserves repeated songs, their positions and account origin across disk saves', async t => {
+  const file = await profile(t);
+  const item = { song: demoSongs[0], fromAccount: false };
+  const other = { song: { ...demoSongs[1], source: 'netease', id: '301' }, fromAccount: true };
+  const queue = [item, other, item];
+  const saved = { ...item, queue, index: 2, positionMs: 12876 };
+  await new UiStore(file).saveLibrary({ ...defaults.library, lastSelection: saved });
+  const selection = new UiStore(file).read().library.lastSelection;
+  assert.equal(selection.index, 2);
+  assert.equal(selection.positionMs, 12876);
+  assert.deepEqual(selection.queue.map(row => row.song.id), ['morning', '301', 'morning']);
+  assert.deepEqual(selection.queue.map(row => row.fromAccount), [false, true, false]);
+});
+
+test('queue recovery keeps valid rows, corrects indices and rejects unsafe time or identity', () => {
+  const first = { song: demoSongs[0], fromAccount: false };
+  const current = { song: demoSongs[1], fromAccount: false };
+  const read = patch => normalizeUiState({ library: { lastSelection: {
+    ...current, queue: [null, first, current], index: 2, positionMs: 17999, ...patch,
+  } } }).library.lastSelection;
+  assert.equal(read({}).index, 1);
+  assert.equal(read({}).positionMs, 17999);
+  assert.equal(read({ index: 1 }).queue, undefined);
+  for (const positionMs of [-1, Infinity, NaN, '12', 24000, 1e8]) assert.equal(read({ positionMs }).positionMs, 0);
+  assert.deepEqual(read({ queue: [], index: -1 }).queue, []);
 });
 
 test('invalid selection does not erase legacy history, and only safe metadata is restored', () => {

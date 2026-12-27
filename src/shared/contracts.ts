@@ -101,9 +101,20 @@ export interface LocalPlaylist {
   entries: LibraryEntry[];
 }
 
+export interface PlaybackItem {
+  song: Song;
+  fromAccount: boolean;
+}
+
+export interface PlaybackSelection extends PlaybackItem {
+  positionMs?: number;
+  queue?: PlaybackItem[];
+  index?: number;
+}
+
 export interface UserLibrary {
   /** Metadata only. Opening the app must not resolve a stream or play audio. */
-  lastSelection?: { song: Song; fromAccount: boolean };
+  lastSelection?: PlaybackSelection;
   liked: LibraryEntry[];
   recent: LibraryEntry[];
   lists: LocalPlaylist[];

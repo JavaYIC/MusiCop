@@ -86,6 +86,7 @@ const appearanceWrites = new SaveQueue<UiAppearance>(value => api.saveAppearance
 const libraryWrites = new SaveQueue<UserLibrary>(value => api.saveLibrary(value),
   failed => storageChanged('library', failed));
 async function flushChanges(): Promise<boolean> {
+  checkpointPlayback();
   const saved = await flushSaves(appearanceWrites, libraryWrites);
   return saved && !changedWhileReadOnly;
 }
@@ -123,7 +124,27 @@ const localPlaylists = shallowRef(library.value.lists);
 const pinnedPlaylists = shallowRef(library.value.pinned);
 const activeLocalPlaylist = shallowRef<string>();
 const activePinnedPlaylist = shallowRef<string>();
-const player = new Player(api, notify, renderQueue, trackChanged, publishTimeline);
+let playbackChanged = false;
+const player = new Player(api, notify, () => {
+  savePlayback();
+  renderQueue();
+}, trackChanged, publishTimeline);
+
+function savePlayback(): void {
+  playbackChanged = true;
+  library.rememberSelection(player.playbackSnapshot());
+}
+
+function checkpointPlayback(): void {
+  // An untouched profile may still be waiting for account restoration.
+  if (playbackChanged) savePlayback();
+}
+
+const audio = get<HTMLAudioElement>('audio');
+for (const event of ['pause', 'seeked', 'ended']) audio.addEventListener(event, checkpointPlayback);
+document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
+window.addEventListener('pagehide', checkpointPlayback);
+window.setInterval(() => { if (player.isPlaying) checkpointPlayback(); }, 30_000);
 const lyricSettings = shallowRef(lyricPreferences(state.appearance));
 player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
 const nowPage = new NowPage(appearances, player, api, notify);
@@ -330,7 +351,7 @@ function trackChanged(keepHistory = false): void {
   const song = player.current;
   if (!keepHistory) {
     lastPlayed = '';
-    library.rememberSelection(song, player.currentFromAccount);
+    savePlayback();
   }
   appearances.setArtwork(coverFor(song));
   nowPage.onTrack(song);
@@ -896,9 +917,10 @@ document.addEventListener('keydown', event => {
 root.dataset.windowMode = 'normal';
 root.dataset.presentation = 'library';
 const savedSelection = library.value.lastSelection;
+const recentSong = library.value.recent[0]?.song;
 // Older versions only saved listening history. Never expose an account selection
 // before session restoration, or replace a new selection made during login.
-player.restoreSelection(savedSelection?.fromAccount ? undefined : savedSelection?.song ?? library.value.recent[0]?.song);
+player.restoreSelection(savedSelection ?? (recentSong && { song: recentSong, fromAccount: false }));
 api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) => {
   lyricsVisible = visible;
   publishTimeline();
@@ -925,8 +947,10 @@ onLanguageChange(next => {
 });
 await showHome(elapsedRoute);
 void login.initialize().then(() => {
-  if (savedSelection?.fromAccount && login.connected && library.value.lastSelection === savedSelection) {
-    player.restoreSelection(savedSelection.song, true);
+  if (login.connected && !playbackChanged &&
+      (savedSelection?.fromAccount || savedSelection?.queue?.some(item => item.fromAccount))) {
+    player.restoreSelection(savedSelection, true);
+    renderQueue();
   }
 });
 root.dataset.ready = 'true';

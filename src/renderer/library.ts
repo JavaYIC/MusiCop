@@ -1,4 +1,4 @@
-import type { LibraryEntry, Playlist, Song, UserLibrary } from '../shared/contracts.js';
+import type { LibraryEntry, PlaybackSelection, Playlist, Song, UserLibrary } from '../shared/contracts.js';
 import { libraryLimits } from '../shared/ui-state.js';
 
 export function songKey(song: Song): string {
@@ -33,11 +33,14 @@ export class Library {
     this.save({ recent: [this.entry(song), ...entries].slice(0, libraryLimits.recent) });
   }
 
-  rememberSelection(song: Song, fromAccount: boolean): void {
+  rememberSelection(selection: PlaybackSelection): void {
     const previous = this.value.lastSelection;
-    if (previous?.song === song && previous.fromAccount === fromAccount) return;
+    if (previous?.song === selection.song && previous.fromAccount === selection.fromAccount &&
+        previous.positionMs === selection.positionMs && previous.index === selection.index &&
+        previous.queue?.length === selection.queue?.length &&
+        previous.queue?.every((item, index) => item === selection.queue?.[index])) return;
     // No history entry or list redraw until the audio actually starts.
-    this.value = { ...this.value, lastSelection: { song, fromAccount } };
+    this.value = { ...this.value, lastSelection: selection };
     this.persist(this.value);
   }
 
