@@ -215,6 +215,14 @@ async function checkStageButtons(page) {
   console.log('Player caption and transport alignment, update notice, long times and hit targets passed at three sizes.');
 }
 
+async function lyricAction(page, name) {
+  await page.locator('#lyrics-scroll .lyric-line.active').click({ button: 'right' });
+  const item = page.locator('#stage-menu').getByRole('menuitem', { name, exact: true });
+  assert.ok(await item.evaluate(node => getComputedStyle(node, '::before').webkitMaskImage !== 'none'));
+  await item.click();
+  assert.ok(await page.locator('#stage-menu').isHidden());
+}
+
 async function checkControls(page) {
   const click = sel => page.locator(sel).click();
   const panel = page.locator('#player-settings-dialog');
@@ -288,11 +296,15 @@ async function checkControls(page) {
   await waitMode('presenting', 'true');
   await escape();
   await waitMode('presenting', 'false');
-  await click('#lyric-copy-mode');
+  assert.equal(await page.locator('#lyric-copy-mode:visible, #word-timing-indicator:visible').count(), 0);
+  await lyricAction(page, '进入复制模式');
   await click('#lyric-select-all');
   assert.ok(await page.evaluate(() => !!getSelection()?.toString().trim()));
   await escape();
-  assert.equal(await page.locator('#lyric-copy-mode').getAttribute('aria-pressed'), 'false');
+  assert.ok(await page.locator('#lyric-select-all').isHidden());
+  await lyricAction(page, '进入复制模式');
+  await lyricAction(page, '退出复制模式');
+  assert.equal(await page.locator('#lyrics-scroll.copy-mode').count(), 0);
   await gear();
   await click('#rnp-presentation-mode');
   await escape();
@@ -423,9 +435,11 @@ async function checkSongActions(page) {
   await copy('.lyric-line', '复制罗马音', 'chang yin');
   await page.locator('#seek').evaluate(el => { el.value = '2.2'; el.dispatchEvent(new Event('input')); });
   await page.locator('.timed-active .long-note.singing').first().waitFor();
-  await click('#word-timing-indicator');
+  await lyricAction(page, '关闭逐字高亮');
   assert.equal(await page.locator('#lyrics-scroll .timed-active').count(), 0);
-  await click('#word-timing-indicator');
+  await lyricAction(page, '开启逐字高亮');
+  await page.locator('.timed-active .long-note.singing').first().waitFor();
+  assert.equal(await page.locator('#lyric-copy-mode:visible, #word-timing-indicator:visible').count(), 0);
   await click('#now-settings');
   await click('[data-setting="lyric-offset"] .rnp-offset button:last-child');
   await click('[data-setting="lyric-contributors-display"] [value="show"]');

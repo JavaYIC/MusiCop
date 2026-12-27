@@ -102,7 +102,8 @@ export class StageMenu {
           run: () => this.openCover(cover) });
       }
     } else if (target.classList.contains('lyric-line')) {
-      const line = this.player.lyricsPanel.entry(target);
+      const lyrics = this.player.lyricsPanel;
+      const line = lyrics.entry(target);
       if (line?.text) {
         const visible = [line.text];
         if (target.querySelector<HTMLElement>('.lyric-pronunciation')?.getClientRects().length) visible.push(line.pronunciation);
@@ -111,6 +112,22 @@ export class StageMenu {
         if (line.pronunciation || line.translation) addCopy('music', zh ? '复制原文' : 'Copy original', line.text);
         addCopy('roman', zh ? '复制罗马音' : 'Copy romanization', line.pronunciation);
         addCopy('language', zh ? '复制翻译' : 'Copy translation', line.translation);
+      }
+      if (line && root.dataset.platform !== 'ios') {
+        const copyMode = lyrics.copyMode;
+        actions.push({
+          icon: 'select',
+          label: copyMode ? (zh ? '退出复制模式' : 'Exit copy mode') : (zh ? '进入复制模式' : 'Enter copy mode'),
+          run: () => lyrics.setCopyMode(!copyMode),
+        });
+        if (lyrics.hasWordTiming) {
+          actions.push({
+            icon: 'highlight',
+            label: lyrics.timed ? (zh ? '关闭逐字高亮' : 'Turn off word highlighting') :
+              (zh ? '开启逐字高亮' : 'Turn on word highlighting'),
+            run: () => lyrics.toggleWordHighlight(),
+          });
+        }
       }
     } else if (target.id === 'now-alias') {
       addCopy('text', zh ? '复制歌曲别名' : 'Copy alternate title', this.player.current.alias);

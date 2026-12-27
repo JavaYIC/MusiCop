@@ -33,6 +33,8 @@
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 #stage-menu [data-icon="copy"] { --menu-icon: url('@tabler/icons/outline/copy.svg?inline'); }
+#stage-menu [data-icon="select"] { --menu-icon: url('@tabler/icons/outline/cursor-text.svg?inline'); }
+#stage-menu [data-icon="highlight"] { --menu-icon: url('@tabler/icons/outline/highlight.svg?inline'); }
 #stage-menu [data-icon="music"] { --menu-icon: url('@tabler/icons/outline/music.svg?inline'); }
 #stage-menu [data-icon="album"] { --menu-icon: url('@tabler/icons/outline/album.svg?inline'); }
 #stage-menu [data-icon="link"] { --menu-icon: url('@tabler/icons/outline/link.svg?inline'); }

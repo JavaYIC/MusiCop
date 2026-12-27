@@ -71,7 +71,13 @@ async function checkLyrics(page, timed, study) {
   }
   assert.equal(await active.locator('.lyric-translation').textContent(), '我和你歌唱');
   assert.equal(await page.locator('#study-toggle').isVisible(), study);
-  assert.equal(await page.locator('#word-timing-indicator').isVisible(), timed);
+  assert.equal(await page.locator('#word-timing-indicator:visible, #lyric-copy-mode:visible').count(), 0);
+  await active.click({ button: 'right' });
+  const menu = page.locator('#stage-menu');
+  assert.ok(await menu.getByRole('menuitem', { name: '进入复制模式' }).isVisible());
+  assert.equal(await menu.getByRole('menuitem', { name: '关闭逐字高亮' }).isVisible(), timed);
+  await page.keyboard.press('Escape');
+  assert.ok(await menu.isHidden());
   assert.equal(await page.locator('#inline-lyric .is-current .mc-bar-original').textContent(), '僕は君と歌う');
   assert.equal(await page.locator('#inline-lyric .is-current .mc-bar-translation').textContent(), '我和你歌唱');
   if (timed) {

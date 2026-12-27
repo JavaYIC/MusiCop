@@ -53,6 +53,7 @@ export class LyricsPanel {
   private position = 0;
   private hasWords = false;
   private recordingOffsetMs = 0;
+  get hasWordTiming(): boolean { return this.hasWords; }
   get timed(): boolean { return this.hasWords && this.stage.showKaraoke; }
   get offset(): number { return (this.stage['lyric-offset'] + this.recordingOffsetMs) / 1000; }
   get hasTimestamps(): boolean { return this.times.length !== 0; }
@@ -104,6 +105,10 @@ export class LyricsPanel {
         this.repeatLine();
       }
     }
+  }
+
+  toggleWordHighlight(): void {
+    if (this.hasWords) this.onLayer?.('showKaraoke', !this.stage.showKaraoke);
   }
 
   setCopyMode(enabled: boolean): void {
@@ -175,7 +180,7 @@ export class LyricsPanel {
       this.onLayer?.('showRomanization', this.pronunciation);
       this.updateToggles();
     });
-    get('word-timing-indicator').addEventListener('click', () => this.onLayer?.('showKaraoke', !this.stage.showKaraoke));
+    get('word-timing-indicator').addEventListener('click', () => this.toggleWordHighlight());
     const copyLabel = () => {
       const zh = getLanguage() === 'zh-CN';
       get('lyric-copy-mode').textContent = zh ? '复制' : 'Copy';
@@ -364,9 +369,11 @@ export class LyricsPanel {
   }
 
   private updateToggles(): void {
-    get('word-timing-indicator').hidden = !this.hasWords;
+    // Desktop exposes these actions in the lyric context menu. Keep touch targets on iOS.
+    const mobile = document.documentElement.dataset.platform === 'ios';
+    get('word-timing-indicator').hidden = !mobile || !this.hasWords;
     get('word-timing-indicator').setAttribute('aria-pressed', String(this.stage.showKaraoke));
-    get('lyric-copy-mode').hidden = this.lines.length === 0;
+    get('lyric-copy-mode').hidden = !mobile || this.lines.length === 0;
     this.scroll.classList.toggle('has-times', this.hasTimestamps);
     const studying = this.japanese && this.settings.studyMode;
     get('study-toggle').hidden = !this.japanese;
