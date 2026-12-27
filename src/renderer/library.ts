@@ -1,4 +1,4 @@
-import type { LibraryEntry, PlaybackSelection, Playlist, Song, UserLibrary } from '../shared/contracts.js';
+import type { LibraryEntry, PlaybackMode, PlaybackSelection, Playlist, Song, UserLibrary } from '../shared/contracts.js';
 import { libraryLimits } from '../shared/ui-state.js';
 
 export function songKey(song: Song): string {
@@ -31,6 +31,13 @@ export class Library {
     const key = songKey(song);
     const entries = this.value.recent.filter(entry => songKey(entry.song) !== key);
     this.save({ recent: [this.entry(song), ...entries].slice(0, libraryLimits.recent) });
+  }
+
+  rememberMode(playbackMode: PlaybackMode): void {
+    if (this.value.playbackMode === playbackMode) return;
+    // Mode changes must not overwrite a queue awaiting account restoration.
+    this.value = { ...this.value, playbackMode };
+    this.persist(this.value);
   }
 
   rememberSelection(selection: PlaybackSelection): void {

@@ -112,7 +112,10 @@ export interface PlaybackSelection extends PlaybackItem {
   index?: number;
 }
 
+export type PlaybackMode = 'linear' | 'shuffle' | 'repeat';
+
 export interface UserLibrary {
+  playbackMode: PlaybackMode;
   /** Metadata only. Opening the app must not resolve a stream or play audio. */
   lastSelection?: PlaybackSelection;
   liked: LibraryEntry[];

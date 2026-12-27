@@ -5,7 +5,7 @@ import { LyricsPanel } from './lyrics.js';
 import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
 import { demoSongs } from '../shared/demo.js';
-import type { PlaybackItem, PlaybackSelection } from '../shared/contracts.js';
+import type { PlaybackItem, PlaybackMode, PlaybackSelection } from '../shared/contracts.js';
 
 interface QueueEntry extends LibraryEntry, PlaybackItem {}
 
@@ -58,7 +58,6 @@ export class Player {
   private mediaDeadline?: number;
   private lastVolume = 0.75;
   private desiredPlaying = false;
-  private mode: 'linear' | 'shuffle' | 'repeat' = 'linear';
   private lyricLoop?: { start: number; end: number };
 
   constructor(
@@ -67,6 +66,8 @@ export class Player {
     private readonly queueChanged: () => void,
     private readonly trackChanged: (keepHistory?: boolean) => void,
     private readonly timelineChanged: () => void,
+    private mode: PlaybackMode,
+    private readonly modeChanged: (mode: PlaybackMode) => void,
   ) {
     this.audio.volume = Number(this.volumeInput.value);
     this.playButton.addEventListener('click', () => this.toggle());
@@ -83,7 +84,7 @@ export class Player {
     });
     this.nextButton.addEventListener('click', () => this.next());
     get('play-mode').addEventListener('click', () => {
-      this.mode = this.mode === 'linear' ? 'shuffle' : this.mode === 'shuffle' ? 'repeat' : 'linear';
+      this.setMode(this.mode === 'linear' ? 'shuffle' : this.mode === 'shuffle' ? 'repeat' : 'linear');
       this.syncControls();
     });
     this.seekInput.addEventListener('input', () => this.seek(Number(this.seekInput.value)));
@@ -232,9 +233,15 @@ export class Player {
     this.queueChanged();
   }
 
+  private setMode(mode: PlaybackMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.modeChanged(mode);
+  }
+
   shuffleFrom(songs: readonly Song[], fromAccount = false): void {
     if (!songs.length) return;
-    this.mode = 'shuffle';
+    this.setMode('shuffle');
     this.playFrom(songs, Math.floor(Math.random() * songs.length), fromAccount);
   }
 

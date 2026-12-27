@@ -11,6 +11,35 @@ const { parseUiState, normalizeUiState, libraryLimits } = require('../.test-buil
 const { demoSongs } = require('../.test-build/shared/demo.js');
 const defaults = normalizeUiState({});
 
+test('playback mode is independent of the queue and survives desktop and mobile restarts', async t => {
+  const file = await profile(t);
+  let raw;
+  const storage = { getItem: () => raw ?? null, setItem: (_, value) => { raw = value; } };
+  const item = { song: demoSongs[1], fromAccount: true };
+  const selection = { ...item, positionMs: 7300, index: 0, queue: [item] };
+  const store = new UiStore(file);
+  const writes = [];
+  const library = new Library({ ...defaults.library, lastSelection: selection }, state => {
+    writes.push(store.saveLibrary(state));
+    new MobileUiState(storage).saveLibrary(state);
+  }, assert.fail, assert.fail);
+  for (const mode of ['shuffle', 'repeat', 'linear']) {
+    library.rememberMode(mode);
+    library.rememberMode(mode);
+    assert.equal(writes.length, 1);
+    await writes.pop();
+    for (const saved of [new UiStore(file).read(), new MobileUiState(storage).read()]) {
+      assert.equal(saved.library.playbackMode, mode);
+      assert.equal(saved.library.lastSelection.positionMs, 7300);
+      assert.equal(saved.library.lastSelection.queue[0].fromAccount, true);
+      assert.deepEqual(saved.library.recent, []);
+    }
+  }
+  for (const playbackMode of [undefined, 'invalid', null, 1, {}]) {
+    assert.equal(normalizeUiState({ library: { playbackMode } }).library.playbackMode, 'linear');
+  }
+});
+
 test('last selection survives restart independently of playback history and appearance', async t => {
   const file = await profile(t);
   const store = new UiStore(file);

@@ -177,6 +177,7 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
   // An invalid optional selection must never make the rest of the library unreadable.
   const lastSelection = playbackSelection(data.lastSelection);
   return {
+    playbackMode: options(data.playbackMode, ['linear', 'shuffle', 'repeat'], 'linear'),
     ...(lastSelection ? { lastSelection } : {}),
     liked: entries(data.liked, libraryLimits.tracks, mode),
     recent: entries(data.recent, libraryLimits.recent, mode),

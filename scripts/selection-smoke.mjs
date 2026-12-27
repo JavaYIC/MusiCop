@@ -51,6 +51,14 @@ async function play(page, selector) {
   await page.locator('#play-toggle').click();
 }
 
+async function checkMode(page, expected) {
+  const button = page.locator('#play-mode');
+  const label = { linear: '顺序播放', shuffle: '随机播放', repeat: '单曲循环' }[expected];
+  assert.equal(await button.getAttribute('data-mode'), expected);
+  assert.equal(await button.getAttribute('aria-label'), label);
+  assert.equal(await button.getAttribute('title'), label);
+}
+
 async function seek(page, seconds) {
   await page.locator('#seek').evaluate((slider, seconds) => {
     slider.value = String(seconds);
@@ -114,19 +122,46 @@ async function longTrack(page) {
 
 try {
   let page = await open('晨间来信');
+  await checkMode(page, 'linear');
+  await page.locator('#play-mode').click();
+  await close();
+  assert.equal((await readState()).library.lastSelection, undefined);
+  page = await open('晨间来信');
+  await checkMode(page, 'shuffle');
   await play(page, '#search-results [data-song-id="shore"] .track-select');
+  await page.locator('#play-mode').click();
+  await close();
+  page = await open('潮线');
+  await checkMode(page, 'repeat');
+  await page.locator('#play-toggle').click();
+  await page.waitForFunction(() => document.querySelector('#audio').currentTime > 0.1);
+  await page.locator('#audio').evaluate(audio => { audio.currentTime = audio.duration - 0.3; });
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#audio');
+    return !audio.paused && audio.currentTime > 0.1 && audio.currentTime < 2;
+  });
+  assert.equal(await page.locator('#player-title').textContent(), '潮线');
+  await page.locator('#play-mode').click();
+  await close();
+  page = await open('潮线');
+  await checkMode(page, 'linear');
   await close();
   const legacy = await readState();
   assert.equal(legacy.library.lastSelection.song.id, 'shore');
   delete legacy.library.lastSelection;
+  delete legacy.library.playbackMode;
   await writeFile(file, JSON.stringify(legacy));
   page = await open('潮线');
+  await checkMode(page, 'linear');
   await play(page, '#play-toggle');
   await play(page, '#search-results [data-song-id="lantern"] .track-select');
   await seek(page, 12.3);
+  await page.locator('#play-mode').click();
   await close();
   const history = (await readState()).library.recent;
   page = await open('街角留灯');
+  await checkMode(page, 'shuffle');
+  assert.ok(await page.locator('#next-track').isEnabled());
   await page.locator('#show-queue').click();
   assert.deepEqual(await page.locator('#queue-results .track-row').evaluateAll(
     rows => rows.map(row => row.dataset.songId)), ['morning', 'shore', 'lantern']);
@@ -138,6 +173,7 @@ try {
   assert.ok(snapshot.positionMs > 12400 && snapshot.positionMs < 16500);
   page = await open('街角留灯');
   await resume(page, snapshot.positionMs / 1000);
+  await checkMode(page, 'shuffle');
   await page.locator('#play-toggle').click();
   await page.locator('#show-queue').click();
   for (let i = 0; i < 3; ++i) await page.locator('#queue-results .row-remove').first().click();
@@ -151,11 +187,29 @@ try {
   await page.locator('#queue-message').waitFor();
   await page.locator('#close-queue').click();
   await play(page, '#play-toggle');
+  await checkMode(page, 'shuffle');
   // Closing immediately after the final selection must flush even if playback hasn't begun.
   await page.locator('#search-results [data-song-id="shore"] .track-select').click();
   await close();
   page = await open('潮线');
+  await checkMode(page, 'shuffle');
+  await page.locator('#play-mode').click();
+  await page.locator('#play-mode').click();
   await close();
+  const local = await readState();
+  local.library.lists = [{ id: 'mode-test', name: '播放模式测试', entries: local.library.recent.slice(0, 2) }];
+  await writeFile(file, JSON.stringify(local));
+  page = await open('潮线');
+  await checkMode(page, 'linear');
+  await page.locator('#sidebar-local-playlists').getByText('播放模式测试').click();
+  await play(page, '#playlist-shuffle');
+  await checkMode(page, 'shuffle');
+  const shuffled = await page.locator('#player-title').textContent();
+  await close();
+  page = await open(shuffled);
+  await checkMode(page, 'shuffle');
+  await close();
+  console.log('Playlist shuffle survived restart with the selected song.');
   const data = await readState();
   const track = { song: { source: 'netease', id: '91234', title: 'Long fixture', artist: 'QA',
     album: 'QA', durationMs: 180000 }, fromAccount: false };
@@ -177,7 +231,12 @@ try {
   assert.equal(await page.locator('#queue-results .playing').getAttribute('data-queue-index'), '1');
   await page.locator('#close-queue').click();
   await resume(page, 137.4);
+  await checkMode(page, 'shuffle');
+  await page.locator('#next-track').click();
+  await page.locator('#show-queue').click();
+  await page.locator('#queue-results .playing[data-queue-index="0"]').waitFor();
   await close();
+  console.log('Restored shuffle, repeat and linear modes, including next-track and natural repeat behavior.');
   console.log('Fresh selection, legacy history, pause, live exit, resume, queue removal and immediate exit passed.');
 } finally {
   if (app) await app.close();

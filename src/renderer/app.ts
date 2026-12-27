@@ -128,7 +128,7 @@ let playbackChanged = false;
 const player = new Player(api, notify, () => {
   savePlayback();
   renderQueue();
-}, trackChanged, publishTimeline);
+}, trackChanged, publishTimeline, library.value.playbackMode, mode => library.rememberMode(mode));
 
 function savePlayback(): void {
   playbackChanged = true;
