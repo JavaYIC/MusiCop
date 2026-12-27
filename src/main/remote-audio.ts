@@ -5,10 +5,12 @@ import { createWriteStream } from 'node:fs';
 import { lstat, rename, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { addAbortSignal, Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Language, ResolvedAudio, Song, StreamResult } from '../shared/contracts.js';
 import { openPublicHttps, publicHttpsUrl } from './public-https.js';
+import { probeMedia, type MediaProbeResult } from './media-probe.js';
+import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
 
 const maxAudioBytes = 128 * 1024 * 1024;
 const lifetimeMs = 60 * 60 * 1000;
@@ -69,6 +71,9 @@ export class RemoteAudio {
   private readonly entries = new Map<string, Entry>();
   private readonly pluginScopes = new Map<string, AbortController>();
   private transfer?: { cancel(): Promise<void> };
+  private prepared?: {
+    key: string; incoming: IncomingMessage; prefix: Buffer[]; timer: ReturnType<typeof setTimeout>;
+  };
 
   get activeDownload() { return this.transfer; }
 
@@ -76,6 +81,37 @@ export class RemoteAudio {
     private readonly selectDestination: (owner: BrowserWindow, options: SaveDialogOptions) => Promise<SaveDialogReturnValue>
       = (owner, options) => dialog.showSaveDialog(owner, options),
   ) {}
+
+  discardPrepared(): void {
+    const pending = this.prepared;
+    if (!pending) return;
+    this.prepared = undefined;
+    clearTimeout(pending.timer);
+    pending.incoming.destroy();
+  }
+
+  // Only the built-in Kuwo reader may pass its already validated stream to
+  // the audio element. Keep one unopened stream, scoped to a single grant.
+  async prepareKuwo(song: Song, url: URL, signal: AbortSignal): Promise<MediaProbeResult | URL> {
+    if (kuwoMediaUrl(url.href)?.href !== url.href) return 'blocked';
+    let granted: URL | undefined;
+    const result = await probeMedia(url, song.durationMs, signal, {
+      onStream: (incoming, prefix) => {
+        checkSize(incoming);
+        const playback = this.register(song, {
+          providerKind: 'builtin', providerId: 'kuwo', providerName: '酷我音乐',
+          url: url.href, durationMs: song.durationMs, downloadAllowed: false,
+        });
+        if (!playback.ok) throw new AudioSourceError('音源地址格式有误。');
+        this.discardPrepared();
+        granted = new URL(playback.url);
+        const timer = setTimeout(() => this.discardPrepared(), 2000);
+        timer.unref();
+        this.prepared = { key: playback.url, incoming, prefix, timer };
+      },
+    });
+    return result === 'ok' && granted ? granted : result;
+  }
 
   revokePlugin(id: string): void {
     // A long transfer can outlive its entry in the bounded playback cache.
@@ -130,7 +166,18 @@ export class RemoteAudio {
     let incoming: IncomingMessage | undefined;
     try {
       const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
-      incoming = await openPublicHttps(entry.url, { signal, range, media: true });
+      const start = this.prepared;
+      let prefix: Buffer[] | undefined;
+      if (start?.key === 'app://player/stream/' + token) {
+        this.prepared = undefined;
+        clearTimeout(start.timer);
+        if ((range === 'bytes=0-' || (!range && start.incoming.statusCode === 200)) &&
+            !start.incoming.destroyed && !start.incoming.readableEnded && !start.incoming.errored) {
+          incoming = addAbortSignal(signal, start.incoming);
+          prefix = start.prefix;
+        } else start.incoming.destroy();
+      }
+      incoming ??= await openPublicHttps(entry.url, { signal, range, media: true });
       signal.throwIfAborted();
       const status = incoming.statusCode ?? 502;
       if (status === 416) {
@@ -153,6 +200,7 @@ export class RemoteAudio {
       const limited = limitAudio();
       incoming.on('error', (error: Error) => limited.destroy(error));
       limited.once('close', () => incoming?.destroy());
+      if (prefix) for (const chunk of prefix) limited.write(chunk);
       incoming.pipe(limited);
       const body = Readable.toWeb(limited) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
       return new Response(body, { status, headers });

@@ -86,7 +86,7 @@ function inspect(data: Buffer, total: number | undefined, expectedMs: number): M
   return total !== undefined && (total - offset) / minBytesPerMs < expectedMs * 0.9 ? 'short-media' : 'ok';
 }
 
-async function check(response: IncomingMessage, url: URL, expectedMs: number): Promise<MediaProbeResult> {
+async function check(response: IncomingMessage, url: URL, expectedMs: number, consumed?: Buffer[]): Promise<MediaProbeResult> {
   const status = response.statusCode ?? 0;
   if ((status >= 300 && status < 400) || status === 401 || status === 403 || status === 451) return 'blocked';
   if (status === 429) return 'rate-limit';
@@ -107,8 +107,11 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number): P
   if (total !== undefined && (!Number.isSafeInteger(total) || total <= 0)) return 'invalid-media';
   const buffer = Buffer.alloc(prefixBytes);
   let used = 0;
-  for await (const chunk of response) {
+  for await (const chunk of response.iterator({ destroyOnReturn: !consumed })) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    // The last TCP read may extend past the inspection window. Replay every
+    // consumed byte or the first frames will be missing from the player.
+    consumed?.push(bytes);
     used += bytes.copy(buffer, used, 0, prefixBytes - used);
     if (used === prefixBytes) break; // A 200 response may ignore Range.
   }
@@ -117,26 +120,38 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number): P
 }
 
 export async function probeMedia(url: URL, expectedMs: number, signal: AbortSignal,
-  options: { open?: typeof openPublicHttps; timeoutMs?: number } = {}): Promise<MediaProbeResult> {
+  options: { open?: typeof openPublicHttps; timeoutMs?: number;
+    onStream?(response: IncomingMessage, consumed: Buffer[]): void } = {}): Promise<MediaProbeResult> {
   if (signal.aborted) return 'cancelled';
   const target = anonymousUrl(url.href);
   if (!target) return 'blocked';
   const timeout = AbortSignal.timeout(options.timeoutMs ?? 2000);
   const combined = AbortSignal.any([signal, timeout]);
+  // An approved response outlives the resolver. Detach only the probe's
+  // cancellation and deadline after all the ordinary checks have passed.
+  const scope = new AbortController();
+  const cancel = () => scope.abort(combined.reason);
+  combined.addEventListener('abort', cancel, { once: true });
+  const consumed = options.onStream ? [] as Buffer[] : undefined;
   let response: IncomingMessage | undefined;
   try {
     response = await (options.open ?? openPublicHttps)(target, {
-      signal: combined, range: 'bytes=0-' + (prefixBytes - 1), media: true,
+      signal: scope.signal, range: consumed ? 'bytes=0-' : 'bytes=0-' + (prefixBytes - 1), media: true,
     });
     combined.throwIfAborted();
-    const result = await check(addAbortSignal(combined, response), target, expectedMs);
+    const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed);
     combined.throwIfAborted();
+    if (result === 'ok' && consumed && !response.destroyed && !response.readableEnded) {
+      options.onStream!(response, consumed);
+      response = undefined;
+    }
     return result;
   } catch (error) {
     if (signal.aborted) return 'cancelled';
     if (timeout.aborted) return 'timeout';
     return (error as NodeJS.ErrnoException)?.code === 'ERR_RESTRICTED_ADDRESS' ? 'blocked' : 'network';
   } finally {
+    combined.removeEventListener('abort', cancel);
     response?.destroy();
   }
 }
