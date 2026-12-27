@@ -1,4 +1,6 @@
 import type { Song } from './contracts.js';
+import { hasEdition, neutralCredit } from './credit-label.js';
+export { hasEdition };
 
 export interface RecordingMatch {
   index: number;
@@ -36,11 +38,6 @@ function sameArtist(a: string, b: string, deltaMs: number): boolean {
   const latin = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '');
   return (a.length >= 5 && /^[a-z]+$/.test(a) && a === latin(b)) ||
     (b.length >= 5 && /^[a-z]+$/.test(b) && b === latin(a));
-}
-
-export function hasEdition(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  return /\b(?:live|remix|cover|acoustic|mix|demo|instrumental|explicit|clean|remaster(?:ed)?|version|edit|karaoke|deluxe|edition)\b|翻唱|现场|伴奏|重制|混音|改编|版|演唱会|串烧|纯音乐|合唱|清唱/iu.test(value.normalize('NFKC'));
 }
 
 function title(value: unknown): string {
@@ -109,11 +106,16 @@ function candidate(song: Song, input: unknown, index: number): Candidate | undef
   if (!album || !targetAlbum || !singer || (exactAlbum
     ? !sameArtist(singer, targetArtist, deltaMs)
     : singer !== targetArtist)) return;
-  const strict = deltaMs <= 1000 && singer === targetArtist && !hasEdition(song.title);
+  const close = deltaMs <= 1000 && singer === targetArtist;
+  const strict = close && !hasEdition(song.title);
   const plain = text(song.title);
-  if (title(row.song) !== target && !(strict && exactAlbum && !hasEdition(song.album) &&
+  const sameTitle = title(row.song) === target;
+  const credit = close && !(exactAlbum && sameTitle) && typeof row.song === 'string' &&
+    typeof row.album === 'string' && neutralCredit(song.title, song.album, row.song, row.album);
+  if (!sameTitle && !credit && !(strict && exactAlbum && !hasEdition(song.album) &&
       productCredit(plain, row.song))) return;
-  const sameAlbum = exactAlbum || (strict && plain === text(row.song) && prefixedAlbum(album, singer, targetAlbum));
+  const sameAlbum = exactAlbum || credit ||
+    (strict && plain === text(row.song) && prefixedAlbum(album, singer, targetAlbum));
   const explicit = row.explicit ?? row.EXPLICIT;
   if ((explicit === true || explicit === 1 || explicit === '1' || explicit === 'true') &&
       !/\bexplicit\b/i.test(song.title + ' ' + song.album)) return;
