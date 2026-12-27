@@ -29,7 +29,7 @@ try {
     const original = demo.demoLyrics;
     demo.demoLyrics = id => id === 'morning' ? {
       primary: '[00:00]甲\n[00:01]乙\n[00:02.50]丙\n[00:04]丁\n[00:07]Light me\n[00:12]无声',
-      translated: '',
+      translated: '[00:01]一段会在窄窗口里折行的译文，用来验证上方歌词换行后当前句的位置。',
       yrc: '[0,1000](0,1000,0)甲\n[1000,1500](1000,1500,0)乙\n' +
         '[2500,1500](2500,1500,0)丙\n[4000,2000](4000,2000,0)丁\n' +
         '[7000,5000](7000,3000,0)Light (10000,2000,0)me\n[12000,2000](12000,2000,0)无声',
@@ -122,15 +122,33 @@ try {
   await page.evaluate(() => document.querySelector('#audio').pause());
   assert.ok(attack.advanced || attack.reduced, 'move in the gap, without highlighting early');
   assert.ok(attack.dy < 4 && attack.opacity === 1 && ['none', 'blur(0px)'].includes(attack.filter), JSON.stringify(attack));
+  const win = await app.browserWindow(page);
+  const resize = async (width, height) => {
+    await win.evaluate((w, size) => w.setContentSize(...size), [width, height]);
+    await page.waitForFunction(width => Math.abs(innerWidth - width) < 8, width);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  };
+  const centerError = () => page.locator('#lyrics-scroll').evaluate(box => {
+    const view = box.getBoundingClientRect(), line = box.querySelector('.active').getBoundingClientRect();
+    return Math.abs(line.top + line.height / 2 - view.top - view.height / 2);
+  });
+  await resize(820, 560);
+  assert.ok(await centerError() < 4, 'narrow paused player must follow reflow');
+  await resize(1280, 800);
+  assert.ok(await centerError() < 4, 'widening must keep the paused line centered');
+  assert.equal(await page.locator('#lyrics-scroll .active .singing').textContent(), 'Light ');
   await page.locator('#lyrics-scroll').evaluate(el => {
     el.dispatchEvent(new WheelEvent('wheel'));
     el.scrollTop = 0;
   });
+  await resize(900, 600);
+  assert.equal(await page.locator('#lyrics-scroll').evaluate(el => el.scrollTop), 0);
+  await win.dispose();
   await seek(12.5);
   await page.waitForFunction(() => document.querySelector('#lyrics-scroll .active .lyric-original')?.textContent === '无声');
   assert.equal(await page.locator('#lyrics-scroll').evaluate(el => el.scrollTop), 0);
   assert.deepEqual(errors, []);
-  console.log('Expanded player reached the anchor at word onset, preserved manual scroll and did not highlight early.');
+  console.log('Expanded player reached the anchor at word onset, followed reflow and preserved manual scroll.');
   console.log('Immediate word onset, held vowels, untimed spaces, separate CJK glyphs and backward seeking passed.');
   console.log('Cover and desktop line changes, independent offset, paused seeks and resume passed without timeupdate.');
 } finally {

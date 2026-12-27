@@ -149,6 +149,13 @@ export class LyricsPanel {
     private readonly repeatLine: (range?: { start: number; end: number }) => void,
   ) {
     this.updateToggles();
+    // Wrapping above a paused line can move it by several screens. Re-anchor
+    // after layout without advancing the word clock or interrupting navigation.
+    new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width && this.hasTimestamps && !this.scroll.querySelector('button:focus-visible')) {
+        this.centerActive(false);
+      }
+    }).observe(this.scroll, { box: 'border-box' });
     this.scroll.addEventListener('keydown', event => {
       if (!(event.target instanceof HTMLButtonElement)) return;
       const offset = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
