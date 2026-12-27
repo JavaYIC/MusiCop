@@ -248,21 +248,25 @@ export class NeteaseProvider {
 
   // No session credentials or media links are saved for other catalogue releases.
   async publicRelease(track: Song, signal: AbortSignal): Promise<string | undefined> {
+    return (await this.publicReleaseInfo(track, signal))?.url;
+  }
+
+  async publicReleaseInfo(track: Song, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
     const keywords = (track.title + ' ' + track.artist).trim();
     if (signal.aborted || !keywords || keywords.length > 120 || hasEdition(track.title) || hasEdition(track.album)) return;
     const complete = this.releaseCircuit.begin('catalogue', signal);
     if (!complete) return;
     try {
-      const url = await this.lookupRelease(track, keywords, signal);
+      const release = await this.lookupRelease(track, keywords, signal);
       complete();
-      return url;
+      return release;
     } catch (error) {
       complete(error instanceof NeteaseError ? error.statusCode ?? 0 : 0);
       return;
     }
   }
 
-  private async lookupRelease(track: Song, keywords: string, signal: AbortSignal): Promise<string | undefined> {
+  private async lookupRelease(track: Song, keywords: string, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
     const key = JSON.stringify([track.id, track.title, track.artist, track.album, track.durationMs, track.isrc]);
     const cached = this.releases.get(key);
     let id = cached?.id;
@@ -285,7 +289,7 @@ export class NeteaseProvider {
     const media = new URL(url);
     if (!/^(?:m|iot)\d{1,3}\.music\.126\.net$/.test(media.hostname) ||
         !/\.mp3$/i.test(media.pathname) || media.hash || /%(?:2f|5c|00|0a|0d)/i.test(media.pathname)) return;
-    return url;
+    return { id, url };
   }
 
   async stream(id: string): Promise<string> {

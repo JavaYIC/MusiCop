@@ -51,8 +51,9 @@ export class LyricsPanel {
   private japanese = false;
   private position = 0;
   private hasWords = false;
+  private recordingOffsetMs = 0;
   get timed(): boolean { return this.hasWords && this.stage.showKaraoke; }
-  get offset(): number { return this.stage['lyric-offset'] / 1000; }
+  get offset(): number { return (this.stage['lyric-offset'] + this.recordingOffsetMs) / 1000; }
   get hasTimestamps(): boolean { return this.times.length !== 0; }
   get barLines(): readonly DisplayLyric[] { return this.lines; }
   get barTimes(): readonly number[] { return this.times; }
@@ -77,7 +78,23 @@ export class LyricsPanel {
     this.translated = options.showTranslation;
     this.pronunciation = options.showRomanization;
     if (previous.showKaraoke && !options.showKaraoke && this.originals[this.active]) clearWords(this.originals[this.active]);
-    if (previous['lyric-offset'] !== options['lyric-offset'] && this.looping >= 0) {
+    if (previous['lyric-offset'] !== options['lyric-offset']) this.updateLoopRange();
+    this.updateToggles();
+    this.sync(this.position);
+    this.motion.paint(this.elements, this.active, options);
+    this.centerActive(false);
+  }
+
+  // Session-only. A change of stream must not edit the user's global preference.
+  setRecordingOffset(ms: number): void {
+    if (this.recordingOffsetMs === ms) return;
+    this.recordingOffsetMs = ms;
+    this.updateLoopRange();
+    this.sync(this.position);
+  }
+
+  private updateLoopRange(): void {
+    if (this.looping >= 0) {
       const range = cueRange(this.times, this.looping, this.offset);
       if (range.end > range.start + 0.05) this.repeatLine(range);
       else {
@@ -86,10 +103,6 @@ export class LyricsPanel {
         this.repeatLine();
       }
     }
-    this.updateToggles();
-    this.sync(this.position);
-    this.motion.paint(this.elements, this.active, options);
-    this.centerActive(false);
   }
 
   setCopyMode(enabled: boolean): void {

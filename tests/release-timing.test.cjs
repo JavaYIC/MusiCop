@@ -1,6 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { releaseOffsetMs } = require('../.test-build/shared/release-timing.js');
+const { releaseForTiming, releaseOffsetMs } = require('../.test-build/shared/release-timing.js');
+
+test('只为确认过的网易云其他发行请求第二份逐字歌词', () => {
+  const verified = { publicRelease: true, releaseSongId: '123' };
+  assert.equal(releaseForTiming('netease', verified), '123');
+  for (const source of ['plugin', 'demo', undefined]) assert.equal(releaseForTiming(source, verified), undefined);
+  assert.equal(releaseForTiming('netease', { releaseSongId: '123' }), undefined);
+  for (const releaseSongId of ['0', '012', '123x', ' ', '9'.repeat(21), 123, undefined]) {
+    assert.equal(releaseForTiming('netease', { ...verified, releaseSongId }), undefined);
+  }
+});
 
 function sheet(shifts, word = i => 'line' + i, timing = () => 0, step = 6000) {
   return shifts.map((shift, i) => {

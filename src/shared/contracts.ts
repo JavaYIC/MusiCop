@@ -185,6 +185,8 @@ export interface ResolvedAudio {
 
 export interface StreamMediaInfo {
   providerName: string;
+  /** Verified catalogue item that supplies audio when different from the queue item. */
+  releaseSongId?: string;
   pluginId?: string;
   durationMs?: number;
   attribution?: string;

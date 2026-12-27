@@ -2,6 +2,7 @@ import type { LibraryEntry, MusicApi, PlaybackFailureCode, Song, SongSource, Str
 import { coverFor, errorDetail, errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
 import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { LyricsPanel } from './lyrics.js';
+import { releaseForTiming, releaseOffsetMs } from '../shared/release-timing.js';
 import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
 import { demoSongs } from '../shared/demo.js';
@@ -47,6 +48,8 @@ export class Player {
   private restoredAt = 0;
   private index = -1;
   private generation = 0;
+  private selectedLyrics?: ReturnType<MusicApi['lyrics']>;
+  private pendingLyricRelease?: string;
   private lyricPreview?: { entry: QueueEntry; request: ReturnType<MusicApi['lyrics']> };
   private loginVersion = 0;
   private playbackBlock: PlaybackBlock | undefined;
@@ -125,6 +128,7 @@ export class Player {
         if (event === 'playing' && !this.audio.paused) {
           this.desiredPlaying = true;
           this.finishLoading();
+          if (this.pendingLyricRelease) void this.alignRelease();
         }
         this.syncControls();
         this.timelineChanged();
@@ -394,6 +398,7 @@ export class Player {
     const preview = this.lyricPreview;
     this.lyricPreview = undefined;
     const request = preview?.entry === this.selected ? preview.request : this.api.lyrics(song.source, song.id);
+    this.selectedLyrics = request;
     void request.then((lyrics) => {
       if (generation === this.generation) {
         this.lyricsPanel.show(lyrics, this.audio.currentTime, song);
@@ -472,7 +477,30 @@ export class Player {
     }
   }
 
+  // Start after the first playing event. Seeking and rebuffering must not
+  // request the second sheet again, and late responses cannot cross streams.
+  private async alignRelease(): Promise<void> {
+    const id = this.pendingLyricRelease;
+    this.pendingLyricRelease = undefined;
+    const stream = this.currentMedia;
+    if (!id || !this.selectedLyrics || id === this.current.id) return;
+    try {
+      const { yrc } = await this.selectedLyrics;
+      if (!yrc || this.currentMedia !== stream) return;
+      const release = await this.api.lyrics('netease', id);
+      if (this.currentMedia !== stream) return;
+      const offset = releaseOffsetMs(yrc, release.yrc);
+      if (!offset) return;
+      this.lyricsPanel.setRecordingOffset(offset);
+      this.timelineChanged();
+    } catch {
+      // The selected song's lyrics remain usable if the second sheet is unavailable.
+    }
+  }
+
   private showMedia(source?: SongSource, media?: Extract<StreamResult, { ok: true }>['media']): void {
+    this.pendingLyricRelease = releaseForTiming(source, media);
+    this.lyricsPanel.setRecordingOffset(0);
     get('now-media').hidden = source === undefined;
     this.currentMedia = { source, providerName: media?.providerName, pluginId: media?.pluginId };
     this.renderMediaSource();

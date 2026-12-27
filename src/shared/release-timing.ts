@@ -1,5 +1,13 @@
 import { readYrc } from './timed-lyrics.js';
 
+// Only an explicitly verified catalogue release can trigger a second lyric request.
+export function releaseForTiming(
+  source?: string, media?: { publicRelease?: boolean; releaseSongId?: string },
+): string | undefined {
+  const id = media?.releaseSongId;
+  if (source === 'netease' && media?.publicRelease === true && typeof id === 'string' && /^[1-9]\d{0,19}$/.test(id)) return id;
+}
+
 function label(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu, '');
 }
@@ -25,7 +33,8 @@ export function releaseOffsetMs(selected?: string, playing?: string): number {
     const shifts: number[] = [];
     for (const [j, word] of line.words.entries()) {
       const matched = other.words[j];
-      if (word.duration && matched.duration && label(word.text) && label(word.text) === label(matched.text)) {
+      const text = label(word.text);
+      if (word.duration && matched.duration && text && text === label(matched.text)) {
         shifts.push(word.startTime - matched.startTime);
       }
     }
