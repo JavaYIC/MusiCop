@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  normalizeIsrc, rankedRecordings, recordingId, verifyRecording,
+  artistQuery, normalizeIsrc, rankedRecordings, recordingId, verifyRecording,
 } = require('../.test-build/shared/kuwo-catalog.js');
 const { LxCatalog } = require('../.test-build/main/lx-catalog.js');
 
@@ -9,6 +9,13 @@ const song = { source: 'netease', id: '11', title: 'North', artist: 'Singer', al
 const item = { rid: 'MUSIC_19', song: 'North', singer: 'Singer', album: 'North', time: '200' };
 const album = { ...item, rid: 'MUSIC_20', album: 'Collection A' };
 const code = 'GB-A1Z-23-00051';
+
+test('alternate catalogue search uses the lead credit only and stays within the provider query limits', () => {
+  assert.equal(artistQuery({ ...song, artist: 'First / Second' }), 'North First');
+  assert.equal(artistQuery({ ...song, artist: '  ' }), undefined);
+  assert.equal(artistQuery({ ...song, artist: 'First\nSecond' }), undefined);
+  assert.equal(artistQuery({ ...song, title: 'N'.repeat(200) }), undefined);
+});
 const other = 'GB-A1Z-23-00052';
 
 test('ISRC syntax normalizes compact and display forms but not malformed identifiers', () => {

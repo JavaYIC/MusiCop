@@ -1,7 +1,17 @@
 import { objectRow } from './recording.js';
+import type { Song } from './contracts.js';
 export { normalizeIsrc, objectRow, rankedRecordings, recordingId, searchable, verifyRecording, type RecordingMatch } from './recording.js';
 
 export const KUWO_PAGE_SIZE = 20;
+
+// Constrain a second search to public catalogue metadata. First-artist
+// filtering is only a search hint; matching still checks the entire credit.
+export function artistQuery(song: Song): string | undefined {
+  const lead = song.artist.split(' / ', 1)[0].trim();
+  const keyword = song.title.trim() + ' ' + lead;
+  if (!lead || !song.title.trim() || keyword.length > 200 || /[\x00-\x1f\x7f]/.test(keyword)) return;
+  return keyword;
+}
 
 export function kuwoMediaUrl(input: unknown): URL | undefined {
   // A path boundary after the hostname rules out userinfo, extra labels and alternate ports.
