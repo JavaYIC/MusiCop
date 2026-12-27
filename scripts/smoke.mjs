@@ -27,7 +27,9 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   assert.equal(await page.title(), 'MusiCop');
-  assert.ok(await page.locator('.brand-mark').evaluate((image) => image.complete && image.naturalWidth > 0));
+  assert.ok(await page.locator('#title-home .brand-mark').evaluate(mark =>
+    mark.getBoundingClientRect().width > 0 && mark.querySelector('path')?.getTotalLength() > 0 &&
+    getComputedStyle(mark.querySelector('circle')).fill === getComputedStyle(document.querySelector('.brand-name')).color));
   assert.ok(await page.locator('#app-update').isHidden());
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);

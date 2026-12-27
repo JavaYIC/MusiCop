@@ -5,7 +5,6 @@
   }
 
   .brand-name {
-    color: var(--my-primary, var(--accent));
     font-size: 20px;
     line-height: 28px;
     font-weight: 600;

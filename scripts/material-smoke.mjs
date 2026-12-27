@@ -18,6 +18,7 @@ const skin = name => page.locator('html[data-skin="' + name + '"]').waitFor();
 const scheme = id => click(panel + ' button[data-scheme="' + id + '"]');
 const primary = () => page.evaluate(() => getComputedStyle(document.documentElement)
   .getPropertyValue('--my-primary').trim().toLowerCase());
+const logoFill = () => page.locator('.brand-mark circle').evaluate(circle => getComputedStyle(circle).fill);
 const waitColor = expected => page.waitForFunction(value => getComputedStyle(document.documentElement)
   .getPropertyValue('--my-primary').trim().toLowerCase() === value, expected);
 const changed = before => page.waitForFunction(previous => {
@@ -142,6 +143,8 @@ async function verifyPreviews() {
           sidebar.backgroundColor !== previewStyle.backgroundColor ||
           sidebar.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-side')).backgroundColor ||
           getComputedStyle(document.querySelector('.brand-name')).color !== play.backgroundColor ||
+          getComputedStyle(document.querySelector('.brand-mark circle')).fill !== play.backgroundColor ||
+          getComputedStyle(document.querySelector('.brand-mark path')).fill !== play.color ||
           play.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-bottom i')).backgroundColor) {
         failures.push(id);
       }
@@ -203,11 +206,14 @@ try {
   await escape(panel);
   await playSample('morning');
   const morning = await primary();
+  const morningLogo = await logoFill();
   assert.ok(morning);
   await playSample('shore');
   await changed(morning);
+  assert.notEqual(await logoFill(), morningLogo);
   await playSample('morning');
   await waitColor(morning);
+  assert.equal(await logoFill(), morningLogo);
   console.log('Custom seed and dynamic cover color changes across offline samples passed.');
 
   await openPalette();
@@ -225,6 +231,13 @@ try {
   await waitColor('#a054f7');
   await inputHex('#my-primary-hex', '#bf54f7');
   await waitColor('#bf54f7');
+  const hideLogo = page.locator('#my-hideLogo');
+  await hideLogo.check();
+  assert.ok(await page.locator('.brand-mark').isHidden());
+  assert.ok(await page.locator('.brand-name').isVisible());
+  await hideLogo.uncheck();
+  assert.ok(await page.locator('.brand-mark').isVisible());
+  assert.equal(await logoFill(), 'rgb(191, 84, 247)');
   const floating = page.locator('#my-floating');
   const original = await floating.isChecked();
   await floating.evaluate(input => input.click());

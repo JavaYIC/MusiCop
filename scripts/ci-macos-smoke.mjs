@@ -56,7 +56,7 @@ try {
   assert.equal(await realpath(appInfo.profile), await realpath(profile));
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   assert.equal(await page.title(), 'MusiCop');
-  await page.waitForFunction(() => document.querySelector('.brand-mark')?.naturalWidth > 0);
+  await page.waitForFunction(() => document.querySelector('#title-home .brand-mark path')?.getTotalLength() > 0);
   console.log(`Packaged macOS window started (${appInfo.arch}).`);
 
   const settings = page.locator('#appearance-settings-dialog');

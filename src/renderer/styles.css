@@ -93,17 +93,22 @@ audio { display: none; }
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--text);
+  color: var(--my-primary, var(--accent));
   font-size: 21px;
   font-weight: 700;
 }
 .brand:hover { background: var(--surface-hover); }
 .brand-name { letter-spacing: -0.035em; }
 .brand-mark {
+  display: block;
   flex: 0 0 33px;
   width: 33px;
   height: 33px;
-  object-fit: contain;
+  fill: var(--my-on-primary, var(--accent-text));
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .brand-mark { forced-color-adjust: none; color: ButtonText; fill: ButtonFace; }
 }
 
 .title-search { display: flex; align-items: center; gap: 9px; min-width: 0; padding-inline: 19px 8px; }
