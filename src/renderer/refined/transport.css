@@ -1,7 +1,6 @@
 /* The transport spans the full row. Switching duration or changing download
    availability must not move the play button off the window's center. */
 :root[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) {
-  --stage-edge: clamp(30px, 4.62vw, 60px);
   --stage-action: 42px;
 
   & .player {

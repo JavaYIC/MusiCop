@@ -1,3 +1,6 @@
+:root[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) {
+  --stage-edge: clamp(30px, 4.62vw, 60px);
+}
 #stage-fullscreen { --stage-icon: url('@tabler/icons/outline/maximize.svg?inline'); }
 #stage-fullscreen[aria-pressed="true"] { --stage-icon: url('@tabler/icons/outline/minimize.svg?inline'); }
 #now-comments { --stage-icon: url('@tabler/icons/outline/message-circle.svg?inline'); }

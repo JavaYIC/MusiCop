@@ -2,35 +2,14 @@
 :root {
   --rnp-top: 100px;
   --rnp-right: 30px;
-  --rnp-gear-top: 65px;
-  --rnp-gear-right: 20px;
 }
 :root[data-stage-fullscreen="true"] {
   --rnp-top: 70px;
-  --rnp-gear-top: 25px;
-  --rnp-gear-right: 25px;
 }
 :root[data-stage-partial="true"] {
   --rnp-top: 120px;
   --rnp-right: 50px;
-  --rnp-gear-top: 85px;
-  --rnp-gear-right: 50px;
 }
-:root[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) #now-settings {
-  position: fixed;
-  z-index: 10;
-  top: var(--rnp-gear-top);
-  right: var(--rnp-gear-right);
-  width: 20px;
-  height: 20px;
-  min-width: 0;
-  min-height: 0;
-  border: none;
-  padding: 0;
-  opacity: .8;
-  transition: opacity .2s, transform .25s;
-}
-:root:not([data-platform="ios"]) #now-settings::after { content: ''; position: absolute; inset: -7px; }
 #now-settings::before { width: 20px; height: 20px; transition: transform .25s; }
 :root[data-presentation="now"] #now-settings:is(:hover, :focus-visible, [aria-expanded="true"]) {
   opacity: 1;

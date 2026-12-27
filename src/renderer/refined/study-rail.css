@@ -5,15 +5,12 @@
 .study-rail :where(#study-toggle, #study-readings, #study-glosses) { padding-inline: 6px; }
 
 :root[data-presentation="now"][data-window-mode="normal"][data-player-display="both"]:not([data-platform="ios"]) {
-  & .app-shell:has(.study-rail button:not([hidden])) {
-    --rnp-gear-right: calc(var(--study-edge) + 18px);
-  }
   & .study-rail {
     --idle-rail-opacity: 1;
     position: fixed;
     z-index: 3;
     top: 49.2dvh;
-    right: var(--study-edge);
+    right: calc(var(--stage-edge) - 28px);
     transform: translateY(-50%);
     flex-direction: column;
     gap: 7px;

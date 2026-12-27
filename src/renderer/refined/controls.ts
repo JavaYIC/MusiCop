@@ -4,6 +4,7 @@ import { formatTime, get } from '../dom.js';
 import { getLanguage, onLanguageChange, t } from '../i18n.js';
 import type { Player } from '../player.js';
 import './controls.css';
+import './titlebar.css';
 import './transport.css';
 
 export class StageControls {
@@ -64,6 +65,11 @@ export class StageControls {
 
   apply(s: Readonly<StageSettings>): void {
     this.options = s;
+    if (!this.mobile) {
+      // Use the same buttons and listeners in each layout. Cover-only hides the lyric toolbar.
+      const anchor = get(s['exclusive-modes'] === 'song-info-only' ? 'now-mini' : 'lyric-layers');
+      if (this.fullscreen.nextElementSibling !== anchor) anchor.before(get('now-comments'), this.fullscreen);
+    }
     this.root.classList.toggle('refined-controls', s['refined-control-bar']);
     this.root.classList.toggle('pin-progress', s['bottom-progressbar'] && s['refined-control-bar']);
     this.root.classList.toggle('keep-controls', s['always-show-bottombar']);

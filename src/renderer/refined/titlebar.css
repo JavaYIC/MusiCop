@@ -1,0 +1,64 @@
+/* A shared baseline for the collapse button and native window actions. */
+:root[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) {
+  --stage-caption-y: clamp(34px, 6.53dvh, 42px);
+  --stage-button-gap: 12px;
+  --stage-gear-y: calc(var(--stage-caption-y) + 56px);
+  --rnp-top: calc(var(--stage-gear-y) + 28px);
+
+  & .titlebar {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--stage-button-gap);
+    padding-inline: calc(var(--stage-edge) - 20px);
+    align-items: start;
+  }
+  & .titlebar :is(.now-titlebar, .window-controls) {
+    align-self: start;
+    align-items: center;
+    margin: calc(var(--stage-caption-y) - 20px) 0 0;
+    padding: 0;
+    gap: var(--stage-button-gap);
+  }
+  & .now-titlebar { grid-column: 1; justify-content: flex-end; }
+  & .window-controls { grid-column: 2; }
+  & .titlebar .update-button {
+    position: absolute;
+    grid-column: auto;
+    left: calc(var(--stage-edge) + 28px);
+    top: var(--stage-caption-y);
+    transform: translateY(-50%);
+  }
+  & .titlebar :is(.now-titlebar, .window-controls) > button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 9px;
+    --icon-size: 24px;
+  }
+  & .titlebar button:focus-visible { outline: 2px solid var(--stage-accent); outline-offset: 1px; }
+  & .titlebar #close-now { --icon-size: 25px; }
+  & .titlebar #now-mini { --icon-size: 27px; }
+  & .titlebar #window-minimize { --icon-size: 24px; }
+  & .titlebar #window-maximize { --icon-size: 24px; }
+  & .titlebar #window-close { --icon-size: 23px; }
+
+  & .titlebar #now-settings {
+    position: fixed;
+    z-index: 10;
+    top: calc(var(--stage-gear-y) - 20px);
+    right: calc(var(--stage-edge) - 20px);
+    border: none;
+    transition: opacity .2s, transform .25s;
+  }
+  & .titlebar #now-settings::before { width: 26px; height: 26px; }
+
+  &[data-stage-fullscreen="true"] { --stage-gear-y: var(--stage-caption-y); }
+  &[data-stage-fullscreen="true"] .now-titlebar { padding-inline-end: 52px; }
+
+  /* Keep comments and fullscreen accessible next to the lyric tools. */
+  &[data-player-display="both"] .lyric-actions :is(#now-comments, #now-comments[hidden] + #stage-fullscreen) {
+    margin-inline-start: auto;
+  }
+  & .lyric-actions .stage-icon { width: 32px; height: 27px; padding: 0; }
+  & .lyric-actions .stage-icon::before { width: 17px; height: 17px; }
+}

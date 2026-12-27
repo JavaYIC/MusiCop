@@ -13,7 +13,8 @@ let app;
 async function launch() {
   app = await _electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : [project]), '--user-data-dir=' + profile, '--lang=zh-CN', '--mute-audio'],
+    args: [...(executablePath ? [] : [project]), '--user-data-dir=' + profile, '--lang=zh-CN', '--mute-audio',
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
     env: { ...process.env, PORTABLE_EXECUTABLE_DIR: profile },
   });
   const page = await app.firstWindow();
@@ -50,9 +51,10 @@ async function checkPanel(page) {
   await panel.waitFor();
   const size = await panel.evaluate(node => {
     const { right, top, width, height } = node.getBoundingClientRect();
-    return [innerWidth - right, top, width, height];
+    const button = document.getElementById('now-settings').getBoundingClientRect();
+    return [innerWidth - right, top - button.bottom, width, height];
   });
-  assert.deepEqual(size, [30, 100, 376, 500]);
+  assert.deepEqual(size, [30, 8, 376, 500]);
   assert.deepEqual(await panel.locator('nav button').allTextContents(), ['外观', '封面', '背景', '歌词', '字体', '杂项', '实验', '关于']);
   const seen = new Set();
   const collect = async () => {
@@ -73,7 +75,9 @@ async function checkPanel(page) {
   assert.ok(await page.locator('#stage-mini-info').isVisible());
   await pick('exclusive-modes', 'song-info-only');
   assert.ok(await page.locator('.stage-lyrics').isHidden());
+  assert.ok(await page.locator('.now-titlebar #stage-fullscreen').isVisible());
   await pick('exclusive-modes', 'all');
+  assert.ok(await page.locator('.lyric-actions #stage-fullscreen').isVisible());
   await pick('text-glow');
   await pick('text-shadow');
   assert.equal(await page.locator('#rnp-text-glow').isChecked(), false);
@@ -145,7 +149,8 @@ async function checkPanel(page) {
   assert.equal(await count(), stopped);
   await click('.rnp-nav button[data-tab="about"]');
   await page.waitForFunction(() => document.querySelector('.rnp-nav [aria-current]')?.dataset.tab === 'about' &&
-    document.getElementById('rnp-section-about').getBoundingClientRect().top < 150);
+    document.getElementById('rnp-section-about').getBoundingClientRect().top <
+      document.getElementById('player-settings-dialog').getBoundingClientRect().top + 50);
   await panel.getByRole('button', { name: '查看', exact: true }).click();
   assert.equal(await panel.locator('article').count(), 17);
   await page.keyboard.press('Escape');
@@ -154,7 +159,7 @@ async function checkPanel(page) {
   console.log(`51 settings, 8 groups, conditional controls, alignment, font fallback, all backgrounds passed. Fluid: 5 draws in ${elapsed} ms at 5 fps, static and paused zero.`);
 }
 
-async function checkTransport(page) {
+async function checkStageButtons(page) {
   const win = await app.browserWindow(page);
   for (const [w, h] of [[820, 560], [1040, 644], [1280, 900]]) {
     await win.evaluate((window, size) => window.setContentSize(...size), [w, h]);
@@ -173,7 +178,26 @@ async function checkTransport(page) {
       const longTime = current.getBoundingClientRect().left > boxes[7].right &&
         Math.abs(document.querySelector('#play-toggle').getBoundingClientRect().x - boxes[5].x) < 1;
       [current.textContent, duration.textContent] = times;
+      const caption = ['close-now', 'now-mini', 'window-minimize', 'window-maximize', 'window-close', 'now-settings'];
+      const top = caption.map(id => {
+        const button = document.getElementById(id);
+        const r = button.getBoundingClientRect();
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        return { x, y, hit: document.elementFromPoint(x, y) === button && r.width >= 39 && r.height >= 39 };
+      });
+      const update = document.querySelector('#app-update');
+      const hidden = update.hidden;
+      update.hidden = false;
+      const notice = update.getBoundingClientRect();
+      const stable = caption.every((id, i) => document.elementFromPoint(top[i].x, top[i].y)?.id === id);
+      update.hidden = hidden;
       return {
+        captionOrder: caption.every((_, i) => i < 2 || i === 5 || Math.abs(top[i].x - top[i - 1].x - 52) < 1),
+        captionAlignment: top.slice(0, 5).every(b => Math.abs(b.y - top[0].y) < 1) &&
+          Math.abs(top[0].x + top[4].x - innerWidth) < 1 && Math.abs(top[4].x - top[5].x) < 1 &&
+          Math.abs(top[5].y - top[4].y - 56) < 1,
+        captionTargets: top.every(b => b.hit),
+        update: stable && notice.left > top[0].x + 20 && notice.right < top[1].x - 20,
         longTime,
         separated: boxes.every((b, i) => b.width > 0 && b.left >= 0 && b.right <= innerWidth &&
           (i === 0 || b.left >= boxes[i - 1].right - .5)),
@@ -188,7 +212,7 @@ async function checkTransport(page) {
     for (const [key, passed] of Object.entries(result)) assert.ok(passed, key + ' at ' + w);
   }
   await win.dispose();
-  console.log('Player transport alignment, spacing, hit targets and pinned progress passed at three sizes.');
+  console.log('Player caption and transport alignment, update notice, long times and hit targets passed at three sizes.');
 }
 
 async function checkControls(page) {
@@ -224,16 +248,27 @@ async function checkControls(page) {
   const seek = await page.locator('#seek').boundingBox();
   assert.equal(Math.round(seek.y + seek.height), await page.evaluate(() => innerHeight));
   assert.ok(seek.y > (await page.locator('.transport').boundingBox()).y);
-  await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
+  // A native mouse move after leaving fullscreen can dismiss the preview between Playwright calls.
+  // Inspect its visible text during the actual pointer event, after the seek handler has run.
   const preview = page.locator('#stage-seek-preview');
-  await preview.waitFor();
-  assert.match(await preview.textContent(), /^\d+:\d\d\s+·\s+\S/);
+  const hover = async () => {
+    await page.locator('#seek').evaluate(el => {
+      const tip = document.getElementById('stage-seek-preview');
+      window.hoveredPreview = null;
+      el.addEventListener('pointermove', () => {
+        window.hoveredPreview = tip.checkVisibility() ? tip.textContent : '';
+      }, { once: true });
+    });
+    await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
+    return page.evaluate(() => window.hoveredPreview);
+  };
+  assert.match(await hover(), /^\d+:\d\d\s+·\s+\S/);
   await page.mouse.move(20, 250);
   await preview.waitFor({ state: 'hidden' });
   await gear();
   await click('#rnp-enable-progressbar-preview');
   await escape();
-  await page.mouse.move(seek.x + seek.width * .35, seek.y + 8);
+  assert.equal(await hover(), '');
   assert.ok(await preview.isHidden());
   await click('#play-toggle');
   await page.mouse.move(20, 250);
@@ -404,7 +439,7 @@ async function checkSongActions(page) {
 
 try {
   const page = await launch();
-  await checkTransport(page);
+  await checkStageButtons(page);
   await checkPanel(page);
   await checkControls(page);
   assert.deepEqual(errors, []);
