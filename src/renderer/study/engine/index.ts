@@ -1,7 +1,7 @@
 // Adapts the user-supplied word-lyrics engine to MusiCop's original text offsets.
-import { offlineStudyLine, type OfflineLexicon, type StudyWord } from './studyOfflineGloss.js';
-import { studyRomaji, type ReadingUnit } from './studyRomaji.js';
-import { studyReadings } from './studyReadings.js';
+import { offlineStudyLine, type OfflineLexicon, type StudyWord } from '../../../shared/study/studyOfflineGloss.js';
+import { studyRomaji, type ReadingUnit } from '../../../shared/study/studyRomaji.js';
+import { studyReadings } from '../../../shared/study/studyReadings.js';
 
 export type StudyInput = { text: string; pronunciation?: string };
 export interface StudyBlock extends StudyWord {

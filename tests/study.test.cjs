@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { gunzipSync } = require('node:zlib');
 const { hasStudyJapanese } = require('../.test-build/renderer/study/language.js');
 const { annotateLyrics, parseReview } = require('../.test-build/renderer/study/engine/index.js');
-const { studyReadings } = require('../.test-build/renderer/study/engine/studyReadings.js');
+const { studyReadings } = require('../.test-build/shared/study/studyReadings.js');
 
 const bytes = readFileSync(path.join(__dirname, '../assets/study-lexicon.json.gz'));
 const dictionary = JSON.parse(gunzipSync(bytes));

@@ -1,4 +1,4 @@
-import { splitRomaji } from './studyKana.js';
+import { splitRomaji } from '../../shared/study/studyKana.js';
 
 const han = /[\p{Script=Han}々〆]/u;
 

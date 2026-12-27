@@ -1,5 +1,5 @@
 import { annotateLyrics, parseReview, type StudyRequest, type StudyResponse } from './engine/index.js';
-import type { OfflineLexicon } from './engine/studyOfflineGloss.js';
+import type { OfflineLexicon } from '../../shared/study/studyOfflineGloss.js';
 
 // The compressed index expands into hundreds of thousands of entries. Keep
 // parsing, morphology and alignment away from Electron's playback and UI loops.

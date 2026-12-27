@@ -1,4 +1,4 @@
-import { kanaUnits, splitRomaji } from '../studyKana.js';
+import { kanaUnits, splitRomaji } from './studyKana.js';
 import type { OfflineLexicon, StudyWord } from './studyOfflineGloss.js';
 import { studyKanjiReadings, studyReadings } from './studyReadings.js';
 
