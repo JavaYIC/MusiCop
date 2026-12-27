@@ -6,6 +6,7 @@ import { releaseForTiming, releaseOffsetMs } from '../shared/release-timing.js';
 import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
 import { demoSongs } from '../shared/demo.js';
+import { libraryLimits, queueWindowStart } from '../shared/ui-state.js';
 import type { PlaybackItem, PlaybackMode, PlaybackSelection } from '../shared/contracts.js';
 
 interface QueueEntry extends LibraryEntry, PlaybackItem {}
@@ -311,11 +312,15 @@ export class Player {
   }
 
   playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
-    if (!songs[index]) return;
+    if (!Number.isInteger(index) || !songs[index]) return;
     this.restoredAt = 0;
-    this.entries = songs.map(song => ({ song, addedAt: 0, fromAccount }));
-    this.select(index);
+    const limit = libraryLimits.tracks;
+    const start = queueWindowStart(songs.length, index);
+    const tracks = songs.length > limit ? songs.slice(start, start + limit) : songs;
+    this.entries = tracks.map(song => ({ song, addedAt: 0, fromAccount }));
+    this.select(index - start);
     this.queueChanged();
+    if (songs.length > limit) this.notify(t('player.queueWindow', { limit }));
   }
 
   private setMode(mode: PlaybackMode): void {
@@ -331,6 +336,10 @@ export class Player {
   }
 
   enqueue(song: Song, fromAccount = false): void {
+    if (this.entries.length >= libraryLimits.tracks) {
+      this.notify(t('player.queueFull', { limit: libraryLimits.tracks }));
+      return;
+    }
     this.cancelPreparation();
     this.entries.push({ song, addedAt: 0, fromAccount });
     if (this.index < 0) {

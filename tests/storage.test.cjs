@@ -72,6 +72,62 @@ test('queue preserves repeated songs, their positions and account origin across 
   assert.deepEqual(selection.queue.map(row => row.fromAccount), [false, true, false]);
 });
 
+test('a full queue survives a restart and a partial or oversized write cannot replace it', async t => {
+  const file = await profile(t);
+  const store = new UiStore(file);
+  let raw;
+  const storage = { getItem: () => raw ?? null, setItem: (_, value) => { raw = value; } };
+  const mobile = new MobileUiState(storage);
+  const limit = libraryLimits.tracks;
+  const current = { song: { ...demoSongs[1], source: 'netease', id: '77', durationMs: 200000,
+    isrc: 'us-abc-21-09876' }, fromAccount: true };
+  const other = { song: demoSongs[0], fromAccount: false };
+  const queue = Array(limit).fill(other);
+  queue[0] = queue[limit - 1] = current;
+  const selection = { ...current, queue, index: limit - 1, positionMs: 52100 };
+  const snapshot = lastSelection => ({ ...defaults.library, lastSelection, playbackMode: 'shuffle' });
+  await store.saveLibrary(snapshot(selection));
+  mobile.saveLibrary(snapshot(selection));
+  const before = await readFile(file, 'utf8');
+  const previous = raw;
+  for (const patch of [
+    { queue: [...queue, other] }, { queue: [null, current], index: 1 }, { index: 1 },
+    { queue: [], index: 0 }, { queue: null }, { fromAccount: false },
+  ]) {
+    const malformed = snapshot({ ...selection, ...patch });
+    await assert.rejects(store.saveLibrary(malformed), /snapshot/);
+    assert.throws(() => mobile.saveLibrary(malformed), /snapshot/);
+  }
+  assert.equal(await readFile(file, 'utf8'), before);
+  assert.equal(raw, previous);
+  for (const { library } of [new UiStore(file).read(), new MobileUiState(storage).read()]) {
+    const saved = library.lastSelection;
+    assert.equal(library.playbackMode, 'shuffle');
+    assert.equal(saved.queue.length, limit);
+    assert.equal(saved.index, limit - 1);
+    assert.equal(saved.queue[saved.index].song.isrc, 'USABC2109876');
+    assert.equal(saved.positionMs, 52100);
+    assert.equal(saved.fromAccount, true);
+  }
+});
+
+test('oversized legacy queues retain the selected occurrence and a bounded, ordered window', () => {
+  const limit = libraryLimits.tracks;
+  const queue = Array.from({ length: limit * 2 + 1 }, (_, slot) => ({
+    song: { ...demoSongs[0], source: 'netease', id: String(slot + 1) }, fromAccount: slot % 2 === 0,
+  }));
+  for (const index of [0, limit, queue.length - 1]) {
+    const lastSelection = { ...queue[index], queue, index, positionMs: 9300 };
+    const saved = parseUiState(JSON.stringify({ library: { lastSelection } })).library.lastSelection;
+    assert.equal(saved.queue.length, limit);
+    assert.equal(saved.index, index === 0 ? 0 : index === limit ? limit / 2 : limit - 1);
+    assert.equal(saved.positionMs, 9300);
+    const start = index - saved.index;
+    assert.deepEqual(saved.queue.map(item => [item.song.id, item.fromAccount]),
+      queue.slice(start, start + limit).map(item => [item.song.id, item.fromAccount]));
+  }
+});
+
 test('queue recovery keeps valid rows, corrects indices and rejects unsafe time or identity', () => {
   const first = { song: demoSongs[0], fromAccount: false };
   const current = { song: demoSongs[1], fromAccount: false };

@@ -2,8 +2,16 @@ import type { LibraryEntry, PlaybackItem, PlaybackSelection, Playlist, UiAppeara
 import { normalizeStage } from './refined.js';
 import { normalizeMaterial } from './material.js';
 import { barSnapshot, normalizeBar } from './lyric-bar.js';
+import { normalizeIsrc } from './recording.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
+
+// Keep the exact occurrence, including when the same recording appears twice.
+// Use the same window for a large playlist and for recovery of an old queue.
+export function queueWindowStart(length: number, selected: number): number {
+  const limit = libraryLimits.tracks;
+  return Math.max(0, Math.min(length - limit, selected - Math.floor(limit / 2)));
+}
 
 const initialAppearance: UiAppearance = {
   theme: 'system',
@@ -104,10 +112,12 @@ function entries(value: unknown, limit: number, mode: ReadMode): LibraryEntry[] 
       continue;
     }
     const key = song.source + ':' + id;
+    const isrc = normalizeIsrc(song.isrc);
     if (!result.has(key)) result.set(key, {
       addedAt: number(source.addedAt) <= 8.64e15 ? number(source.addedAt) : 0,
       song: {
         id, title, source: song.source, artist: boundedText(song.artist, 240),
+        ...(isrc ? { isrc } : {}),
         ...(boundedText(song.alias, 240) ? { alias: boundedText(song.alias, 240) } : {}),
         album: boundedText(song.album, 240), cover: artwork(song.cover), durationMs: Math.min(number(song.durationMs), Number.MAX_SAFE_INTEGER),
       },
@@ -148,21 +158,26 @@ function playbackSelection(value: unknown): PlaybackSelection | undefined {
   const ms = Math.floor(number(data.positionMs));
   const duration = selected.song.durationMs || Number.MAX_SAFE_INTEGER;
   const result: PlaybackSelection = { ...selected, positionMs: ms < duration ? ms : 0 };
-  if (!Array.isArray(data.queue) || data.queue.length > libraryLimits.tracks) return result;
+  if (!Array.isArray(data.queue)) return result;
+  if (!data.queue.length) return { ...result, queue: [], index: -1 };
+  const slot = data.index;
+  if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= data.queue.length) return result;
+  const start = queueWindowStart(data.queue.length, slot);
+  const end = Math.min(start + libraryLimits.tracks, data.queue.length);
   // A queue can contain the same recording more than once. Keep its exact slot
   // even when an invalid row earlier in the queue must be dropped.
   const queue: PlaybackItem[] = [];
   let index = -1;
-  for (const [slot, raw] of data.queue.entries()) {
-    const item = playbackItem(raw);
+  for (let i = start; i < end; i++) {
+    const item = playbackItem(data.queue[i]);
     if (!item) continue;
-    if (slot === data.index && item.song.id === selected.song.id &&
+    if (i === slot && item.song.id === selected.song.id &&
         item.song.source === selected.song.source && item.fromAccount === selected.fromAccount) {
       index = queue.length;
     }
     queue.push(item);
   }
-  if (index < 0 && data.queue.length) return result;
+  if (index < 0) return result;
   return { ...result, queue, index };
 }
 
@@ -224,6 +239,12 @@ export function librarySnapshot(value: UserLibrary): UserLibrary {
     throw new Error('Incomplete library snapshot');
   }
   const clean = normalizeLibrary(value);
+  const selection = value.lastSelection;
+  if (selection !== undefined && (!clean.lastSelection ||
+      (selection.queue !== undefined && (!Array.isArray(selection.queue) ||
+        selection.queue.length !== clean.lastSelection.queue?.length || selection.index !== clean.lastSelection.index)))) {
+    throw new Error('Invalid playback snapshot');
+  }
   if (keys.some(key => clean[key].length !== value[key].length) ||
       clean.lists.some((list, index) => {
         const original = value.lists[index];

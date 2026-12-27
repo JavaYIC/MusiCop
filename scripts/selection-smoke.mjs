@@ -247,6 +247,30 @@ try {
   await close();
   console.log('Restored shuffle, repeat and linear modes, including next-track and natural repeat behavior.');
   console.log('Fresh selection, legacy history, pause, live exit, resume, queue removal and immediate exit passed.');
+
+  // A duplicate at the end of a full queue must stay selected across an
+  // attempted overflow, a normal checkpoint and a full process restart.
+  const full = await readState();
+  const item = { song: full.library.recent.find(row => row.song.id === 'shore').song, fromAccount: false };
+  full.library.lastSelection = { ...item, queue: Array(12000).fill(item), index: 11999, positionMs: 8300 };
+  await writeFile(file, JSON.stringify(full));
+  page = await open('潮线');
+  await page.locator('#search-results [data-song-id="lantern"] .row-options').click();
+  await page.locator('#action-body').getByRole('button', { name: '加入播放队列' }).click();
+  await page.locator('#notice').filter({ hasText: '队列已满' }).waitFor();
+  await resume(page, 8.3);
+  await close();
+  const retained = (await readState()).library.lastSelection;
+  assert.equal(retained.queue.length, 12000);
+  assert.equal(retained.index, 11999);
+  assert.ok(retained.positionMs > 8300);
+  page = await open('潮线');
+  await page.locator('#show-queue').click();
+  await page.locator('#queue-results .playing[data-queue-index="11999"]').waitFor();
+  await page.locator('#close-queue').click();
+  await resume(page, retained.positionMs / 1000);
+  await close();
+  console.log('A full queue refused overflow and restored its last duplicate and playback position.');
 } finally {
   if (app) await app.close();
   if (path.dirname(await realpath(profile)) === await realpath(tmpdir()) && /^musicop-selection-\w{6}$/.test(path.basename(profile))) {
