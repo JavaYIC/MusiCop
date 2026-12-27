@@ -68,7 +68,17 @@ try {
       const centers = [...document.querySelectorAll('.title-tools button, .window-controls button')]
         .map(el => el.getBoundingClientRect()).filter(box => box.width && box.height).map(box => box.y + box.height / 2);
       const color = sel => getComputedStyle($(sel)).backgroundColor;
+      const bounds = sel => $(sel).getBoundingClientRect();
+      const middle = ['play-mode', 'previous-track', 'play-toggle', 'next-track', 'desktop-lyrics-toggle']
+        .map(id => bounds('#' + id)).map(b => b.x + b.width / 2);
+      const controls = ['show-now', 'player-title', 'main-favorite', 'main-add-playlist', 'play-mode',
+        'previous-track', 'play-toggle', 'next-track', 'desktop-lyrics-toggle', 'current-time',
+        'duration', 'mute', 'refresh-stream', 'download-track', 'show-queue']
+        .map(id => bounds('#' + id)).filter(b => b.width > 0);
       return {
+        middle, ordered: controls.every((b, i) => !i || b.x + 1 >= controls[i - 1].right),
+        seekTop: bounds('#seek').y + bounds('#seek').height / 2 - bounds('.player').y,
+        timeline: bounds('#current-time').width > 0, timeAndPlay: bounds('#play-toggle').y + 18,
         width: innerWidth, spread: Math.max(...centers) - Math.min(...centers), y: centers[0],
         brandMatches: getComputedStyle($('.brand-name')).color === color('#play-toggle'),
         sideMatches: color('.sidebar') === color('.app-shell'),
@@ -77,6 +87,9 @@ try {
       };
     });
     assert.ok(layout.spread <= 1 && layout.brandMatches && layout.sideMatches, JSON.stringify(layout));
+    assert.ok(layout.ordered && Math.abs(layout.seekTop) < 4, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.middle[2] - width / 2) < 1);
+    assert.equal(layout.timeline, width > 1000);
     if (width === 1039) {
       assert.equal(layout.navTop, 78);
       assert.equal(layout.y, 32);
@@ -84,6 +97,38 @@ try {
     }
   }
   await cdp.detach();
+  await click('#search-results [data-song-id="morning"] .track-select');
+  await page.waitForFunction(() => document.querySelector('#audio').currentTime > .1);
+  await click('#play-toggle');
+  await page.locator('#seek').evaluate(slider => {
+    slider.value = '8.5';
+    slider.dispatchEvent(new Event('input'));
+  });
+  for (const playing of [false, true]) {
+    if (playing) await click('#play-toggle');
+    await page.waitForFunction(playing => {
+      const a = document.querySelector('#audio');
+      return !a.seeking && a.paused !== playing && a.currentTime >= 8.49;
+    }, playing);
+    const before = await page.locator('#audio').evaluate(a => {
+      a.addEventListener('loadedmetadata', () => { a.dataset.refreshed = 'yes'; }, { once: true });
+      delete a.dataset.refreshed;
+      return a.currentTime;
+    });
+    await click('#refresh-stream');
+    await page.waitForFunction(({ before, playing }) => {
+      const a = document.querySelector('#audio');
+      return a.dataset.refreshed === 'yes' && !a.seeking && a.paused !== playing &&
+        Math.abs(a.currentTime - before) < (playing ? 1 : .05);
+    }, { before, playing });
+  }
+  await click('#play-toggle');
+  await click('#show-now');
+  assert.ok(await page.locator('#refresh-stream').isHidden());
+  assert.equal(await page.locator('.player-actions #download-track').count(), 1);
+  await click('#close-now');
+  assert.equal(await page.locator('.player-options #download-track').count(), 1);
+  console.log('Footer order, centered transport, full-width seek and paused/playing refresh passed.');
   await app.evaluate(({ app }) => {
     const req = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     req('./dist/main/netease.js').NeteaseProvider.prototype.searchHint = async () => { throw new Error('Offline'); };

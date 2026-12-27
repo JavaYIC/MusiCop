@@ -72,6 +72,12 @@ export class Player {
   ) {
     this.audio.volume = Number(this.volumeInput.value);
     this.playButton.addEventListener('click', () => this.toggle());
+    get('refresh-stream').addEventListener('click', () => {
+      if (this.pending || this.downloadGeneration !== undefined) return;
+      // Keep the selected queue entry and seek only after the new media passes validation.
+      this.restoredAt = this.elapsed;
+      this.load(this.current, this.index, this.desiredPlaying || this.isPlaying);
+    });
     bindSourceDialog(() => this.playbackBlock?.diagnostics);
     for (const id of ['playback-retry', 'library-playback-retry']) {
       get(id).addEventListener('click', () => {

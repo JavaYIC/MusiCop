@@ -96,6 +96,10 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     await fixture.evaluate(({ test }) => { test.mode = 'save'; });
     await click('#library-playback-retry');
     await play();
+    await download.waitFor();
+    const order = await page.evaluate(() => ['mute', 'refresh-stream', 'download-track', 'show-queue']
+      .map(id => document.getElementById(id).getBoundingClientRect().x));
+    assert.ok(order.every((x, i) => x > 0 && (!i || x > order[i - 1])), 'Library playback action order');
     await click('#show-now');
     await download.waitFor();
     assert.match(await page.locator('#now-source').textContent(), /授权音源示例/);

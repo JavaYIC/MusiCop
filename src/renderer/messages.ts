@@ -259,6 +259,7 @@ export const messages = {
   'player.saving': ['保存中…', 'Saving…'],
   'player.playFailed': ['无法播放这首歌。可以重试，或选择另一首歌。', 'Could not play this track. Try again or choose another track.'],
   'player.sequential': ['顺序播放', 'Play in order'],
+  'player.refreshStream': ['重新解析', 'Refresh audio source'],
   'player.repeatOne': ['单曲循环', 'Repeat one'],
 
   'login.restoring': ['正在读取本机登录状态…', 'Checking your saved session…'],

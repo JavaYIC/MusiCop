@@ -37,7 +37,7 @@
 #main-add-playlist { --glyph: url('@tabler/icons/outline/circle-plus.svg?inline'); }
 #download-track { --glyph: url('@tabler/icons/outline/download.svg?inline'); }
 #install-plugin { --glyph: url('@tabler/icons/outline/plus.svg?inline'); }
-#refresh-playlists { --glyph: url('@tabler/icons/outline/refresh.svg?inline'); }
+#refresh-playlists, #refresh-stream { --glyph: url('@tabler/icons/outline/refresh.svg?inline'); }
 #account-avatar:empty { --glyph: url('@tabler/icons/outline/user.svg?inline'); }
 .track-art, .playlist-art { --glyph: url('@tabler/icons/outline/music.svg?inline'); }
 #collection-message { --glyph: url('@tabler/icons/outline/heart.svg?inline'); }
@@ -54,7 +54,7 @@
 :is(#action-back, #nav-back, #nav-forward, #playlist-back, #new-playlist, #playlist-locate, #playlist-pin, #window-mini,
   #now-mini, #app-settings, #now-settings, #app-theme, #mini-layout, #mini-restore, #mini-close, #close-now,
   #play-mode, #previous-track, #next-track, #play-toggle, #play-samples, #play-playlist, #playlist-shuffle,
-  #mute, #main-add-playlist, #download-track, #install-plugin, #refresh-playlists)::before,
+  #mute, #main-add-playlist, #download-track, #install-plugin, #refresh-playlists, #refresh-stream)::before,
 .empty-state::before, #open-recent::after {
   content: "";
   display: block;

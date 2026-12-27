@@ -15,6 +15,7 @@ import { trackLists } from './track-list.js';
 import { PlaylistCache } from './playlist-cache.js';
 import { bindSearch } from './search-history.js';
 import './shell-chrome.css';
+import './library-player.css';
 import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
 import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { Library, songKey } from './library.js';
@@ -278,10 +279,20 @@ function openMini(): void {
   fireWindow(miniStyle === 'classic' ? 'classic' : miniVariant);
 }
 
+// Keep the existing download control and its permissions in both layouts.
+// The DOM order also determines tab navigation.
+function positionDownload(now: boolean): void {
+  if (root.dataset.platform === 'ios') return;
+  const download = get('download-track');
+  if (now) get('main-add-playlist').after(download);
+  else get('show-queue').before(download);
+}
+
 function toggleNow(open: boolean): void {
   if (open && root.dataset.windowMode !== 'normal') fireWindow('normal');
   get('now-title').setAttribute('aria-level', open ? '1' : '2');
   root.dataset.presentation = open ? 'now' : 'library';
+  positionDownload(open);
   nowPage.setPage(open);
   if (open) {
     get('close-now').focus({ preventScroll: true });
@@ -916,6 +927,7 @@ document.addEventListener('keydown', event => {
 
 root.dataset.windowMode = 'normal';
 root.dataset.presentation = 'library';
+positionDownload(false);
 const savedSelection = library.value.lastSelection;
 const recentSong = library.value.recent[0]?.song;
 // Older versions only saved listening history. Never expose an account selection
