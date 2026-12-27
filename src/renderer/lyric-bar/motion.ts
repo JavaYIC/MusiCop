@@ -1,5 +1,5 @@
 import type { BarLine } from '../../shared/lyric-bar.js';
-import { singleVocal } from '../../shared/lyric-display.js';
+import { lyricGraphemes, singleVocal } from '../../shared/lyric-display.js';
 
 interface Glyph {
   text: string;
@@ -9,18 +9,13 @@ interface Glyph {
   release: number;
 }
 
-const segmenter = typeof Intl.Segmenter === 'function'
-  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
-
 // Timed words use the same absolute millisecond clock as YRC and SOFA.
 // Divide each interval without rounding so a long run stays in sync.
 export function timedGlyphs(words: BarLine['words']): Glyph[] {
   const result: Glyph[] = [];
   for (const word of words ?? []) {
     if (!word.text || !Number.isFinite(word.startTime) || !Number.isFinite(word.duration)) continue;
-    const units = segmenter
-      ? Array.from(segmenter.segment(word.text), item => item.segment)
-      : Array.from(word.text);
+    const units = lyricGraphemes(word.text);
     const group = singleVocal(word.text);
     const duration = Math.max(0, word.duration);
     // Lyrics often include a trailing space in each word. Keep it in the

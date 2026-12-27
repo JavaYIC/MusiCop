@@ -140,6 +140,19 @@ try {
   await halfSung(desktop, '#line');
   assert.equal(await desktop.locator('#line').textContent(), '僕は君と歌う');
 
+  // The final YRC tag covers both characters. A seek in either direction
+  // must leave just one active character, including inside study annotations.
+  for (const [time, glyph] of [[8, '歌'], [10, 'う'], [8, '歌']]) {
+    await seek(page, time);
+    for (const [window, selector] of [[page, '#lyrics-scroll .active'], [desktop, '#line']]) {
+      await window.waitForFunction(([root, expected]) => {
+        const singing = document.querySelectorAll(root + ' .singing');
+        return singing.length === 1 && singing[0].textContent === expected;
+      }, [selector, glyph]);
+    }
+  }
+  await seek(page, 1);
+
   await page.locator('#timed-lyrics-switch').click();
   await checkLyrics(page, false, true);
   await desktop.waitForFunction(() => document.querySelector('#line').textContent === '僕は君と歌う' &&

@@ -1,5 +1,5 @@
 import type { LyricPreferences, Lyrics, Song, UiAppearance } from '../shared/contracts.js';
-import { attachTiming, readYrc, type TimedWord } from '../shared/timed-lyrics.js';
+import { attachTiming, maxWords, readYrc, type TimedWord } from '../shared/timed-lyrics.js';
 import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import { hasStudyJapanese, LyricsStudy } from './study/index.js';
 import { get, localizedMessage, message } from './dom.js';
@@ -7,7 +7,7 @@ import { getLanguage, onLanguageChange, type MessageKey } from './i18n.js';
 
 import { alignLyrics, readLrc } from '../shared/lyrics.js';
 import type { GenerationInput } from '../shared/lyric-generation.js';
-import { activeCue, cueRange, displayCueTimes, displayPunctuation, latinLine } from '../shared/lyric-display.js';
+import { activeCue, cueRange, displayCueTimes, displayPunctuation, displayWords, latinLine } from '../shared/lyric-display.js';
 import { stageDefaults, type StageSettings } from '../shared/refined.js';
 import { LyricMotion } from './refined/lyric-motion.js';
 import './refined/lyrics.css';
@@ -257,7 +257,14 @@ export class LyricsPanel {
       text: line, translation: primary.plain.length ? (translation.plain[index] ?? '') : '',
       pronunciation: pronunciation.plain[index] ?? '',
     }));
+    // Reserve the original timings before allocating extra glyphs for long phrases.
+    let remaining = maxWords - timed.reduce((count, line) => count + line.words.length, 0);
     for (const line of this.lines) {
+      if (line.words) {
+        const units = displayWords(line.words, remaining);
+        remaining -= units.length - line.words.length;
+        line.words = units;
+      }
       if (!latinLine(line.text)) continue;
       line.text = displayPunctuation(line.text);
       if (line.words) line.words = line.words.map(word => ({ ...word, text: displayPunctuation(word.text) }));

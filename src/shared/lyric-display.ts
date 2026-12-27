@@ -1,4 +1,4 @@
-import type { TimedWord, WordLine } from './timed-lyrics.js';
+import { maxLineWords, type TimedWord, type WordLine } from './timed-lyrics.js';
 
 // Keep the source strings and word boundaries intact for matching and study annotations.
 const ascii: Record<string, string> = {
@@ -16,6 +16,58 @@ export function singleVocal(text: string): boolean {
   const value = text.trim();
   return /^.\p{M}*$/u.test(value) ||
     (/\p{Script=Latin}/u.test(value) && /^[\p{Script=Latin}\p{M}\p{N}\p{P}]+$/u.test(value));
+}
+
+const kanaOrHan = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々]/u;
+const segmenter = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+
+export function lyricGraphemes(text: string): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), part => part.segment)
+    : text.match(/\P{M}\p{M}*|\p{M}+/gu) ?? [];
+}
+
+// SOFA and YRC sometimes time a whole phrase. Estimate only the missing
+// boundaries inside that cue, after matching, without changing the source.
+export function displayWords(words: TimedWord[], extra = maxLineWords): TimedWord[] {
+  if (extra <= 0) return words;
+  const limit = Math.min(maxLineWords, words.length + extra);
+  const result: TimedWord[] = [];
+  for (const word of words) {
+    if (word.text.length < 2 || !kanaOrHan.test(word.text) || !word.duration) {
+      result.push(word);
+      continue;
+    }
+    const parts: string[] = [];
+    let prefix = '', inWord = false;
+    for (const glyph of lyricGraphemes(word.text)) {
+      const single = kanaOrHan.test(glyph);
+      const letter = !single && /[\p{L}\p{N}]/u.test(glyph);
+      if (single || (letter && !inWord)) {
+        parts.push(prefix + glyph);
+        prefix = '';
+      } else if (parts.length) {
+        parts[parts.length - 1] += glyph;
+      } else {
+        prefix += glyph;
+      }
+      // Punctuation and spaces stay in the original text without a separate beat.
+      inWord = letter || (inWord && /^['’\-]$/.test(glyph));
+    }
+    if (parts.length < 2) {
+      result.push(word);
+      continue;
+    }
+    // Keep the same upper bound as YRC parsing and desktop lyric IPC.
+    if (result.length + parts.length > limit) return words;
+    let startTime = word.startTime;
+    for (const [index, text] of parts.entries()) {
+      const end = word.startTime + word.duration * (index + 1) / parts.length;
+      result.push({ text, startTime, duration: end - startTime });
+      startTime = end;
+    }
+  }
+  return result.length > limit ? words : result;
 }
 
 export function displayPunctuation(text: string): string {

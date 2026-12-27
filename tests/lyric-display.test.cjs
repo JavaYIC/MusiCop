@@ -1,10 +1,48 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { latinLine, displayPunctuation, longNote, activeCue, cueRange, displayCueTimes, singleVocal } = require('../.test-build/shared/lyric-display.js');
+const { latinLine, displayPunctuation, displayWords, longNote, activeCue, cueRange, displayCueTimes, singleVocal } = require('../.test-build/shared/lyric-display.js');
 
 test('only individual vocal units light up together, not whole phrases', () => {
   for (const token of [' 歌 ', '海', 'Don’t ', '“Hello!”', 'Été', 'e\u0301', 'co-op']) assert.ok(singleVocal(token));
   for (const phrase of ['', ' ', 'the song', '一段歌词', '朝の光', '你好A']) assert.ok(!singleVocal(phrase));
+});
+
+test('a Japanese phrase gets individual kana and kanji onsets without moving measured cues', () => {
+  const input = [
+    { text: '立ち上がる', startTime: 153340, duration: 1170 },
+    { text: '限', startTime: 154510, duration: 680 },
+    { text: 'り', startTime: 155190, duration: 890 },
+  ];
+  const source = structuredClone(input);
+  const units = displayWords(input);
+  assert.deepEqual(units.map(w => w.text), [...'立ち上がる限り']);
+  assert.deepEqual(units.map(w => w.startTime), [153340, 153574, 153808, 154042, 154276, 154510, 155190]);
+  assert.deepEqual(units.map(w => w.duration), [234, 234, 234, 234, 234, 680, 890]);
+  assert.deepEqual(displayWords(units), units);
+  assert.deepEqual(displayWords(input, 3), input);
+  assert.deepEqual(displayWords(input, 4), units);
+  assert.deepEqual(input, source);
+});
+
+test('graphemes stay intact and punctuation never receives its own beat', () => {
+  const text = '「𠮷か\u3099」 風\u{E0100}、ゲーム！';
+  const units = displayWords([{ text, startTime: 170, duration: 1001 }]);
+  assert.deepEqual(units.map(w => w.text), ['「𠮷', 'か\u3099」 ', '風\u{E0100}、', 'ゲ', 'ー', 'ム！']);
+  assert.equal(units.map(w => w.text).join(''), text);
+  for (const [i, unit] of units.entries()) {
+    assert.equal(unit.startTime + unit.duration, units[i + 1]?.startTime ?? 1171);
+  }
+});
+
+test('mixed lyrics preserve Latin words, separate Han characters and respect the desktop limit', () => {
+  const word = { text: 'Baby Blue', startTime: 2, duration: 1010 };
+  assert.deepEqual(displayWords([word]), [word]);
+  const mixed = displayWords([{ ...word, text: '你好 Don’t stop 2026年' }]);
+  assert.deepEqual(mixed.map(w => w.text), ['你', '好 ', 'Don’t ', 'stop ', '2026', '年']);
+  const long = [{ ...word, text: '歌'.repeat(512) }, word];
+  assert.deepEqual(displayWords(long), long);
+  const empty = { ...word, text: '你好', duration: 0 };
+  assert.deepEqual(displayWords([empty]), [empty]);
 });
 
 function cue(time, startTime, duration) {

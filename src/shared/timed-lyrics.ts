@@ -14,8 +14,8 @@ export interface WordLine extends TimedLine {
 const maxMs = 86_400_000;
 const maxLines = 2_048;
 const maxLineText = 2_048;
-const maxLineWords = 512;
-const maxWords = 25_000;
+export const maxLineWords = 512;
+export const maxWords = 25_000;
 
 function yrcLine(row: string): WordLine | undefined {
   const header = /^\[(\d{1,8}),(\d{1,8})\]/.exec(row);
