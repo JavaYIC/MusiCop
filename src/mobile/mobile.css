@@ -151,6 +151,7 @@
   [data-platform="ios"] #search-view[data-home="true"] #search-results .track-row { grid-template-rows: auto 50px 42px; }
   [data-platform="ios"] .library .view-message { font-size: 14px; }
   [data-platform="ios"] .playback-overlay { font-size: 12px; }
+  [data-platform="ios"] .inline-lyric { top: calc(var(--header-height) + 55px); }
   [data-platform="ios"] .library-playback-status { padding: 7px 12px; gap: 2px 6px; flex-wrap: wrap; text-align: center; }
   [data-platform="ios"] .playlist-actions .primary-button, [data-platform="ios"] .playlist-actions .secondary-button { padding-inline: 8px; }
   [data-platform="ios"] .dialog { padding: 14px; }

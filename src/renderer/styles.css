@@ -505,6 +505,26 @@ button.lyric-line:hover { color: var(--text); background: var(--surface-hover); 
   min-width: 0;
 }
 .inline-lyric {
+  --bar-gap: 12px;
+  --bar-edge: 16px;
+  position: absolute;
+  inset: 90px 32px calc(var(--footer-height) + var(--bar-gap)) 236px;
+  display: flex;
+  pointer-events: none;
+}
+.inline-lyric[data-x="right"] { justify-content: flex-end; }
+.inline-lyric[data-x="center"] { justify-content: center; }
+.inline-lyric[data-y="top"] { align-items: flex-start; }
+.inline-lyric[data-y="center"] { align-items: center; }
+.inline-lyric[data-y="bottom"] { align-items: flex-end; }
+.inline-lyric.bar-interactive .mc-bar-surface { pointer-events: auto; }
+.my-floating .inline-lyric { --bar-gap: 24px; --bar-edge: 30px; }
+.inline-lyric.bar-attached { --bar-gap: 0px; }
+.inline-lyric.bar-docked { left: var(--bar-edge); right: var(--bar-edge); }
+@media (max-width: 900px) {
+  .inline-lyric { left: var(--bar-edge); right: var(--bar-edge); }
+}
+.cover-lyric {
   padding: 7px 20px;
   background: var(--canvas);
   color: var(--accent);
@@ -956,8 +976,8 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 :root[data-presentation="now"][data-player-display="cover"] .stage-song { justify-self: center; }
 :root[data-presentation="now"][data-player-display="cover"] .artwork { margin-inline: auto; }
 :root[data-presentation="now"][data-player-display="cover"] .now-info { text-align: center; }
-:root[data-presentation="now"]:not([data-player-display="cover"]) .inline-lyric { display: none; }
-:root[data-presentation="now"] .inline-lyric { color: var(--stage-text); background: color-mix(in srgb, var(--stage-canvas) 92%, transparent); }
+:root[data-presentation="now"] .inline-lyric { display: none; }
+:root[data-presentation="now"] .cover-lyric { color: var(--stage-text); background: color-mix(in srgb, var(--stage-canvas) 92%, transparent); }
 
 :root[data-presentation="now"] .player {
   grid-template: 24px 44px / 34px minmax(65px, 7.6vw) minmax(195px, 1fr) max-content max-content 69px;

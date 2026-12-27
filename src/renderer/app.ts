@@ -291,12 +291,17 @@ function toggleNow(open: boolean): void {
 
 let lyricFrame = 0;
 let lyricsVisible = false;
-const inline = get('inline-lyric');
+const inline = get('cover-lyric');
 let inlineWords: ReturnType<Player['lyricAt']>['words'];
+function paintingBar(): boolean {
+  return root.dataset.presentation === 'library' && root.dataset.windowMode === 'normal' && appearances.lyricBar.visible;
+}
 function paintCurrentWords(): void {
   lyricFrame = 0;
-  if (!player.lyricsPanel.timed || !player.isPlaying || document.hidden) return;
-  player.lyricsPanel.sync(player.elapsed);
+  const bar = paintingBar();
+  if ((!player.lyricsPanel.timed && !bar) || !player.isPlaying || document.hidden) return;
+  if (bar) appearances.lyricBar.syncPlayback(player.lyricsPanel, player.elapsed, true, player.current?.title);
+  if (player.lyricsPanel.timed) player.lyricsPanel.sync(player.elapsed);
   if (!inline.hidden && inlineWords) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
   lyricFrame = requestAnimationFrame(paintCurrentWords);
 }
@@ -309,8 +314,10 @@ function publishTimeline(): void {
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
   const settings = appearances.current;
   const line = player.lyricAt();
-  const showInline = Boolean(song && line.text && settings.inlineLyrics);
-  if (line.words !== inlineWords || (!line.words && inline.textContent !== line.text)) {
+  appearances.lyricBar.syncPlayback(player.lyricsPanel, player.elapsed, playing, song?.title);
+  const showInline = Boolean(root.dataset.presentation === 'now' && settings.playerDisplay === 'cover'
+    && song && line.text && settings.inlineLyrics);
+  if (showInline && (line.words !== inlineWords || (!line.words && inline.textContent !== line.text))) {
     inlineWords = line.words;
     if (line.words) renderWords(inline, line.words);
     else {
@@ -319,8 +326,8 @@ function publishTimeline(): void {
     }
   }
   if (line.words && showInline) syncWords(inline, player.elapsed + player.lyricsPanel.offset);
-  if (!lyricFrame && player.lyricsPanel.timed && playing) paintCurrentWords();
   inline.hidden = !showInline;
+  if (!lyricFrame && (player.lyricsPanel.timed || paintingBar()) && playing) paintCurrentWords();
   if (song && playing && songKey(song) !== lastPlayed) {
     lastPlayed = songKey(song);
     library.play(song);
@@ -912,7 +919,8 @@ const savedSelection = library.value.lastSelection;
 const recentSong = library.value.recent[0]?.song;
 // Older versions only saved listening history. Never expose an account selection
 // before session restoration, or replace a new selection made during login.
-player.restoreSelection(savedSelection ?? (recentSong && { song: recentSong, fromAccount: false }));
+player.restoreSelection(savedSelection ?? (recentSong && { song: recentSong, fromAccount: false }),
+  false, appearances.current.lyricBar?.enabled);
 api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) => {
   lyricsVisible = visible;
   publishTimeline();
@@ -941,7 +949,7 @@ await showHome(elapsedRoute);
 void login.initialize().then(() => {
   if (login.connected && !playbackChanged &&
       (savedSelection?.fromAccount || savedSelection?.queue?.some(item => item.fromAccount))) {
-    player.restoreSelection(savedSelection, true);
+    player.restoreSelection(savedSelection, true, appearances.current.lyricBar?.enabled);
     renderQueue();
   }
 });

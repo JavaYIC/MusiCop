@@ -54,6 +54,8 @@ export class LyricsPanel {
   get timed(): boolean { return this.hasWords && this.stage.showKaraoke; }
   get offset(): number { return this.stage['lyric-offset'] / 1000; }
   get hasTimestamps(): boolean { return this.times.length !== 0; }
+  get barLines(): readonly DisplayLyric[] { return this.lines; }
+  get barTimes(): readonly number[] { return this.times; }
   get copyMode(): boolean { return this.copying; }
   entry(target: HTMLElement): DisplayLyric | undefined { return this.lines[this.elements.indexOf(target)]; }
 

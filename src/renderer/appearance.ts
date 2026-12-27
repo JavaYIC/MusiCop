@@ -1,7 +1,8 @@
 import type { UiAppearance } from '../shared/contracts.js';
 import { materialDefaults } from '../shared/material.js';
 import { MaterialSkin } from './material/skin.js';
-import { paletteFor, sampleMaterialCover } from './material/colors.js';
+import { dynamicPalettes, paletteFor, sampleMaterialCover } from './material/colors.js';
+import { FloatingLyricBar } from './lyric-bar/controller.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
 type SettingsSection = readonly [name: MessageKey, contents: HTMLElement];
@@ -152,6 +153,7 @@ export class AppearanceController {
   private readonly refreshControls: Array<() => void> = [];
   private readonly sampledColors = new Map<string, { classic?: string; material?: string }>();
   private readonly skins: MaterialSkin;
+  readonly lyricBar: FloatingLyricBar;
   private materialColor?: string;
   private requestedMaterial = false;
   private appearance: UiAppearance;
@@ -169,10 +171,12 @@ export class AppearanceController {
       this.closePalette?.();
       this.sampleArtwork(true);
     });
+    this.lyricBar = new FloatingLyricBar(lyricBar => this.update({ lyricBar }));
     const sections: SettingsSection[] = [
       ['appearance.tab', this.generalAppearance()],
       ['appearance.sidebar', this.sidebarSettings()],
       ['skin.tab', this.skinSettings()],
+      ['bar.tab', this.lyricBar.section],
     ];
     if (!this.mobile) sections.push(['ui.miniPlayer', this.miniSettings()], ['lyrics.desktop', this.desktopLyricsSettings()]);
     this.bindSettings('app-settings', 'appearance-settings-dialog', 'ui.settings', sections);
@@ -198,7 +202,8 @@ export class AppearanceController {
 
   private get needsCoverSeed(): boolean {
     const options = this.appearance.material ?? materialDefaults;
-    return this.skins.trigger.getAttribute('aria-expanded') === 'true' ||
+    return this.appearance.lyricBar?.backgroundMode === 'cover' ||
+      this.skins.trigger.getAttribute('aria-expanded') === 'true' ||
       (this.appearance.skin === 'material' && options.source === 'cover' && options.scheme.startsWith('dynamic-'));
   }
 
@@ -210,6 +215,10 @@ export class AppearanceController {
   update(patch: Partial<UiAppearance>): void {
     const previous = this.appearance;
     const next = { ...previous, ...patch };
+    if (patch.lyricBar) next.inlineLyrics = patch.lyricBar.enabled;
+    else if (patch.inlineLyrics !== undefined && next.lyricBar) {
+      next.lyricBar = { ...next.lyricBar, enabled: patch.inlineLyrics };
+    }
     if (patch.hiddenNav) next.hiddenNav = [...patch.hiddenNav];
     const keys = Object.keys(patch) as Array<keyof UiAppearance>;
     const unchanged = keys.every((key) => key === 'hiddenNav'
@@ -284,6 +293,11 @@ export class AppearanceController {
     const originalDark = this.appearance.playerTheme === 'app' ? this.defaultTheme === 'dark' : playerDark;
     const base = rgb(originalDark ? '#191918' : '#f8f8f6');
     const coverSeed = this.coverColor ? rgb(this.coverColor) : originalSeed;
+    const scheme = this.appearance.material?.scheme ?? '';
+    const family = scheme.startsWith('dynamic-') ? scheme.replace(/-(dark|light|auto)$/, '') : 'dynamic-default';
+    const cover = this.appearance.lyricBar?.backgroundMode === 'cover' && this.materialColor
+      ? dynamicPalettes(this.materialColor)[family + (dark ? '-dark' : '-light')] : undefined;
+    this.lyricBar.sync(this.appearance, dark, hex(coverSeed), cover);
     const tones = { off: 0, soft: 0.08, vivid: 0.22, tinted: 0.14 };
     const tint = coverTone === 'tinted' ? blend(coverSeed, originalSeed, 0.6) : coverSeed;
     const originalBackground = blend(base, tint, tones[coverTone]);

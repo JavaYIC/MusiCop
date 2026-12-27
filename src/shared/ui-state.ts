@@ -1,6 +1,7 @@
 import type { LibraryEntry, PlaybackItem, PlaybackSelection, Playlist, UiAppearance, UiState, UserLibrary } from './contracts.js';
 import { normalizeStage } from './refined.js';
 import { normalizeMaterial } from './material.js';
+import { barSnapshot, normalizeBar } from './lyric-bar.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
 
@@ -47,6 +48,7 @@ function artwork(value: unknown): string | undefined {
 
 export function normalizeAppearance(value: unknown): UiAppearance {
   const data = record(value);
+  const bar = data.lyricBar === undefined ? undefined : normalizeBar(data.lyricBar);
   const offset = typeof data.desktopOffsetMs === 'number' && Number.isFinite(data.desktopOffsetMs)
     ? Math.round(data.desktopOffsetMs / 100) * 100 : 0;
   const accent = typeof data.accent === 'string' && /^#[a-f\d]{6}$/i.test(data.accent)
@@ -65,7 +67,8 @@ export function normalizeAppearance(value: unknown): UiAppearance {
     coverTone: options(data.coverTone, ['off', 'soft', 'vivid', 'tinted'], initialAppearance.coverTone),
     playerDisplay: options(data.playerDisplay, ['both', 'lyrics', 'cover'], initialAppearance.playerDisplay),
     lyricShadow: typeof data.lyricShadow === 'boolean' ? data.lyricShadow : initialAppearance.lyricShadow,
-    inlineLyrics: typeof data.inlineLyrics === 'boolean' ? data.inlineLyrics : initialAppearance.inlineLyrics,
+    inlineLyrics: bar?.enabled ?? (typeof data.inlineLyrics === 'boolean' ? data.inlineLyrics : initialAppearance.inlineLyrics),
+    ...(bar ? { lyricBar: bar } : {}),
     desktopOffsetMs: Math.min(5000, Math.max(-5000, offset)),
     miniStyle: options(data.miniStyle, ['classic', 'adaptive'], initialAppearance.miniStyle),
     miniVariant: options(data.miniVariant, ['strip', 'cover', 'wide'], initialAppearance.miniVariant),
@@ -197,6 +200,7 @@ export function appearanceSnapshot(value: UiAppearance): UiAppearance {
   const keys = Object.keys(clean) as Array<keyof UiAppearance>;
   const stage = value?.refined;
   const material = value?.material;
+  if (value?.lyricBar !== undefined) clean.lyricBar = barSnapshot(value.lyricBar);
   if ((value?.skin !== undefined && value.skin !== clean.skin) ||
       (clean.material && (!material || Object.keys(material).length !== Object.keys(clean.material).length ||
         Object.entries(clean.material).some(([key, entry]) => material[key as keyof typeof material] !== entry)))) {
@@ -208,7 +212,7 @@ export function appearanceSnapshot(value: UiAppearance): UiAppearance {
     throw new Error('Invalid playback appearance');
   }
   if (!Array.isArray(value?.hiddenNav) || value.hiddenNav.length !== clean.hiddenNav.length ||
-      keys.some(key => key !== 'hiddenNav' && key !== 'refined' && key !== 'material' && value[key] !== clean[key])) {
+      keys.some(key => key !== 'hiddenNav' && key !== 'refined' && key !== 'material' && key !== 'lyricBar' && value[key] !== clean[key])) {
     throw new Error('Invalid appearance snapshot');
   }
   return clean;

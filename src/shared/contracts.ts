@@ -86,6 +86,7 @@ export interface UiAppearance extends Partial<LyricPreferences> {
   playerDisplay: 'both' | 'lyrics' | 'cover';
   lyricShadow: boolean;
   inlineLyrics: boolean;
+  lyricBar?: import('./lyric-bar.js').BarSettings;
   desktopOffsetMs: number;
   miniStyle: 'classic' | 'adaptive';
   miniVariant: 'strip' | 'cover' | 'wide';

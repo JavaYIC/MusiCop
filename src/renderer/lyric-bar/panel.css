@@ -1,0 +1,120 @@
+.appearance-dialog:has(.bar-section:not([hidden])) {
+  width: min(884px, calc(100vw - 38px));
+  height: min(780px, calc(100dvh - 40px));
+}
+.appearance-dialog-nav { overflow: auto; }
+.appearance-section.bar-section { grid-template-columns: minmax(0, 1fr); }
+.appearance-section:has(.mc-bar-options) > .appearance-section-heading { display: none; }
+.mc-bar-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 16px;
+  container-type: inline-size;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.mc-bar-options :is(.bar-master, .bar-tools, .bar-row) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.mc-bar-options :is(.bar-tools, .bar-row) { flex-wrap: wrap; }
+.bar-master { cursor: pointer; }
+.bar-master strong { font-weight: 630; }
+.bar-master[data-setting="enabled"] strong { font-size: 17px; }
+.bar-master .appearance-hint { display: block; margin-top: 3px; }
+.bar-master small { color: var(--muted); font-size: 12px; }
+
+.bar-demo {
+  display: flex;
+  min-width: 0;
+  min-height: 148px;
+  margin-top: 8px;
+  padding: 18px;
+  border-radius: 14px;
+  overflow: hidden;
+  --demo-sun: #ddaa80;
+  --demo-sky: #acc5d2;
+  --demo-start: #afdbcf;
+  --demo-mid: #e5e3d2;
+  --demo-end: #eac8b2;
+  background:
+    radial-gradient(circle at 85% 80%, var(--demo-sun) 0 12%, transparent 12.5%),
+    linear-gradient(122deg, transparent 50%, var(--demo-sky) 50% 64%, transparent 64%),
+    linear-gradient(112deg, var(--demo-start), var(--demo-mid) 65%, var(--demo-end));
+}
+.bar-demo-dark {
+  --demo-sun: #9c6554;
+  --demo-sky: #4c5879;
+  --demo-start: #1f4c4b;
+  --demo-mid: #2b3449;
+  --demo-end: #493646;
+}
+.bar-demo-attached {
+  padding-bottom: 0;
+  border-bottom: 4px solid var(--appearance-border);
+}
+.bar-look { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.bar-slider {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 7.25em minmax(0, 1fr) 3.75em;
+  gap: 10px;
+}
+.bar-slider input { min-width: 0; }
+.bar-slider output { text-align: right; font-variant-numeric: tabular-nums; }
+.bar-group {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  min-width: 0;
+}
+.bar-group summary { cursor: pointer; font-weight: 650; color: var(--text); }
+.bar-group summary::marker { color: var(--muted); }
+.bar-group summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.bar-group summary:hover { color: var(--accent); }
+.bar-group .appearance-hint { margin: 6px 0 12px; }
+.bar-row {
+  padding: 10px 0;
+  min-height: 43px;
+  border-top: 1px solid var(--line);
+}
+.bar-row label { cursor: pointer; }
+.bar-row > :last-child { margin-inline-start: auto; }
+.bar-row :is(select, input:not([type="checkbox"])) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 8px;
+  min-height: 32px;
+  border: 1px solid var(--appearance-border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.bar-row select { width: 172px; cursor: pointer; }
+.bar-row input[type="number"] { width: 94px; font-variant-numeric: tabular-nums; }
+.bar-row input[type="text"] { width: 200px; }
+.bar-color { display: flex; gap: 7px; min-width: 0; max-width: 100%; }
+.bar-row .bar-color input[type="text"] {
+  width: 92px;
+  font-family: Consolas, ui-monospace, monospace;
+}
+.bar-row .bar-color input[type="color"] { width: 36px; padding: 3px; cursor: pointer; }
+.bar-color input::-webkit-color-swatch-wrapper { padding: 0; }
+.bar-color input::-webkit-color-swatch { border: none; border-radius: 3px; }
+.bar-disabled { opacity: .58; }
+.bar-row.bar-disabled :is(input, label, select) { cursor: default; }
+#lyric-bar-confirm-reset { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+
+@container (max-width: 350px) {
+  .bar-demo { padding-inline: 10px; }
+  .bar-slider {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .bar-slider input { grid-row: 2; grid-column: 1 / -1; }
+  .bar-row label { font-size: 13px; }
+}

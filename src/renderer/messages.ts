@@ -1,6 +1,7 @@
 export const messages = {
   'skin.palette': ['调色盘 · Material You', 'Palette · Material You'],
   'skin.tab': ['皮肤', 'Skins'],
+  'bar.tab': ['悬浮歌词栏', 'Floating lyric bar'],
   'skin.default': ['默认', 'Default'],
   'skin.configure': ['打开调色盘', 'Open palette'],
   'skin.hint': ['明暗和主题色由 Material You 调色盘控制。', 'Choose colors and brightness in the Material You palette.'],

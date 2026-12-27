@@ -40,7 +40,8 @@ export function sampleMaterialCover(image: HTMLImageElement): string | undefined
   return hexFromArgb(Score.score(histogram)[0]);
 }
 
-type Palettes = Readonly<Record<string, MaterialPalette>>;
+type DynamicPalette = MaterialPalette & { container: string; text: string };
+type Palettes = Readonly<Record<string, DynamicPalette>>;
 let last: { color: number; palettes: Palettes } | undefined;
 
 // Auto shares the current system mode's colors with the corresponding light or dark tile.
@@ -48,7 +49,7 @@ export function dynamicPalettes(seed: string): Palettes {
   const color = argbFromHex(/^#[\da-f]{6}$/i.test(seed) ? seed : '#6750a4');
   if (last?.color === color) return last.palettes;
 
-  const palettes: Record<string, MaterialPalette> = {};
+  const palettes: Record<string, DynamicPalette> = {};
   const hct = Hct.fromInt(color);
   const base = themeFromSourceColor(color);
   const { neutral } = base.palettes;
@@ -63,6 +64,8 @@ export function dynamicPalettes(seed: string): Palettes {
         palettes[id] = {
           light,
           primary: hexFromArgb(scheme.primary),
+          container: hexFromArgb(scheme.primaryContainer),
+          text: hexFromArgb(scheme.onSurface),
           secondary: hexFromArgb(scheme.secondary),
           background: hexFromArgb(scheme.inverseOnSurface),
           surface: hexFromArgb(Hct.from(neutral.hue, neutral.chroma, light ? 97.5 : 15).toInt()),
@@ -72,6 +75,8 @@ export function dynamicPalettes(seed: string): Palettes {
         palettes[id] = {
           light,
           primary: hexFromArgb(MaterialDynamicColors.primary.getArgb(scheme)),
+          container: hexFromArgb(MaterialDynamicColors.primaryContainer.getArgb(scheme)),
+          text: hexFromArgb(MaterialDynamicColors.onSurface.getArgb(scheme)),
           secondary: hexFromArgb(MaterialDynamicColors.secondary.getArgb(scheme)),
           background: hexFromArgb(MaterialDynamicColors.background.getArgb(scheme)),
           surface: hexFromArgb(MaterialDynamicColors.surfaceContainerLowest.getArgb(scheme)),

@@ -47,6 +47,7 @@ export class Player {
   private restoredAt = 0;
   private index = -1;
   private generation = 0;
+  private lyricPreview?: { entry: QueueEntry; request: ReturnType<MusicApi['lyrics']> };
   private loginVersion = 0;
   private playbackBlock: PlaybackBlock | undefined;
   private currentMedia: { source?: SongSource; providerName?: string; pluginId?: string } = {};
@@ -206,7 +207,7 @@ export class Player {
     };
   }
 
-  restoreSelection(saved: PlaybackSelection | undefined, signedIn = false): void {
+  restoreSelection(saved: PlaybackSelection | undefined, signedIn = false, previewLyrics = false): void {
     const allowed = (item: PlaybackItem) => !item.fromAccount || signedIn;
     const items = saved?.queue ?? (saved ? [saved] : []);
     this.entries = [];
@@ -223,6 +224,7 @@ export class Player {
     this.restoredAt = this.index >= 0 || detached ? (saved?.positionMs ?? 0) / 1000 : 0;
     if (this.index < 0 && this.entries.length) this.index = 0;
     this.showSelection(true);
+    if (previewLyrics && (this.index >= 0 || detached)) this.previewSelection();
   }
 
   playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
@@ -311,8 +313,25 @@ export class Player {
   }
 
   private showSelection(restoring: boolean): void {
+    this.lyricPreview = undefined;
     this.lyricsPanel.showStatus('ui.lyricsOnPlay');
     this.renderTrack(this.current, restoring);
+  }
+
+  // Restore the paused bar without preparing audio. A login refresh, a new
+  // selection or starting playback invalidates this preview immediately.
+  private previewSelection(): void {
+    const entry = this.selected;
+    const { song } = entry;
+    const request = this.api.lyrics(song.source, song.id);
+    const preview = this.lyricPreview = { entry, request };
+    void request.then(lyrics => {
+      if (this.lyricPreview !== preview || entry !== this.selected) return;
+      this.lyricsPanel.show(lyrics, this.elapsed, song);
+      this.timelineChanged();
+    }).catch(() => {
+      if (this.lyricPreview === preview) this.lyricPreview = undefined;
+    });
   }
 
   private renderTrack(song: Song, keepHistory: boolean): void {
@@ -366,7 +385,10 @@ export class Player {
     this.lyricsPanel.showStatus('lyrics.loading');
     this.renderTrack(song, false);
 
-    void this.api.lyrics(song.source, song.id).then((lyrics) => {
+    const preview = this.lyricPreview;
+    this.lyricPreview = undefined;
+    const request = preview?.entry === this.selected ? preview.request : this.api.lyrics(song.source, song.id);
+    void request.then((lyrics) => {
       if (generation === this.generation) {
         this.lyricsPanel.show(lyrics, this.audio.currentTime, song);
         this.timelineChanged();

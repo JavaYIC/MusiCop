@@ -72,12 +72,14 @@ async function checkLyrics(page, timed, study) {
   assert.equal(await active.locator('.lyric-translation').textContent(), '我和你歌唱');
   assert.equal(await page.locator('#study-toggle').isVisible(), study);
   assert.equal(await page.locator('#word-timing-indicator').isVisible(), timed);
-  assert.equal(await page.locator('#inline-lyric').textContent(), '僕は君と歌う');
+  assert.equal(await page.locator('#inline-lyric .is-current .mc-bar-original').textContent(), '僕は君と歌う');
+  assert.equal(await page.locator('#inline-lyric .is-current .mc-bar-translation').textContent(), '我和你歌唱');
   if (timed) {
     await halfSung(page, '#lyrics-scroll .lyric-line.active');
-    await halfSung(page, '#inline-lyric');
+    await page.waitForFunction(() => Math.abs(Number(document.querySelector(
+      '#inline-lyric .is-current .mc-bar-char')?.dataset.progress) - .5) < .011);
   } else {
-    assert.equal(await page.locator('#lyrics-scroll .timed-word, #inline-lyric .timed-word').count(), 0);
+    assert.equal(await page.locator('#lyrics-scroll .timed-word, #inline-lyric .mc-bar-char').count(), 0);
   }
   if (fromLibrary) await page.locator('#close-now').click();
 }
@@ -150,8 +152,8 @@ try {
   await page.locator('#word-lyrics-switch').click();
   await checkLyrics(page, true, true);
   await seek(page, 14);
-  await page.waitForFunction(() => document.querySelector('#inline-lyric').textContent === '空が青い');
-  assert.equal(await page.locator('.lyric-line.active .timed-word, #inline-lyric .timed-word').count(), 0);
+  await page.waitForFunction(() => document.querySelector('#inline-lyric .is-current .mc-bar-original')?.textContent === '空が青い');
+  assert.equal(await page.locator('.lyric-line.active .timed-word, #inline-lyric .mc-bar-char').count(), 0);
   await desktop.waitForFunction(() => document.querySelector('#line').textContent === '空が青い' &&
     !document.querySelector('#line .timed-word'));
   await page.locator('#desktop-lyrics-toggle').click();
