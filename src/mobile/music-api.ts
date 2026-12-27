@@ -2,10 +2,12 @@ import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import type { RendererMusicApi, StreamResult } from '../shared/contracts.js';
 import { stageLink } from '../shared/now-playing.js';
 import { playbackMessages } from '../shared/playback.js';
+import { PlaybackPlanner } from '../shared/playback-planner.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { MobileNetease } from './netease.js';
 import type { NeteaseRequest, NeteaseSession } from './netease.js';
-import { jsonBody, resolveMobileFish } from './media.js';
+import { jsonBody, publicMediaRequest, resolveMobileFish } from './media.js';
+import { BackupSources, validAttempts } from '../shared/backup-sources.js';
 import type { PublicMediaRequest } from './media.js';
 import { MobileUiState } from './ui-state.js';
 
@@ -38,8 +40,41 @@ const browserSession: NeteaseSession = {
 export function createMobileMusicApi(services: MobileServices = {}): RendererMusicApi {
   const ios = Capacitor.getPlatform() === 'ios';
   const netease = new MobileNetease(services.session ?? (ios ? nativeSession : browserSession), ios || Boolean(services.session));
-  const ui = new MobileUiState(services.storage ?? storage());
+  const local = services.storage ?? storage();
+  const ui = new MobileUiState(local);
+  const mappingKey = 'musicop.ios.kuwo.v1';
+  const request = services.publicMedia ?? publicMediaRequest;
+  const backups = new BackupSources({
+    fish: (song, signal) => resolveMobileFish(song, request, signal),
+    request,
+    cache: local && {
+      async read() { return JSON.parse(local.getItem(mappingKey) ?? 'null'); },
+      async write(value) { local.setItem(mappingKey, JSON.stringify(value)); },
+    },
+  });
 
+  const planner = new PlaybackPlanner({
+    backups,
+    song: id => netease.song(id),
+    async official(id) {
+      const signedIn = Boolean(await netease.account().catch(() => null));
+      const direct = await netease.stream(id, signedIn).catch(() => undefined);
+      if (direct?.url) {
+        const track = await netease.song(id).catch(() => undefined);
+        return { ok: true, url: direct.url.href, media: {
+          providerName: '网易云音乐', durationMs: track?.durationMs || undefined,
+        } };
+      }
+      if (direct?.preview && !signedIn) {
+        return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: playbackMessages.guestPreview, preview: true };
+      }
+      return {
+        ok: false, code: 'FULL_STREAM_UNAVAILABLE', preview: direct?.preview, temporary: !direct,
+        message: !direct ? playbackMessages.network : direct.preview ? playbackMessages.accountPreview : playbackMessages.unavailable,
+      };
+    },
+  });
+  netease.onSessionChange = () => planner.resetSession();
   return {
     async search(query) {
       const value = query.trim().slice(0, 100);
@@ -60,29 +95,15 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
       if (source === 'netease') return netease.lyrics(id);
       throw new Error('iOS 版暂不支持桌面音源插件。');
     },
-    async stream(source, id): Promise<StreamResult> {
+    async prepareNext(id) { planner.prepareNext(id); },
+    async stream(source, id, failedSources = []): Promise<StreamResult> {
+      if (!validAttempts(failedSources)) throw new Error('输入内容无效。');
+      if (source !== 'netease') planner.cancel();
       if (source === 'demo') return { ok: true, url: './' + demoAudioPath(id) };
       if (source !== 'netease' || !/^\d{1,20}$/.test(id)) {
         return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '这首歌在 iOS 版暂无可用音源。' };
       }
-      const signedIn = Boolean(await netease.account().catch(() => null));
-      const direct = await netease.stream(id, signedIn).catch(() => undefined);
-      const track = await netease.song(id).catch(() => undefined);
-      if (direct?.url) {
-        return { ok: true, url: direct.url.href, media: {
-          providerName: '网易云音乐', durationMs: track?.durationMs || undefined,
-        } };
-      }
-      const alternate = track ? await resolveMobileFish(track, services.publicMedia) : undefined;
-      if (alternate && track) {
-        return { ok: true, url: alternate.href, media: { providerName: 'Fish', durationMs: track.durationMs } };
-      }
-      if (direct?.preview && !signedIn) {
-        return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: playbackMessages.guestPreview };
-      }
-      const message = !direct ? playbackMessages.network
-        : direct.preview ? playbackMessages.accountPreview : playbackMessages.unavailable;
-      return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message };
+      return planner.play(id, failedSources);
     },
     async download() { return 'cancelled'; },
     qrStart: () => netease.qrStart(),

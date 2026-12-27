@@ -32,7 +32,14 @@ const capture = process.argv.find(arg => arg.startsWith('--screens='))?.slice(10
 const engine = process.argv.includes('--webkit') ? webkit : chromium;
 const channel = process.argv.find(arg => arg.startsWith('--channel='))?.slice(10);
 const sizes = [[320,568], [375,667], [390,844], [430,932], [667,375], [844,390], [768,1024], [1024,768]];
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+// Windows can assign a loopback port in the browser's blocked IRC range.
+// Pick a different ephemeral port before starting the browser in that case.
+for (;;) {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  if (port < 6665 || port > 6669) break;
+  await new Promise(resolve => server.close(resolve));
+}
 const url = 'http://127.0.0.1:' + server.address().port;
 let browser;
 try {
@@ -72,7 +79,18 @@ try {
       ],
       nativePromise: async (plugin, method, options) => {
         if (plugin === 'CapacitorHttp' && method === 'get') {
-          window.alternateAttempts = (window.alternateAttempts ?? 0) + 1;
+          const endpoint = new URL(options.url);
+          (window.alternateAttempts ??= []).push(endpoint.hostname);
+          if (window.kuwoFixture && endpoint.hostname === 'oiapi.net') {
+            const row = { rid: 'MUSIC_99', song: 'A very long test title · 测试歌曲', singer: 'Fixture artist',
+              time: '24', album: 'Album' };
+            const data = endpoint.searchParams.has('n')
+              ? { ...row, id: 99, url: 'https://kw-er.kuwo.cn/fixture.mp3' } : { items: [row] };
+            return { status: 200, data: JSON.stringify({ code: 1, data }) };
+          }
+          if (window.kuwoFixture && endpoint.hostname === 'music-api.gdstudio.xyz') {
+            return { status: 200, data: { url: 'https://m7.music.126.net/fixture.mp3', br: 128, size: 384000 } };
+          }
           return { status: 200, data: JSON.stringify({ code: 404, data: null }) };
         }
         if (plugin !== 'MusiCopCredentials') throw new Error('Unexpected bridge call');
@@ -188,7 +206,10 @@ try {
   await page.locator('#library-playback-status').waitFor();
   assert.match(await page.locator('#library-playback-status-text').innerText(), /当前账号.*试听.*备用音源/);
   assert.ok(await page.locator('#library-playback-login').isHidden());
-  assert.equal(await page.evaluate(() => window.alternateAttempts), 2);
+  const fish = ['musicapi.haitangw.net', 'music.haitangw.cc'];
+  const gd = 'music-api.gdstudio.xyz';
+  // The private fixture lacks artist and album. Never search Kuwo by title alone.
+  assert.deepEqual(await page.evaluate(() => window.alternateAttempts), [gd, ...fish]);
   await inspect('account-preview');
   await page.locator('#nav-search').tap();
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 0);
@@ -316,7 +337,8 @@ try {
   await page.locator('#search-results [data-song-id="6001"] .track-select').tap();
   await page.locator('#library-playback-login').waitFor();
   assert.match(await page.locator('#library-playback-status-text').innerText(), /guests.*preview.*alternate/);
-  assert.equal(await page.evaluate(() => window.alternateAttempts), 2);
+  const allSources = [gd, ...fish, 'oiapi.net', 'search.kuwo.cn'];
+  assert.deepEqual(await page.evaluate(() => window.alternateAttempts), allSources);
   for (const [width, height] of [[320,568], [390,844], [667,375], [768,1024]]) {
     await page.setViewportSize({ width, height });
     await inspect('guest-preview');
@@ -333,7 +355,21 @@ try {
   await page.locator('#playback-retry').tap();
   await page.locator('#playback-login').waitFor();
   assert.equal(await page.evaluate(() => window.playbackAttempts), 3);
-  assert.equal(await page.evaluate(() => window.alternateAttempts), 6);
+  assert.deepEqual(await page.evaluate(() => window.alternateAttempts), [...allSources, ...allSources, ...allSources]);
+  // Test the native HTTP bridge contract without requesting external media.
+  const backup = await page.evaluate(async () => {
+    window.kuwoFixture = true;
+    window.alternateAttempts = [];
+    const first = await window.music.stream('netease', '6001');
+    const initial = await window.music.stream('netease', '6001', first.media.backupAttempts);
+    const repeat = await window.music.stream('netease', '6001');
+    const cached = await window.music.stream('netease', '6001', repeat.media.backupAttempts);
+    const denied = await window.music.stream('netease', '6001', cached.media.backupAttempts);
+    return [first.media.backupSource, initial.media.backupSource, repeat.media.backupSource, cached.media.backupSource,
+      denied.code, window.alternateAttempts];
+  });
+  assert.deepEqual(backup, ['gd', 'kuwo', 'gd', 'kuwo', 'LOGIN_REQUIRED_FOR_FULL_STREAM',
+    [gd, ...fish, 'oiapi.net', 'oiapi.net', gd, ...fish, 'oiapi.net', 'search.kuwo.cn']]);
   await page.locator('#close-now').tap();
   await page.locator('#nav-search').tap();
   await page.locator('#search-results .track-select').first().tap();

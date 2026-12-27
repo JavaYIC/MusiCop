@@ -7,6 +7,8 @@
   "include": [
     "src/shared/**/*.ts",
     "src/main/ui-store.ts",
+    "src/main/mapping-store.ts",
+    "src/main/netease.ts",
     "src/main/update-session.ts",
     "src/main/plugins.ts",
     "src/main/lx-plugins.ts",

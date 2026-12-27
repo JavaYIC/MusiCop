@@ -124,6 +124,7 @@ function songRows(values: unknown): Song[] {
 }
 
 export class MobileNetease {
+  onSessionChange?: () => void;
   private qr?: PendingQr;
   private qrGeneration = 0;
   private cachedAccount: Account | null | undefined;
@@ -249,6 +250,7 @@ export class MobileNetease {
         if (!signedIn) throw new Error();
         await this.session.set({ candidateId });
         this.sessionVersion++;
+        this.onSessionChange?.();
         this.songsById.clear();
         this.cachedAccount = signedIn;
         if (this.qr === pending) this.qr = undefined;
@@ -290,6 +292,7 @@ export class MobileNetease {
       await this.accountRequest?.catch(() => null);
       try { await this.session.clear(); } catch { throw new Error('暂时无法退出网易云账号，请重试。'); }
       this.sessionVersion++;
+      this.onSessionChange?.();
       this.songsById.clear();
       this.cachedAccount = null;
     });

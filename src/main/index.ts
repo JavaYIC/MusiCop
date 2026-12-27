@@ -1,13 +1,19 @@
+import { probeMedia } from './media-probe.js';
+import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
 import { lyricTaskHandler } from './lyric-tasks.js';
+import { PlaybackPlanner } from '../shared/playback-planner.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
 import { resolveFishAudio } from './fish.js';
+import { BackupSources, validAttempts } from '../shared/backup-sources.js';
+import { readPublicJson } from './public-https.js';
+import { mappingStore } from './mapping-store.js';
 import { IncompetechProvider } from './incompetech.js';
 import { NeteaseError, NeteasePlaybackError, NeteaseProvider } from './netease.js';
 import { PlayerSession, playerUrl } from './player-window.js';
@@ -96,6 +102,61 @@ function connectWindow(
   userData: string,
 ): () => void {
   const incompetech = new IncompetechProvider();
+  const backups = new BackupSources({
+    parallelCatalog: true,
+    parallelFirst: true,
+    inspect: (url, ms, signal, song) => kuwoMediaUrl(url.href)?.href === url.href
+      ? remoteAudio.prepareKuwo(song, url, signal, true)
+      : probeMedia(url, ms, signal),
+    lx: {
+      available: () => lx.available(),
+      async resolve(song, signal, report) {
+        const hit = await lx.resolve(song, signal, report);
+        if (!hit || signal.aborted) return;
+        // Use the existing DNS-pinned, revocable stream. Never grant a script's URL directly.
+        const registered = remoteAudio.register(song, {
+          url: hit.url.href, providerId: hit.pluginId, providerName: hit.providerName,
+          providerKind: 'plugin', durationMs: song.durationMs, downloadAllowed: false,
+        });
+        if (registered.ok) return { ...hit, url: new URL(registered.url) };
+      },
+    },
+    fish: resolveFishAudio,
+    request: (url, signal) => readPublicJson(url, { maxBytes: 128 * 1024, timeoutMs: 4_000, backup: true, signal }),
+    cache: mappingStore(userData),
+  });
+  const planner = new PlaybackPlanner({
+    backups,
+    parallelMetadata: true,
+    async official(id) {
+      try { return { ok: true, url: await netease.stream(id) }; }
+      catch (error) {
+        if (!(error instanceof NeteasePlaybackError)) throw error;
+        return { ok: false, code: error.code, message: error.message, preview: error.preview };
+      }
+    },
+    song: id => netease.song(id),
+    async publicRelease(track, signal) {
+      const release = await netease.publicReleaseInfo(track, signal);
+      // An official song_url response uses the same isolated media grant as
+      // the primary stream. Require the player to verify duration before play.
+      if (!release || signal.aborted) return;
+      return { ok: true, url: release.url, media: {
+        providerName: '网易云音乐 · 同录音其他发行', publicRelease: true,
+        releaseSongId: release.id, durationMs: track.durationMs,
+      } };
+    },
+    async alternate(track) {
+      const alternate = await incompetech.resolve(track).catch(() => undefined)
+        ?? await catalog.resolve(track.id, track.durationMs).catch(() => undefined);
+      return alternate && remoteAudio.register(track, alternate);
+    },
+    grant: url => /^app:\/\/player\/stream\/[a-f0-9-]{36}$/.test(url) ? url : player.allowMedia(url),
+  });
+  netease.onSessionChange = () => {
+    remoteAudio.discardPrepared();
+    planner.resetSession();
+  };
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
   const generation = new LyricGeneration(userData);
   app.on('will-quit', () => generation.dispose());
@@ -137,6 +198,7 @@ function connectWindow(
     desktop = new DesktopWindows(window, window.webContents.session, userData);
     desktop.setLanguage(language());
     window.once('closed', () => {
+      planner.resetSession();
       sandbox.dispose();
       prepareRestart = undefined;
       desktop?.dispose();
@@ -205,34 +267,20 @@ function connectWindow(
     return generatedYrc ? { ...lyrics, generatedYrc } : lyrics;
   });
 
-  handle('stream', async (source, id) => {
+  handle('prepareNext', async id => {
+    if (typeof id !== 'string' || (id !== '' && !/^[1-9]\d{0,19}$/.test(id))) throw new UserError('输入内容无效。');
+    planner.prepareNext(id);
+  });
+
+  handle('stream', async (source, id, failedSources = []) => {
     const key = validateId(id);
+    if ((failedSources !== 'public-release' && !validAttempts(failedSources)) || (failedSources.length && source !== 'netease')) {
+      throw new UserError('输入内容无效。');
+    }
+    remoteAudio.discardPrepared();
+    if (source !== 'netease') planner.cancel();
     switch (source) {
-      case 'netease': {
-        try {
-          const url = player.allowMedia(await netease.stream(key));
-          return { ok: true, url };
-        } catch (error) {
-          if (error instanceof NeteasePlaybackError) {
-            const track = await netease.song(key).catch(() => undefined);
-            if (track) {
-              const alternate = await incompetech.resolve(track).catch(() => undefined)
-                ?? await catalog.resolve(track.id, track.durationMs).catch(() => undefined);
-              if (alternate) return remoteAudio.register(track, alternate);
-              const fish = await resolveFishAudio(track);
-              if (fish) {
-                return {
-                  ok: true,
-                  url: player.allowMedia(fish.href),
-                  media: { providerName: 'Fish', durationMs: track.durationMs },
-                };
-              }
-            }
-            return { ok: false, code: error.code, message: error.message };
-          }
-          throw error;
-        }
-      }
+      case 'netease': return planner.play(key, failedSources);
       case 'demo': return { ok: true, url: 'app://player/' + demoAudioPath(key) };
       case 'plugin': {
         const track = await catalog.find(key);

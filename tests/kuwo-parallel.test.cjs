@@ -1,0 +1,186 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { setImmediate: tick } = require('node:timers/promises');
+const { KuwoProvider } = require('../.test-build/shared/kuwo.js');
+
+const song = { source: 'netease', id: '123', title: '星月', artist: '歌手甲', album: '夜色', durationMs: 184500 };
+const row = { song: song.title, singer: song.artist, album: song.album, time: '185', rid: 'MUSIC_456' };
+const detail = { ...row, id: '456', url: 'https://kw-er.kuwo.cn/a.mp3' };
+const ok = data => ({ status: 200, data: { code: 1, data } });
+const rank = url => Number(url.searchParams.get('n'));
+const parallel = (request, cache, artist = false) => new KuwoProvider(request, cache, artist, true);
+
+// Scheduler coverage for desktop resolution after higher-priority providers fail.
+const { BackupSources: DesktopBackups } = require('../.test-build/shared/backup-sources.js');
+
+test('when OIAPI is first, direct lookup can race without changing the 900 ms timer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const chain = new DesktopBackups({
+    parallelCatalog: true, parallelFirst: true,
+    async fish() { throw Error('unavailable'); },
+    async request(url, signal) {
+      calls.push(url.hostname);
+      if (url.hostname === 'oiapi.net') return rank(url) ? ok(detail) : pending.promise;
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve({ status: 200 })));
+    },
+  });
+  const play = chain.resolve(song, ['gd', 'fish']);
+  await tick();
+  assert.deepEqual(calls.sort(), ['oiapi.net', 'oiapi.net', 'search.kuwo.cn']);
+  pending.resolve(ok([row]));
+  const winner = await play;
+  assert.equal(winner.media.backupSource, 'kuwo');
+  assert.deepEqual(winner.media.backupAttempts, ['gd', 'fish', 'kuwo']);
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.equal(calls.length, 3);
+});
+
+test('cold parallel lookup waits for the title page, uses rank one once and awaits storage', async () => {
+  const page = Promise.withResolvers(), saved = Promise.withResolvers();
+  const calls = [], writes = [];
+  const provider = parallel(async url => {
+    calls.push([url.hostname, url.searchParams.get('msg'), rank(url)]);
+    return rank(url) ? ok(detail) : page.promise;
+  }, { async read() {}, async write(value) { writes.push(value); await saved.promise; } });
+  let settled = false;
+  const result = provider.resolve(song).then(value => { settled = true; return value; });
+  await tick();
+  assert.deepEqual(calls, [['oiapi.net', song.title, 0], ['oiapi.net', song.title, 1]]);
+  assert.equal(settled, false);
+  assert.equal(writes.length, 0);
+  page.resolve(ok({ items: [row] }));
+  await tick();
+  assert.equal(writes.length, 1);
+  assert.equal(settled, false);
+  saved.resolve();
+  assert.equal((await result).href, detail.url);
+  assert.equal(calls.length, 2);
+  assert.equal((await provider.resolve(song)).href, detail.url);
+  assert.deepEqual(calls.map(call => call[2]), [0, 1, 1]);
+});
+
+test('a valid cache entry disables guessing even when its ranking changed', async () => {
+  const entry = { id: song.id, rid: row.rid, rank: 2, savedAt: Date.now() };
+  const calls = [];
+  const provider = parallel(async url => {
+    calls.push(rank(url));
+    if (!rank(url)) return ok([null, null, row]);
+    return ok(rank(url) === 3 ? detail : { ...detail, id: '321' });
+  }, { async read() { return { version: 1, entries: [entry] }; }, async write() {} });
+  assert.equal((await provider.resolve(song)).href, detail.url);
+  assert.deepEqual(calls, [2, 0, 3]);
+});
+
+test('a successful guess cannot override recording, identifier, preview or CDN checks', async () => {
+  for (const change of [
+    { id: '123' }, { rid: 'MUSIC_123', id: '123' }, { album: '夜色 (Live)' }, { song: '星月 (Remix)' },
+    { time: '11' }, { singer: '歌手乙' }, { preview: true }, { freeTrialInfo: {} },
+    { isrc: 'USAAA2400002' }, { url: 'https://example.org/x.mp3' },
+  ]) {
+    const provider = parallel(async url => ok(rank(url) ? { ...detail, ...change } : [{ ...row, isrc: 'USAAA2400001' }]));
+    assert.equal(await provider.resolve(song), undefined);
+  }
+  const alternate = { ...row, album: song.title };
+  const provider = parallel(async url => ok(rank(url) ? { ...detail, album: song.title } :
+    [alternate, { ...alternate, rid: 'MUSIC_789' }]));
+  assert.equal(await provider.resolve(song), undefined);
+});
+
+test('an ISRC match outranks rank one and a later fallback reuses the initial reply', async () => {
+  const isrc = 'USAAA2400001';
+  for (const preview of [false, true]) {
+    const calls = [];
+    const provider = parallel(async url => {
+      calls.push(rank(url));
+      const identified = { ...row, rid: 'MUSIC_789', isrc };
+      if (!rank(url)) return ok([row, identified]);
+      if (rank(url) === 1) return ok(detail);
+      return ok({ ...identified, id: '789', url: 'https://kw-er.kuwo.cn/b.mp3', preview });
+    });
+    assert.equal((await provider.resolve({ ...song, isrc })).pathname, preview ? '/a.mp3' : '/b.mp3');
+    assert.deepEqual(calls, [0, 1, 2]);
+  }
+});
+
+test('a wrong guess is cancelled before the next rank or a separate artist query starts', async () => {
+  for (const artist of [false, true]) {
+    const late = Promise.withResolvers();
+    const calls = [];
+    let pending;
+    const provider = parallel(async (url, signal) => {
+      const title = url.searchParams.get('msg') === song.title;
+      calls.push([title, rank(url)]);
+      if (title && !rank(url)) return ok(artist ? [null] : [null, row]);
+      if (title && rank(url) === 1) {
+        pending = signal;
+        return late.promise;
+      }
+      assert.equal(pending.aborted, true);
+      return ok(rank(url) ? detail : [row]);
+    }, undefined, artist);
+    assert.equal((await provider.resolve(song)).href, detail.url);
+    assert.deepEqual(calls, artist ? [[true, 0], [true, 1], [false, 0], [false, 1]] :
+      [[true, 0], [true, 1], [true, 2]]);
+    late.reject(new Error('late cancellation'));
+    await tick();
+  }
+});
+
+test('guess failures are ignored for unrelated ranks, but selected service errors still propagate', async () => {
+  for (const hit of [false, true]) {
+    const page = Promise.withResolvers();
+    const provider = parallel(async url => {
+      if (!rank(url)) return page.promise;
+      return rank(url) === 1 ? { status: 200, data: { code: -2 } } : ok(detail);
+    });
+    const result = provider.resolve(song);
+    await tick();
+    page.resolve(ok(hit ? [row] : [null, row]));
+    if (hit) await assert.rejects(result, { status: 503 });
+    else assert.equal((await result).href, detail.url);
+  }
+});
+
+test('access denial and throttling from the speculative request abort a pending title page', async () => {
+  for (const [reply, status] of [[{ status: 401 }, 401], [{ status: 403 }, 403],
+    [{ status: 429 }, 429], [{ status: 200, data: { code: -12007 } }, 429]]) {
+    const page = Promise.withResolvers();
+    let pending;
+    const provider = parallel(async (url, signal) => {
+      if (rank(url)) return reply;
+      pending = signal;
+      return page.promise;
+    });
+    await assert.rejects(provider.resolve(song), { status });
+    assert.equal(pending.aborted, true);
+    page.reject(new Error('late title error'));
+    await tick();
+  }
+});
+
+test('cancellation, empty results and search errors dispose of a stalled detail without unhandled rejections', async () => {
+  for (const mode of ['cancel', 'empty', 'error']) {
+    const page = Promise.withResolvers(), guess = Promise.withResolvers();
+    const parent = new AbortController();
+    const signals = [];
+    const provider = parallel(async (url, signal) => {
+      signals.push(signal);
+      return rank(url) ? guess.promise : page.promise;
+    });
+    const result = provider.resolve(song, parent.signal);
+    await tick();
+    if (mode === 'cancel') parent.abort();
+    else if (mode === 'empty') page.resolve(ok([]));
+    else page.resolve({ status: 403 });
+    if (mode === 'error') await assert.rejects(result, { status: 403 });
+    else assert.equal(await result, undefined);
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every(signal => signal.aborted));
+    guess.reject(new Error('late detail error'));
+    page.resolve(ok([row]));
+    await tick();
+  }
+});

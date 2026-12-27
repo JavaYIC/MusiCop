@@ -5,6 +5,8 @@ import { isKuwoRequest } from '../shared/kuwo-direct.js';
 import { isLxCatalogQuery } from './lx-catalog.js';
 import { isMediaProxyAddress } from './media-proxy.js';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
+import { gdQuery } from '../shared/gd.js';
+import { kuwoQuery } from '../shared/kuwo.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string' || value.length > 4096 || !/^https:\/\//i.test(value) ||
@@ -36,19 +38,48 @@ function isPublicIpv4(address: string): boolean {
   return true;
 }
 
-function isBuiltInProxyAddress(address: string, url: URL): boolean {
+export function isBuiltInProxyAddress(address: string, url: URL): boolean {
   // Some local HTTP proxies issue benchmark-range DNS answers for public sites.
   // This exception covers only fixed built-in provider routes with normal TLS validation.
   if (!/^198\.(?:18|19)\./.test(address)) return false;
   if (isKuwoRequest(url) || isLxCatalogQuery(url)) return true;
+  if (isBackupQuery(url)) return true;
+  if (url.hostname !== 'incompetech.com' || url.search) return false;
+  return url.pathname === '/music/royalty-free/pieces.json' ||
+    /^\/music\/royalty-free\/mp3-royaltyfree\/[^/]+\.mp3$/i.test(url.pathname);
+}
+
+function isBackupQuery(url: URL): boolean {
+  if (url.hostname === 'music-api.gdstudio.xyz') {
+    const id = url.searchParams.get('id') ?? '';
+    return /^\d{1,20}$/.test(id) && url.href === gdQuery(id).href;
+  }
+  if (url.hostname === 'oiapi.net') {
+    const title = url.searchParams.get('msg');
+    const rank = url.searchParams.get('n');
+    if (!title?.trim() || title.length > 200 || /[\x00-\x1f\x7f]/.test(title) ||
+        (rank !== null && !/^(?:[1-9]|1\d|20)$/.test(rank))) return false;
+    return url.href === kuwoQuery(title, rank === null ? undefined : Number(rank), url.searchParams.has('num')).href;
+  }
   if (FISH_ENDPOINTS.some((endpoint) => endpoint === url.origin + url.pathname)) {
     const params = url.searchParams;
     return params.size === 3 && params.get('type') === 'json' &&
       params.get('level') === 'standard' && /^\d{1,20}$/.test(params.get('id') ?? '');
   }
-  if (url.hostname !== 'incompetech.com' || url.search) return false;
-  return url.pathname === '/music/royalty-free/pieces.json' ||
-    /^\/music\/royalty-free\/mp3-royaltyfree\/[^/]+\.mp3$/i.test(url.pathname);
+  return false;
+}
+
+// A normal HTTPS agent keys sockets by origin, not the address pinned by
+// lookup. Rotate the pool on DNS changes without interrupting active reads.
+const pools = new Map<string, { address: string; agent: https.Agent }>();
+
+function backupAgent(url: URL, address: string): https.Agent | false {
+  if (!isBackupQuery(url)) return false;
+  const pool = pools.get(url.hostname);
+  if (pool?.address === address) return pool.agent;
+  const agent = new https.Agent({ keepAlive: true, maxFreeSockets: 2, timeout: 30_000 });
+  pools.set(url.hostname, { address, agent });
+  return agent;
 }
 
 function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -62,7 +93,7 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export async function openPublicHttps(
   input: URL,
-  options: { signal?: AbortSignal; accept?: string; media?: boolean; range?: string } = {},
+  options: { signal?: AbortSignal; accept?: string; media?: boolean; range?: string; backup?: boolean } = {},
 ): Promise<IncomingMessage> {
   const url = publicHttpsUrl(input.href);
   if (!url) throw new Error('非有效的公网 HTTPS 地址');
@@ -82,7 +113,7 @@ export async function openPublicHttps(
     if (options.range) headers.Range = options.range;
     const request = https.get(url, {
       family: 4,
-      agent: false,
+      agent: options.backup ? backupAgent(url, address) : false,
       headers,
       lookup: (_hostname, _lookupOptions, callback) => callback(null, address, 4),
     }, (response) => {
@@ -105,10 +136,12 @@ export async function openPublicHttps(
 
 export async function readPublicJson(
   url: URL,
-  { maxBytes = 64 * 1024, timeoutMs = 6_000 }: { maxBytes?: number; timeoutMs?: number } = {},
+  { maxBytes = 64 * 1024, timeoutMs = 6_000, signal: cancel, backup = false }:
+    { maxBytes?: number; timeoutMs?: number; signal?: AbortSignal; backup?: boolean } = {},
 ): Promise<{ status: number; data?: unknown }> {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const response = await openPublicHttps(url, { signal, accept: 'application/json' });
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  const response = await openPublicHttps(url, { signal, accept: 'application/json', backup });
   const status = response.statusCode ?? 0;
   try {
     if (status !== 200) return { status };

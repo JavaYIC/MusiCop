@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
+import { verifyBackupRecovery } from './backup-recovery.mjs';
 import { verifyLicensedDownload } from './download-smoke.mjs';
 import { verifyDesktopSession } from './session-smoke.mjs';
 
@@ -112,6 +113,7 @@ try {
       window.music.search(' '), window.music.search('x'.repeat(101)),
       window.music.playlistTracks('unknown', '1'), window.music.stream('demo', 'missing'),
       window.music.lyrics('unknown', '1'), window.music.download('not-a-grant'),
+      window.music.stream('netease', '1', ['fish']), window.music.stream('netease', '1', ['kuwo', 'kuwo']),
       window.music.desktopCommand('unknown'),
       window.music.saveLibrary(null), window.music.saveLibrary({ lists: [] }), window.music.saveAppearance({}),
     ];
@@ -120,6 +122,7 @@ try {
   assert.ok(rejected.every(status => status === 'rejected'));
   console.log('Invalid IPC requests rejected:', rejected.length);
 
+  await verifyBackupRecovery(app, page);
   if (options.includes('--download')) await verifyLicensedDownload(app, page, profile);
 
   if (online) {

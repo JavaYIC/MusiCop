@@ -44,7 +44,7 @@ function matchingAudio(reply: unknown, song: Song): URL | undefined {
 }
 
 export async function resolveFishTrack(
-  song: Song, request: (url: URL) => Promise<FishReply>,
+  song: Song, request: (url: URL) => Promise<FishReply>, signal?: AbortSignal,
 ): Promise<URL | undefined> {
   if (song.source !== 'netease' || !/^\d{1,20}$/.test(song.id) ||
       !Number.isFinite(song.durationMs) || song.durationMs <= 0) return undefined;
@@ -52,15 +52,20 @@ export async function resolveFishTrack(
   let responded = false;
   let denied = false;
   for (const address of FISH_ENDPOINTS) {
+    if (signal?.aborted) return undefined;
     const endpoint = new URL(address);
     endpoint.search = new URLSearchParams({ type: 'json', id: song.id, level: 'standard' }).toString();
     const reply = await request(endpoint).catch(() => undefined);
+    if (reply?.status === 429 || Number(record(reply?.data)?.code) === 429) {
+      throw Object.assign(new Error('Fish 请求过于频繁。'), { status: 429 });
+    }
     const code = Number(record(reply?.data)?.code);
     if (reply?.status === 403 || code === 403) denied = true;
     if (reply?.status === 200 && code !== 403 && !(code >= 500 && code < 600)) responded = true;
     const media = reply?.status === 200 ? matchingAudio(reply.data, song) : undefined;
     if (media) return media;
   }
+  if (signal?.aborted) return undefined;
   if (!responded) {
     throw Object.assign(new Error('Fish 服务暂不可用。'), { status: denied ? 403 : 503 });
   }

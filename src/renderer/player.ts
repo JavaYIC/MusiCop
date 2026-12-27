@@ -1,4 +1,4 @@
-import type { LibraryEntry, MusicApi, PlaybackFailureCode, Song, SongSource, StreamResult } from '../shared/contracts.js';
+import { backupPriority, type BackupSource, type LibraryEntry, type MusicApi, type PlaybackFailureCode, type Song, type SongSource, type StreamMediaInfo } from '../shared/contracts.js';
 import { coverFor, errorDetail, errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
 import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { LyricsPanel } from './lyrics.js';
@@ -28,6 +28,10 @@ const sourceNames: Record<SongSource, MessageKey> = {
   plugin: 'player.pluginSource',
 };
 
+function durationToleranceMs(expectedMs: number): number {
+  return Math.max(2_500, expectedMs * 0.02);
+}
+
 export class Player {
   private readonly audio = get<HTMLAudioElement>('audio');
   private readonly playButton = get<HTMLButtonElement>('play-toggle');
@@ -40,7 +44,10 @@ export class Player {
   private readonly downloadStatus = get('download-status');
   readonly lyricsPanel = new LyricsPanel(
     (time) => { this.seek(time); if (this.audio.paused && this.audio.currentSrc) void this.play(); },
-    (range) => { this.lyricLoop = range; },
+    (range) => {
+      this.lyricLoop = range;
+      if (range) this.cancelPreparation();
+    },
   );
   private entries: QueueEntry[] = [];
   // Removing the final row empties the queue without blanking the player.
@@ -53,7 +60,9 @@ export class Player {
   private lyricPreview?: { entry: QueueEntry; request: ReturnType<MusicApi['lyrics']> };
   private loginVersion = 0;
   private playbackBlock: PlaybackBlock | undefined;
-  private currentMedia: { source?: SongSource; providerName?: string; pluginId?: string } = {};
+  private currentMedia: { source?: SongSource; providerName?: string; pluginId?: string; backupSource?: BackupSource; publicRelease?: true } = {};
+  private readonly attemptedSources = new Set<BackupSource>();
+  private resumeAt?: number;
   private downloadToken: string | undefined;
   private downloadGeneration: number | undefined;
   private expectedDurationMs: number | undefined;
@@ -63,6 +72,9 @@ export class Player {
   private lastVolume = 0.75;
   private desiredPlaying = false;
   private lyricLoop?: { start: number; end: number };
+  private previousPosition?: number;
+  private preparationAttempted = false;
+  private preparedNext?: QueueEntry;
 
   constructor(
     private readonly api: MusicApi,
@@ -94,6 +106,7 @@ export class Player {
     });
     this.nextButton.addEventListener('click', () => this.next());
     get('play-mode').addEventListener('click', () => {
+      this.cancelPreparation();
       this.setMode(this.mode === 'linear' ? 'shuffle' : this.mode === 'shuffle' ? 'repeat' : 'linear');
       this.syncControls();
     });
@@ -120,7 +133,9 @@ export class Player {
     for (const event of ['play', 'pause', 'playing']) {
       this.audio.addEventListener(event, () => {
         // A system media key or an iOS interruption can pause without a button click.
-        if (event === 'pause' && this.audio.paused && !this.pending) {
+        const interrupted = this.canRecoverMedia && (this.audio.error || this.audio.ended);
+        if (event === 'pause' && this.audio.paused && !this.audio.ended) this.cancelPreparation();
+        if (event === 'pause' && this.audio.paused && !this.pending && !interrupted) {
           this.finishLoading();
           this.desiredPlaying = false;
           this.playAttempt++;
@@ -137,22 +152,36 @@ export class Player {
     for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked']) {
       this.audio.addEventListener(event, () => this.syncTime());
     }
+    this.audio.addEventListener('seeking', () => this.cancelPreparation());
+    this.audio.addEventListener('timeupdate', () => this.prepareFollowingTrack());
     this.audio.addEventListener('loadedmetadata', () => this.validateMedia());
     this.audio.addEventListener('waiting', () => {
       if (!this.audio.paused && !this.audio.seeking && this.audio.getAttribute('src')) this.watchLoading(25_000);
     });
     this.audio.addEventListener('ended', () => {
+      if (!this.audio.ended) return;
+      const expected = this.expectedDurationMs;
+      if (this.canRecoverMedia && expected && expected - this.elapsed * 1000 > durationToleranceMs(expected)) {
+        this.failMedia('player.loadFailed');
+        return;
+      }
       if (this.lyricLoop || this.mode === 'repeat') {
         this.seek(this.lyricLoop?.start ?? 0);
         void this.play();
-      } else if (this.index + 1 < this.entries.length || (this.mode === 'shuffle' && this.entries.length > 1)) this.next();
-      else {
+      } else if (this.index + 1 < this.entries.length || (this.mode === 'shuffle' && this.entries.length > 1)) {
+        this.next();
+      } else {
         this.desiredPlaying = false;
         this.syncControls();
       }
     });
     this.audio.addEventListener('error', () => {
       if (!this.audio.getAttribute('src') || !this.audio.error) return;
+      this.cancelPreparation();
+      if (this.canRecoverMedia && this.audio.error.code !== MediaError.MEDIA_ERR_ABORTED) {
+        this.failMedia('player.loadFailed');
+        return;
+      }
       this.finishLoading();
       this.pending = false;
       this.desiredPlaying = false;
@@ -167,10 +196,53 @@ export class Player {
     });
   }
 
+  private prepareFollowingTrack(): void {
+    if (this.preparationAttempted || this.mode !== 'linear' || this.lyricLoop || this.pending ||
+        !this.desiredPlaying || !this.isPlaying || this.audio.seeking || this.audio.error) return;
+    // Require consecutive playback samples across the threshold. A seek into
+    // the final seconds or a late metadata event alone must never trigger I/O.
+    const previous = this.previousPosition;
+    const current = this.previousPosition = this.audio.currentTime;
+    const threshold = this.audio.duration - 10;
+    if (previous === undefined || !(previous < threshold && current >= threshold) || current - previous > 2) return;
+    const next = this.entries[this.index + 1];
+    if (next?.song.source !== 'netease') return;
+    this.preparationAttempted = true;
+    this.preparedNext = next;
+    void this.api.prepareNext(next.song.id).catch(() => {});
+  }
+
+  private cancelPreparation(): void {
+    this.previousPosition = undefined;
+    if (!this.preparedNext) return;
+    this.preparedNext = undefined;
+    void this.api.prepareNext('').catch(() => {});
+  }
+
   private watchLoading(timeout: number): void {
     window.clearTimeout(this.mediaDeadline);
     this.playButton.setAttribute('aria-busy', 'true');
-    this.mediaDeadline = window.setTimeout(() => this.stopWithError('player.timeout'), timeout);
+    this.mediaDeadline = window.setTimeout(() => this.failMedia('player.timeout'), timeout);
+  }
+
+  private get canRecoverMedia(): boolean {
+    return !!(this.currentMedia.backupSource || this.currentMedia.publicRelease);
+  }
+
+  private failMedia(key: MessageKey): void {
+    const song = this.current;
+    const release = this.currentMedia.publicRelease;
+    if (!this.canRecoverMedia || song?.source !== 'netease') {
+      this.stopWithError(key);
+      return;
+    }
+
+    // The final failure also goes back to the resolver to invalidate a bad
+    // mapping and restore the original playback or sign-in prompt.
+    this.resumeAt = this.elapsed;
+    this.prepareStream();
+    this.syncControls();
+    void this.requestStream(song, release);
   }
 
   pluginChanged(id: string): void {
@@ -178,6 +250,7 @@ export class Player {
   }
 
   private stopWithError(key: MessageKey): void {
+    this.cancelPreparation();
     this.finishLoading();
     this.generation++;
     this.pending = this.desiredPlaying = false;
@@ -201,7 +274,7 @@ export class Player {
   get currentIndex(): number { return this.index; }
   get elapsed(): number {
     if (this.restoredAt) return this.restoredAt;
-    return this.audio.currentTime || 0;
+    return this.resumeAt ?? (this.audio.currentTime || 0);
   }
   get isPlaying(): boolean { return !this.audio.paused && !this.audio.ended && this.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA; }
 
@@ -258,6 +331,7 @@ export class Player {
   }
 
   enqueue(song: Song, fromAccount = false): void {
+    this.cancelPreparation();
     this.entries.push({ song, addedAt: 0, fromAccount });
     if (this.index < 0) {
       this.restoredAt = 0;
@@ -270,6 +344,7 @@ export class Player {
   }
 
   signOut(): void {
+    this.cancelPreparation();
     const current = this.selected;
     if (current.song.source === 'netease') this.showPlaybackBlock();
     const remaining = this.entries.filter(entry => !entry.fromAccount);
@@ -290,12 +365,13 @@ export class Player {
 
   removeAt(index: number): void {
     if (!this.entries[index]) return;
+    this.cancelPreparation();
     const [removed] = this.entries.splice(index, 1);
     if (index === this.index) {
       this.restoredAt = 0;
       if (this.entries.length) {
         const next = Math.min(index, this.entries.length - 1);
-        void this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
+        this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
       } else {
         this.standby = removed;
         this.reset();
@@ -312,6 +388,8 @@ export class Player {
     this.restoredAt = 0;
     this.index = this.entries.length ? 0 : -1;
     this.generation++;
+    this.attemptedSources.clear();
+    this.resumeAt = undefined;
     this.finishLoading();
     this.pending = this.desiredPlaying = false;
     this.audio.pause();
@@ -369,29 +447,40 @@ export class Player {
     const song = this.entries[index]?.song;
     if (!song) return;
     if (this.index !== index) this.restoredAt = 0;
-    void this.load(song, index);
+    this.load(song, index);
   }
 
   retryAfterLogin(): void {
+    this.cancelPreparation();
     this.loginVersion += 1;
     if (!this.pending && this.playbackBlock?.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM') this.select(this.index);
   }
 
-  private async load(song: Song, index: number, autoplay = true): Promise<void> {
-    const generation = ++this.generation;
-    const loginVersion = this.loginVersion;
-    if (this.playbackBlock && (this.playbackBlock.song.id !== song.id || this.playbackBlock.song.source !== song.source)) {
-      this.showPlaybackBlock();
-    }
-    this.index = index;
+  private prepareStream(): void {
+    this.cancelPreparation();
+    this.playAttempt++;
     this.pending = true;
     if (this.playbackBlock) this.showPlaybackBlock(this.playbackBlock);
-    this.desiredPlaying = autoplay;
     this.watchLoading(60_000);
     this.showMedia();
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
+  }
+
+  private load(song: Song, index: number, autoplay = true): void {
+    const generation = ++this.generation;
+    if (this.playbackBlock && (this.playbackBlock.song.id !== song.id || this.playbackBlock.song.source !== song.source)) {
+      this.showPlaybackBlock();
+    }
+    this.index = index;
+    this.attemptedSources.clear();
+    this.preparationAttempted = false;
+    this.resumeAt = undefined;
+    this.desiredPlaying = autoplay;
+    this.prepareStream();
+    // Dispatch the audio request before rendering, queue persistence and lyric IPC.
+    void this.requestStream(song);
     this.lyricsPanel.showStatus('lyrics.loading');
     this.renderTrack(song, false);
 
@@ -401,15 +490,20 @@ export class Player {
     this.selectedLyrics = request;
     void request.then((lyrics) => {
       if (generation === this.generation) {
-        this.lyricsPanel.show(lyrics, this.audio.currentTime, song);
+        this.lyricsPanel.show(lyrics, this.elapsed, song);
         this.timelineChanged();
       }
     }).catch(() => {
       if (generation === this.generation) this.lyricsPanel.showStatus('lyrics.loadFailed');
     });
+  }
 
+  private async requestStream(song: Song, releaseFailed = false): Promise<void> {
+    const generation = this.generation;
+    const loginVersion = this.loginVersion;
+    const failed = releaseFailed ? 'public-release' : this.attemptedSources.size ? [...this.attemptedSources] : undefined;
     try {
-      const result = await this.api.stream(song.source, song.id);
+      const result = await this.api.stream(song.source, song.id, failed);
       if (generation !== this.generation) return;
       if (!result.ok) {
         this.finishLoading();
@@ -423,10 +517,16 @@ export class Player {
         this.syncControls();
         return;
       }
-      if (!result.url) throw new Error(t('player.noSource'));
+      const backup = result.media?.backupSource;
+      if (!result.url || (backup && this.attemptedSources.has(backup))) throw new Error(t('player.noSource'));
+      for (const source of result.media?.backupAttempts ?? []) this.attemptedSources.add(source);
+      if (backup) this.attemptedSources.add(backup);
       this.showPlaybackBlock();
       this.showMedia(song.source, result.media);
-      this.watchLoading(25_000);
+      // Don't spend the full buffering budget on an unresponsive backup URL.
+      // Once metadata arrives, normal playback and rebuffering keep their grace period.
+      const canSwitch = result.media?.publicRelease || (backup && (result.media?.backupRemaining ?? this.attemptedSources.size < backupPriority.length));
+      this.watchLoading(canSwitch ? 8_000 : 25_000);
       this.audio.src = result.url;
       if (this.expectedDurationMs === undefined && !this.restoredAt) {
         this.pending = false;
@@ -498,11 +598,12 @@ export class Player {
     }
   }
 
-  private showMedia(source?: SongSource, media?: Extract<StreamResult, { ok: true }>['media']): void {
+  private showMedia(source?: SongSource, media?: StreamMediaInfo): void {
     this.pendingLyricRelease = releaseForTiming(source, media);
     this.lyricsPanel.setRecordingOffset(0);
     get('now-media').hidden = source === undefined;
-    this.currentMedia = { source, providerName: media?.providerName, pluginId: media?.pluginId };
+    this.currentMedia = { source, providerName: media?.providerName, pluginId: media?.pluginId,
+      backupSource: media?.backupSource, publicRelease: media?.publicRelease };
     this.renderMediaSource();
     const attribution = get('now-attribution');
     message(attribution, media?.attribution);
@@ -514,6 +615,9 @@ export class Player {
 
     this.downloadToken = media?.downloadToken;
     this.expectedDurationMs = media?.durationMs;
+    if (source && (media?.backupSource || this.resumeAt !== undefined)) {
+      this.expectedDurationMs ??= this.current?.durationMs;
+    }
     message(this.downloadStatus);
     this.syncDownloadButton();
   }
@@ -539,11 +643,16 @@ export class Player {
       return;
     }
     const duration = this.audio.duration * 1_000;
-    const tolerance = Math.max(2_500, expected * 0.02);
+    const tolerance = durationToleranceMs(expected);
     this.pending = false;
     if (!Number.isFinite(duration) || duration <= 0 || Math.abs(duration - expected) > tolerance) {
-      this.stopWithError('player.durationMismatch');
+      this.failMedia('player.durationMismatch');
       return;
+    }
+    if (this.resumeAt !== undefined) {
+      const position = this.resumeAt;
+      this.resumeAt = undefined;
+      if (position > 0) this.seek(Math.min(position, this.audio.duration - 0.25));
     }
     this.startValidatedMedia();
   }
@@ -622,6 +731,7 @@ export class Player {
       return;
     }
     if (!this.audio.paused || this.desiredPlaying) {
+      this.cancelPreparation();
       this.desiredPlaying = false;
       this.audio.pause();
       this.finishLoading();
@@ -636,7 +746,13 @@ export class Player {
     if (this.mode === 'shuffle' && this.entries.length > 1) {
       const next = Math.floor(Math.random() * (this.entries.length - 1));
       this.select(next >= this.index ? next + 1 : next);
-    } else this.select(this.index + 1);
+    } else {
+      const next = this.index + 1;
+      // Manual Next and natural handoff may consume only the exact prepared entry.
+      // Release the local marker so prepareStream won't cancel the planner's slot.
+      if (this.preparedNext === this.entries[next]) this.preparedNext = undefined;
+      this.select(next);
+    }
   }
 
   private async play(): Promise<void> {
@@ -645,11 +761,18 @@ export class Player {
     if (this.pending) return;
     const generation = this.generation;
     const attempt = ++this.playAttempt;
-    if (this.audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) this.watchLoading(25_000);
+    if (this.audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA || (this.canRecoverMedia && this.audio.paused)) {
+      this.watchLoading(25_000);
+    }
     try {
       await this.audio.play();
     } catch (error) {
       if (generation !== this.generation || attempt !== this.playAttempt || !this.desiredPlaying) return;
+      if (this.canRecoverMedia && !(error instanceof DOMException &&
+          (error.name === 'AbortError' || error.name === 'NotAllowedError'))) {
+        this.failMedia('player.loadFailed');
+        return;
+      }
       this.finishLoading();
       this.desiredPlaying = false;
       if (!(error instanceof DOMException && error.name === 'AbortError')) {

@@ -183,10 +183,17 @@ export interface ResolvedAudio {
   providerName: string;
 }
 
+export const backupPriority = ['gd', 'fish', 'kuwo', 'kuwoDirect'] as const;
+export type BackupSource = typeof backupPriority[number] | 'lx';
+
 export interface StreamMediaInfo {
   providerName: string;
   /** Verified catalogue item that supplies audio when different from the queue item. */
   releaseSongId?: string;
+  publicRelease?: true;
+  backupSource?: BackupSource;
+  backupAttempts?: BackupSource[];
+  backupRemaining?: boolean;
   pluginId?: string;
   durationMs?: number;
   attribution?: string;
@@ -209,7 +216,9 @@ export interface MusicApi {
   lyrics(source: SongSource, id: string): Promise<Lyrics>;
   songComments(id: string): Promise<SongComment[]>;
   openStageLink(kind: import('./now-playing.js').StageLink, cover?: string): Promise<void>;
-  stream(source: SongSource, id: string): Promise<StreamResult>;
+  stream(source: SongSource, id: string, failedSources?: BackupSource[] | 'public-release'): Promise<StreamResult>;
+  /** Best effort for the next NetEase track. An empty ID cancels the current preparation. */
+  prepareNext(id: string): Promise<void>;
   download(token: string): Promise<'saved' | 'cancelled'>;
   qrStart(): Promise<QrSession>;
   qrCheck(sessionId: string): Promise<QrStatus>;

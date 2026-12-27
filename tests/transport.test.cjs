@@ -8,6 +8,8 @@ const network = require('../.test-build/main/public-https.js');
 const { RemoteAudio } = require('../.test-build/main/remote-audio.js');
 const { orderedTracks } = require('../.test-build/shared/playlist-tracks.js');
 const { demoSongs } = require('../.test-build/shared/demo.js');
+const { gdQuery } = require('../.test-build/shared/gd.js');
+const { EventEmitter } = require('node:events');
 
 const media = { url: 'https://media.example.org/sample.wav', providerName: 'Demo', downloadAllowed: true };
 function incoming(headers = {}, statusCode = 200, data = 'RIFF') {
@@ -21,6 +23,37 @@ async function folder(t) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test('only verified backup queries pool sockets, with fresh address checks on each use', async t => {
+  const dns = require('node:dns/promises');
+  const https = require('node:https');
+  let ips = ['93.184.216.34'];
+  const calls = [];
+  t.mock.method(dns, 'lookup', async () => ips.map(address => ({ address, family: 4 })));
+  t.mock.method(https, 'get', (_, options, reply) => {
+    options.lookup('', {}, (_err, address) => calls.push({ agent: options.agent, address }));
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    queueMicrotask(() => { reply(incoming({}, 200, '{}')); req.emit('close'); });
+    return req;
+  });
+  const options = { backup: true };
+  await network.readPublicJson(gdQuery('1'), options);
+  await network.readPublicJson(gdQuery('2'), options);
+  ips = ['93.184.216.35'];
+  await network.readPublicJson(gdQuery('2'), options);
+  await network.readPublicJson(gdQuery('2'));
+  await network.readPublicJson(new URL('https://music-api.gdstudio.xyz/other'), options);
+  assert.equal(calls[0].agent.options.keepAlive, true);
+  assert.equal(calls[0].agent, calls[1].agent);
+  assert.notEqual(calls[1].agent, calls[2].agent);
+  assert.equal(calls[2].address, ips[0]);
+  assert.equal(calls[3].agent, false);
+  assert.equal(calls[4].agent, false);
+  ips.push('127.0.0.1');
+  await assert.rejects(network.readPublicJson(gdQuery('2'), options), /受限制/);
+  assert.equal(calls.length, 5);
+});
 
 test('audio grants hide remote URLs and enforce range, lifetime and download privileges', async t => {
   const audio = new RemoteAudio();

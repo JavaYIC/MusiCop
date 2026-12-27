@@ -16,6 +16,8 @@ import { hasEdition } from '../shared/recording.js';
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
 const PAGE_SIZE = 100;
+const METADATA_LIMIT = 1_000;
+const METADATA_TTL_MS = 5 * 60_000;
 const requestOptions = { randomCNIP: false };
 
 type ApiResponse = NeteaseApi.Response<unknown>;
@@ -36,7 +38,7 @@ export class NeteaseError extends Error {
 }
 
 export class NeteasePlaybackError extends NeteaseError {
-  constructor(readonly code: PlaybackFailureCode, message: string) {
+  constructor(readonly code: PlaybackFailureCode, message: string, readonly preview = false) {
     super(message);
   }
 }
@@ -114,6 +116,40 @@ function song(value: unknown): Song | undefined {
   };
 }
 
+// Only normalized SDK rows enter this cache. A lookup never establishes playback rights.
+class TrackMetadata {
+  private readonly entries = new Map<string, { track: Song; expiresAt: number }>();
+  private readonly pending = new Map<string, Promise<Song | undefined>>();
+
+  remember(tracks: Song[]): void {
+    const expiresAt = Date.now() + METADATA_TTL_MS;
+    // Prefer the beginning of a playlist larger than the cache.
+    for (let i = Math.min(tracks.length, METADATA_LIMIT) - 1; i >= 0; i--) {
+      const track = tracks[i];
+      this.entries.delete(track.id);
+      if (!track.title.trim() || !track.artist.trim() || !track.album.trim() || !track.durationMs) continue;
+      this.entries.set(track.id, { track: { ...track }, expiresAt });
+      if (this.entries.size > METADATA_LIMIT) this.entries.delete(this.entries.keys().next().value!);
+    }
+  }
+
+  async get(id: string, load: () => Promise<Song | undefined>): Promise<Song | undefined> {
+    const cached = this.entries.get(id);
+    if (cached && cached.expiresAt > Date.now()) return { ...cached.track };
+    this.entries.delete(id);
+    let task = this.pending.get(id);
+    if (!task) {
+      task = load().then(track => {
+        if (track) this.remember([track]);
+        return track;
+      }).finally(() => this.pending.delete(id));
+      this.pending.set(id, task);
+    }
+    const track = await task;
+    return track && { ...track };
+  }
+}
+
 function playlist(value: unknown): Playlist | undefined {
   const entry = record(value);
   const id = neteaseId(entry.id);
@@ -170,6 +206,9 @@ async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [2
 export class NeteaseProvider {
   private readonly releases = new Map<string, { id?: string; expires: number }>();
   private readonly releaseCircuit = new SourceCircuit<'catalogue'>();
+  onSessionChange?: () => void;
+  // Replace the whole cache on session changes so late responses cannot refill it.
+  private metadata = new TrackMetadata();
   private cookie?: string;
   private profile?: Account;
   private accountRequest?: Promise<Account | null>;
@@ -208,8 +247,11 @@ export class NeteaseProvider {
     const keywords = query.trim();
     if (!keywords) return [];
     if (keywords.length > 120) throw new NeteaseError('搜索内容最多支持 120 个字符。');
+    const metadata = this.metadata;
     const { body } = await request(() => this.client().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
-    return array(record(record(body).result).songs).map(song).filter(entry => entry !== undefined);
+    const tracks = array(record(record(body).result).songs).map(song).filter(entry => entry !== undefined);
+    metadata.remember(tracks);
+    return tracks;
   }
 
   async songComments(id: string) {
@@ -242,8 +284,10 @@ export class NeteaseProvider {
 
   async song(id: string): Promise<Song | undefined> {
     const track = requireId(id);
-    const { body } = await request(() => this.client().song_detail({ ...requestOptions, ids: track }));
-    return array(record(body).songs).map(song).find((item) => item?.id === track);
+    return this.metadata.get(track, async () => {
+      const { body } = await request(() => this.client().song_detail({ ...requestOptions, ids: track }));
+      return array(record(body).songs).map(song).find((item) => item?.id === track);
+    });
   }
 
   // No session credentials or media links are saved for other catalogue releases.
@@ -302,9 +346,9 @@ export class NeteaseProvider {
     const stream = record(array(record(body).data)[0]);
     if (stream.freeTrialInfo) {
       if (!cookie) {
-        throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', playbackMessages.guestPreview);
+        throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', playbackMessages.guestPreview, true);
       }
-      throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.accountPreview);
+      throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.accountPreview, true);
     }
     const url = cdnUrl(stream.url);
     if (!url) {
@@ -380,8 +424,10 @@ export class NeteaseProvider {
       throw new NeteaseError('网易云没有确认登录，请重新扫码。');
     }
     if (!await this.persistSession(pending.confirmedCookie, pending)) return { status: 'expired' };
+    this.metadata = new TrackMetadata();
     this.releases.clear();
     this.cookie = pending.confirmedCookie;
+    this.onSessionChange?.();
     this.accountRequest = undefined;
     this.profile = profile;
     this.pendingQr = undefined;
@@ -456,8 +502,10 @@ export class NeteaseProvider {
     } catch {
       throw new NeteaseError('无法删除本地登录信息，请检查应用数据目录后重试。');
     }
+    this.metadata = new TrackMetadata();
     this.releases.clear();
     this.cookie = undefined;
+    this.onSessionChange?.();
     this.profile = undefined;
     this.accountRequest = undefined;
   }
@@ -491,6 +539,7 @@ export class NeteaseProvider {
   async playlistTracks(id: string): Promise<Song[]> {
     const playlistId = requireId(id);
     await this.restored;
+    const metadata = this.metadata;
     const cookie = this.cookie;
     const checkSession = () => {
       if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌单。');
@@ -507,6 +556,7 @@ export class NeteaseProvider {
       return songs(record(reply.body).songs);
     });
     checkSession();
+    metadata.remember(result);
     return result;
   }
 }
