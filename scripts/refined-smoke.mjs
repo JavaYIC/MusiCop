@@ -6,12 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
 
 const project = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+const executablePath = process.argv.find(arg => arg.startsWith('--exe='))?.slice(6);
 const profile = await mkdtemp(path.join(tmpdir(), 'musicop-stage-'));
 const errors = [];
 let app;
 async function launch() {
   app = await _electron.launch({
-    args: [project, '--user-data-dir=' + profile, '--lang=zh-CN', '--mute-audio'],
+    executablePath,
+    args: [...(executablePath ? [] : [project]), '--user-data-dir=' + profile, '--lang=zh-CN', '--mute-audio'],
     env: { ...process.env, PORTABLE_EXECUTABLE_DIR: profile },
   });
   const page = await app.firstWindow();
@@ -24,7 +26,10 @@ async function launch() {
     }
   });
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
-  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
+  await page.waitForLoadState('domcontentloaded');
+  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true' ||
+    document.querySelector('.startup-error'), null, { timeout: 15000 });
+  assert.equal(await page.locator('.startup-error').count(), 0);
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win.isMaximized()) win.unmaximize();
@@ -149,6 +154,43 @@ async function checkPanel(page) {
   console.log(`51 settings, 8 groups, conditional controls, alignment, font fallback, all backgrounds passed. Fluid: 5 draws in ${elapsed} ms at 5 fps, static and paused zero.`);
 }
 
+async function checkTransport(page) {
+  const win = await app.browserWindow(page);
+  for (const [w, h] of [[820, 560], [1040, 644], [1280, 900]]) {
+    await win.evaluate((window, size) => window.setContentSize(...size), [w, h]);
+    await page.waitForFunction(width => Math.abs(innerWidth - width) < 8, w);
+    const result = await page.evaluate(() => {
+      const ids = ['main-favorite', 'main-add-playlist', 'download-track', 'play-mode', 'previous-track',
+        'play-toggle', 'next-track', 'desktop-lyrics-toggle', 'current-time', 'duration', 'mute', 'show-queue'];
+      const boxes = ids.map(id => document.getElementById(id).getBoundingClientRect());
+      const x = i => boxes[i].left + boxes[i].width / 2;
+      const y = i => boxes[i].top + boxes[i].height / 2;
+      const track = document.querySelector('#seek').getBoundingClientRect();
+      const current = document.querySelector('#current-time'), duration = document.querySelector('#duration');
+      const times = [current.textContent, duration.textContent];
+      current.textContent = '10:12:34';
+      duration.textContent = '-12:59:59';
+      const longTime = current.getBoundingClientRect().left > boxes[7].right &&
+        Math.abs(document.querySelector('#play-toggle').getBoundingClientRect().x - boxes[5].x) < 1;
+      [current.textContent, duration.textContent] = times;
+      return {
+        longTime,
+        separated: boxes.every((b, i) => b.width > 0 && b.left >= 0 && b.right <= innerWidth &&
+          (i === 0 || b.left >= boxes[i - 1].right - .5)),
+        centered: Math.abs(x(5) - innerWidth / 2) <= 5 && Math.abs(x(0) + x(11) - innerWidth) < 1,
+        aligned: boxes.every((_, i) => Math.abs(y(i) - y(5)) <= 1),
+        spacing: [x(1) - x(0), x(2) - x(1), x(11) - x(10)].every(d => Math.abs(d - 42) < 1),
+        seek: Math.abs(track.bottom - innerHeight) <= 1 && track.width >= innerWidth - 1 && track.top > boxes[5].bottom,
+        hits: ids.every((id, i) => document.elementFromPoint(x(i), y(i))?.id === id),
+        plain: getComputedStyle(document.querySelector('#play-toggle')).backgroundColor === 'rgba(0, 0, 0, 0)',
+      };
+    });
+    for (const [key, passed] of Object.entries(result)) assert.ok(passed, key + ' at ' + w);
+  }
+  await win.dispose();
+  console.log('Player transport alignment, spacing, hit targets and pinned progress passed at three sizes.');
+}
+
 async function checkControls(page) {
   const click = sel => page.locator(sel).click();
   const panel = page.locator('#player-settings-dialog');
@@ -158,11 +200,11 @@ async function checkControls(page) {
     document.documentElement.dataset[name] === value, [name, value]);
   const gear = async () => { await click('#now-settings'); await panel.waitFor(); };
   const escape = () => page.keyboard.press('Escape');
-  assert.match(await cap(), /^-/);
-  await click('#duration');
   assert.doesNotMatch(await cap(), /^-/);
-  await page.keyboard.press('Enter');
+  await click('#duration');
   assert.match(await cap(), /^-/);
+  await page.keyboard.press('Enter');
+  assert.doesNotMatch(await cap(), /^-/);
   await click('#stage-fullscreen');
   await waitMode('stageFullscreen', 'true');
   assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()));
@@ -173,6 +215,9 @@ async function checkControls(page) {
   await waitMode('stageFullscreen', 'false');
   assert.equal(await root.getAttribute('data-presentation'), 'now');
   await gear();
+  assert.ok(await page.locator('#rnp-bottom-progressbar').isChecked());
+  await click('#rnp-bottom-progressbar');
+  assert.equal(await root.evaluate(el => el.classList.contains('pin-progress')), false);
   await click('#rnp-bottom-progressbar');
   await click('#rnp-hide-entire-bottombar-when-idle');
   await escape();
@@ -288,6 +333,9 @@ async function checkSongActions(page) {
   await click('#play-toggle');
   await click('#show-now');
   await page.waitForFunction(() => document.querySelector('#now-cover').naturalWidth > 0);
+  assert.ok(await page.locator('#download-track').isVisible());
+  assert.ok(await page.locator('#download-track').isDisabled());
+  assert.equal(await page.locator('#download-track').getAttribute('title'), '当前音源暂不可下载');
   assert.equal(await page.locator('#now-alias').textContent(), '测试别名');
   const caption = await page.locator('.now-info').evaluate(info => {
     const art = document.querySelector('#now-artwork').getBoundingClientRect();
@@ -356,6 +404,7 @@ async function checkSongActions(page) {
 
 try {
   const page = await launch();
+  await checkTransport(page);
   await checkPanel(page);
   await checkControls(page);
   assert.deepEqual(errors, []);

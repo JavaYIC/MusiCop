@@ -1,0 +1,76 @@
+/* The transport spans the full row. Switching duration or changing download
+   availability must not move the play button off the window's center. */
+:root[data-presentation="now"][data-window-mode="normal"]:not([data-platform="ios"]) {
+  --stage-edge: clamp(30px, 4.62vw, 60px);
+  --stage-action: 42px;
+
+  & .player {
+    grid-template-columns: var(--stage-action) calc(2 * var(--stage-action)) minmax(0, 1fr)
+      max-content max-content calc(2 * var(--stage-action));
+    padding-inline: var(--stage-edge);
+    column-gap: 0;
+  }
+  &.refined-controls .player { background: transparent; border-top: 0; }
+  &.pin-progress .player { grid-template-rows: 1fr 16px; }
+  &.pin-progress #seek {
+    padding-top: 12px;
+    --progress-fill: var(--stage-text);
+    --progress-track: color-mix(in srgb, var(--stage-text) 20%, transparent);
+  }
+  &.pin-progress #seek:is(:hover,:focus-visible,:active) { padding-top: 8px; }
+  & .player :is(.player-actions, .player-options) { gap: 0; }
+  & .player .icon-button {
+    width: var(--stage-action);
+    min-height: 40px;
+    padding: 0;
+    border-radius: 10px;
+    color: var(--stage-text);
+  }
+  & .player .icon-button:focus-visible,
+  & #play-toggle:focus-visible { outline: 2px solid var(--stage-accent); outline-offset: 1px; }
+  & .player :is(.favorite-button, #mute) { color: var(--stage-accent); }
+  & .player .favorite-button { --icon-size: 22px; }
+  & .player-actions .icon-button { color: color-mix(in srgb, var(--stage-text) 82%, transparent); }
+  & #main-add-playlist { --glyph: url('@tabler/icons/outline/playlist-add.svg?inline'); --icon-size: 23px; }
+  & #download-track { --glyph: url('@tabler/icons/outline/circle-arrow-down.svg?inline'); --icon-size: 22px; }
+  & .transport {
+    grid-column: 1 / -1;
+    justify-self: center;
+    gap: 14px;
+  }
+  & .transport .icon-button { width: 40px; border-radius: 50%; }
+  & :is(#previous-track, #next-track, #play-mode) { --icon-size: 22px; }
+  & #play-toggle {
+    width: 70px;
+    height: 44px;
+    flex-basis: 70px;
+    border-radius: 12px;
+    color: var(--stage-text);
+    background: transparent;
+    --icon-size: 34px;
+  }
+  & #play-toggle[data-playing="true"]::before {
+    mask: none;
+    background: transparent;
+    box-sizing: border-box;
+    width: 19px;
+    height: 23px;
+    border-inline: 4px solid currentColor;
+    border-radius: 1px;
+  }
+  & #play-toggle[aria-busy="true"]::after { inset: 1px auto; width: 38px; aspect-ratio: 1; border-color: currentColor transparent currentColor currentColor; }
+  & #play-toggle:hover:not(:disabled),
+  & #desktop-lyrics-toggle[aria-pressed="true"] { color: var(--stage-accent); }
+  & #desktop-lyrics-toggle { width: 48px; font-size: 16px; font-weight: 550; }
+  &:lang(en) #desktop-lyrics-toggle { font-size: 13px; }
+  & :is(#current-time, #duration) {
+    white-space: nowrap;
+    font-size: 12px;
+    color: color-mix(in srgb, var(--stage-text) 72%, transparent);
+  }
+  & #duration { margin-inline-end: 5px; }
+  & #duration::before { margin-inline: 4px; }
+  & #duration:hover { color: var(--stage-text); }
+  & #mute { --icon-size: 20px; }
+  & #show-queue { --icon-size: 23px; }
+}

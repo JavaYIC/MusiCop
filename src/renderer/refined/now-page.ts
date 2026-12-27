@@ -69,6 +69,11 @@ export class NowPage {
 
   apply(): void {
     const s = stageSettings(this.appearances.current);
+    const saved = this.appearances.current.refined;
+    if (this.root.dataset.platform !== 'ios') {
+      s['bottom-progressbar'] = saved?.['bottom-progressbar'] ?? true;
+      s.remaining = saved?.remaining ?? false;
+    }
     s['presentation-mode'] = this.presenting;
     this.options.value = s;
     this.root.dataset.stagePartial = String(s['partial-bg'] && s['background-type'] !== 'none');
@@ -84,7 +89,6 @@ export class NowPage {
     this.updateArtwork();
     if (s['custom-font'] && s['font-family']) this.root.style.setProperty('--rnp-font', fontStack(s['font-family']));
     else this.root.style.removeProperty('--rnp-font');
-    const saved = this.appearances.current.refined;
     const scroll = get('lyrics-scroll');
     scroll.classList.toggle('fit-study-lines', saved?.['lyric-font-size'] === undefined);
     scroll.classList.toggle('fit-study-translations', saved?.['lyric-translation-size-em'] === undefined);
@@ -93,6 +97,7 @@ export class NowPage {
 
   setPage(open: boolean): void {
     this.active = open;
+    this.player.syncDownloadButton();
     this.controls.setPage(open);
     if (!open) {
       this.menu.close();

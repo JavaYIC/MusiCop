@@ -4,6 +4,7 @@ import { formatTime, get } from '../dom.js';
 import { getLanguage, onLanguageChange, t } from '../i18n.js';
 import type { Player } from '../player.js';
 import './controls.css';
+import './transport.css';
 
 export class StageControls {
   private readonly root = document.documentElement;

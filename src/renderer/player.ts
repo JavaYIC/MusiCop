@@ -590,16 +590,18 @@ export class Player {
     }
   }
 
-  private syncDownloadButton(): void {
+  syncDownloadButton(): void {
     const hasMetadata = this.audio.readyState >= HTMLMediaElement.HAVE_METADATA &&
       Number.isFinite(this.audio.duration) && this.audio.duration > 0 && !this.audio.error &&
       this.audio.currentSrc === this.audio.src;
-    const hidden = !this.downloadToken || !hasMetadata;
+    const unavailable = !this.downloadToken || !hasMetadata;
+    const { presentation, platform, windowMode } = document.documentElement.dataset;
+    const expanded = presentation === 'now' && platform !== 'ios' && windowMode === 'normal';
     const saving = this.downloadGeneration === this.generation;
     const button = this.downloadButton;
-    button.hidden = hidden;
-    button.disabled = this.downloadGeneration !== undefined;
-    const label = saving ? 'player.saving' : 'ui.downloadTrack';
+    button.hidden = unavailable && !expanded;
+    button.disabled = unavailable || this.downloadGeneration !== undefined;
+    const label = saving ? 'player.saving' : unavailable ? 'player.downloadUnavailable' : 'ui.downloadTrack';
     localizeAttribute(button, 'title', label);
     localizeAttribute(button, 'aria-label', label);
     button.dataset.saving = String(saving);

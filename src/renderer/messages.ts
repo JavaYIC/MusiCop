@@ -255,6 +255,7 @@ export const messages = {
   'player.durationMismatch': ['当前音源的实际时长与歌曲信息不符。请重试，或选择另一首歌。', 'The source duration does not match this track. Try again or choose another track.'],
   'player.saved': ['已保存到选择的位置。', 'Saved to the selected location.'],
   'player.downloadCancelled': ['已取消下载。', 'Download canceled.'],
+  'player.downloadUnavailable': ['当前音源暂不可下载', 'Download unavailable for the current source'],
   'player.downloaded': ['已下载 · {title}', 'Downloaded · {title}'],
   'player.downloadFailed': ['下载失败，请重试。', 'Download failed. Try again.'],
   'player.saving': ['保存中…', 'Saving…'],
