@@ -109,6 +109,8 @@ try {
   });
   assert.ok(distance <= 1, 'Reading is not centered over its glyph');
   await word.hover();
+  // A layout change can deliver the scroll notification after pointerover.
+  await page.locator('#lyrics-scroll').dispatchEvent('scroll');
   await page.keyboard.down('Shift');
   await page.locator('#study-tooltip').waitFor();
   assert.match(await page.locator('#study-tooltip').textContent(), /ぼく.*boku\n我/);

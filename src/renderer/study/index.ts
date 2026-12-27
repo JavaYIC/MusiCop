@@ -77,22 +77,37 @@ function enableLookup(signal: AbortSignal): void {
   };
   const reset = () => { hide(); hovered = null; };
   const scroll = document.getElementById('lyrics-scroll')!;
+  let shiftHeld = false;
+  const wordAtPointer = () => scroll.querySelector<HTMLElement>('[data-study-word]:hover');
   scroll.addEventListener('pointerover', event => {
     const current = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-study-word]') : null;
     if (hovered !== current) {
       hide();
       hovered = current;
     }
-    if (event.shiftKey) show();
+    shiftHeld = event.shiftKey;
+    if (shiftHeld) show();
   }, { signal });
   scroll.addEventListener('pointerleave', reset, { signal });
-  scroll.addEventListener('scroll', reset, { signal });
-  window.addEventListener('keydown', event => {
-    if (event.key === 'Shift') show();
-    if (event.key === 'Escape') hide();
+  // A pending scroll event can arrive after pointerover on the newly centered
+  // line. Recheck the actual glyph instead of trusting the previous position.
+  scroll.addEventListener('scroll', () => {
+    reset();
+    if (shiftHeld) {
+      hovered = wordAtPointer();
+      show();
+    }
   }, { signal });
-  window.addEventListener('keyup', event => { if (event.key === 'Shift') hide(); }, { signal });
-  window.addEventListener('blur', reset, { signal });
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Shift') {
+      shiftHeld = true;
+      hovered = wordAtPointer();
+      show();
+    }
+    if (event.key === 'Escape') { shiftHeld = false; hide(); }
+  }, { signal });
+  window.addEventListener('keyup', event => { if (event.key === 'Shift') { shiftHeld = false; hide(); } }, { signal });
+  window.addEventListener('blur', () => { shiftHeld = false; reset(); }, { signal });
   window.addEventListener('resize', reset, { signal });
   signal.addEventListener('abort', reset, { once: true });
 }
