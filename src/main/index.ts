@@ -15,6 +15,7 @@ import { LxPlugins } from './lx-plugins.js';
 import { LxSandbox } from './lx-runtime.js';
 import { PluginCatalog, PluginError } from './plugins.js';
 import { migrateLegacyProfile } from './profile-migration.js';
+import { launchFromDesktop, redirectedProfile } from './profile-launch.js';
 import { AudioSourceError, RemoteAudio } from './remote-audio.js';
 import { UiStore } from './ui-store.js';
 import { createUpdates } from './updates.js';
@@ -324,7 +325,16 @@ function connectWindow(
   return reveal;
 }
 
-if (!app.requestSingleInstanceLock()) {
+// Resolve the desktop profile before taking the lock or initializing any plugin.
+if (process.platform === 'win32' && app.isPackaged && !app.commandLine.hasSwitch('user-data-dir') &&
+    process.env.LOCALAPPDATA && redirectedProfile(app.getPath('userData'), process.env.LOCALAPPDATA)) {
+  void app.whenReady().then(() => launchFromDesktop(app.getPath('userData'), () => {
+    dialog.showErrorBox('MusiCop', /^zh/i.test(app.getLocale())
+      ? '无法打开正式配置，请从桌面快捷方式启动 MusiCop。'
+      : 'Could not open the desktop profile. Start MusiCop from the desktop shortcut.');
+    app.quit();
+  }, () => app.quit()));
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let revealWindow: (() => void) | undefined;

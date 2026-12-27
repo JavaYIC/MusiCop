@@ -16,6 +16,7 @@
     "src/main/lyric-generation.ts",
     "src/main/remote-audio.ts",
     "src/main/profile-migration.ts",
+    "src/main/profile-launch.ts",
     "src/mobile/netease.ts",
     "src/mobile/ui-state.ts",
     "src/renderer/save-queue.ts",
