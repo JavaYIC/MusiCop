@@ -14,7 +14,8 @@ const errors = [];
 let app;
 try {
   await writeFile(path.join(profile, 'ui-state.json'), JSON.stringify({
-    appearance: { playerDisplay: 'cover', inlineLyrics: true, desktopOffsetMs: 100 },
+    appearance: { playerDisplay: 'cover', inlineLyrics: true, desktopOffsetMs: 100,
+      refined: { 'lyric-blur': true, 'lyric-fade': true, 'lyric-zoom': true, 'lyric-animation-timing': 'lazy' } },
   }));
   app = await _electron.launch({
     executablePath, timeout: 30000,
@@ -88,7 +89,48 @@ try {
   await expectWord(12.1, '无');
   await expectWord(13.1, '声');
   await expectWord(7.01, 'Light');
+  await page.locator('#show-now').click();
+  await page.locator('#now-settings').click();
+  await page.locator('#player-settings-dialog [data-setting="exclusive-modes"] button[value="all"]').click();
+  await page.keyboard.press('Escape');
+  await page.locator('#lyrics-scroll .active').waitFor();
+  await seek(6.22);
+  await page.waitForFunction(() => document.querySelector('#lyrics-scroll .active .lyric-original')?.textContent === '丁');
+  const attack = await page.evaluate(async () => {
+    const audio = document.querySelector('#audio');
+    const box = document.querySelector('#lyrics-scroll');
+    const next = box.querySelector('.active').nextElementSibling;
+    const anchor = () => {
+      const b = box.getBoundingClientRect(), r = next.getBoundingClientRect();
+      return r.top + r.height / 2 - b.top - b.height / 2;
+    };
+    const start = performance.now();
+    let advanced = false;
+    await audio.play();
+    while (performance.now() - start < 2500) {
+      await new Promise(requestAnimationFrame);
+      if (audio.currentTime < 6.999 && next.classList.contains('active')) throw Error('Early word');
+      if (audio.currentTime < 7 && Math.abs(anchor()) < 20) advanced = true;
+      if (next.querySelector('.timed-active .singing')) {
+        const style = getComputedStyle(next);
+        return { advanced, dy: Math.abs(anchor()), opacity: Number(style.opacity), filter: style.filter,
+          reduced: matchMedia('(prefers-reduced-motion: reduce)').matches };
+      }
+    }
+    throw Error('Missed the next word');
+  });
+  await page.evaluate(() => document.querySelector('#audio').pause());
+  assert.ok(attack.advanced || attack.reduced, 'move in the gap, without highlighting early');
+  assert.ok(attack.dy < 4 && attack.opacity === 1 && ['none', 'blur(0px)'].includes(attack.filter), JSON.stringify(attack));
+  await page.locator('#lyrics-scroll').evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel'));
+    el.scrollTop = 0;
+  });
+  await seek(12.5);
+  await page.waitForFunction(() => document.querySelector('#lyrics-scroll .active .lyric-original')?.textContent === '无声');
+  assert.equal(await page.locator('#lyrics-scroll').evaluate(el => el.scrollTop), 0);
   assert.deepEqual(errors, []);
+  console.log('Expanded player reached the anchor at word onset, preserved manual scroll and did not highlight early.');
   console.log('Immediate word onset, held vowels, untimed spaces, separate CJK glyphs and backward seeking passed.');
   console.log('Cover and desktop line changes, independent offset, paused seeks and resume passed without timeupdate.');
 } finally {

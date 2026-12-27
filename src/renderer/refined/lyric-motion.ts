@@ -10,6 +10,7 @@ const curves = {
 export class LyricMotion {
   private painted = new Set<HTMLElement>();
   private animations: Animation[] = [];
+  private approaching?: number;
   private resume?: number;
   private manual = false;
 
@@ -33,7 +34,10 @@ export class LyricMotion {
   private stop(): void {
     for (const anim of this.animations) anim.cancel();
     this.animations = [];
+    this.approaching = undefined;
   }
+
+  get preparing(): boolean { return this.approaching !== undefined; }
 
   reset(): void {
     this.stop();
@@ -67,27 +71,52 @@ export class LyricMotion {
     this.painted = next;
   }
 
-  center(lines: HTMLElement[], index: number, options: Readonly<StageSettings>, animate: boolean): void {
+  // Move the viewport before the attack. Never advance the active lyric,
+  // translation, word clock or click target while moving to the next line.
+  approach(lines: HTMLElement[], index: number, options: Readonly<StageSettings>, remainingMs: number,
+    lineMs: number, silenceMs: number): void {
+    if (this.manual || this.approaching === index || remainingMs <= 0) return;
+    const curve = options['lyric-animation-timing'];
+    const lead = Math.min(durationMs(curve), lineMs * .4, Math.max(160, silenceMs));
+    if (remainingMs > lead || this.viewport.querySelector('button:focus-visible') ||
+        this.viewport.classList.contains('copy-mode') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    this.center(lines, index, options, true, remainingMs);
+  }
+
+  center(lines: HTMLElement[], index: number, options: Readonly<StageSettings>, animate: boolean,
+    remainingMs?: number): void {
     const box = this.viewport, line = lines[index];
+    if (!animate || (remainingMs === undefined && this.preparing)) this.stop();
     if (this.manual || !line || !box.clientHeight || box.classList.contains('copy-mode')) return;
     const originalTop = box.scrollTop;
     const anchor = Number(options['current-lyric-alignment-percentage']) / 100;
     const destination = line.offsetTop + line.offsetHeight / 2 - box.clientHeight * anchor;
     if (Math.abs(destination - originalTop) < 1) return;
+    // In a short viewport a wrapped verse can fill the entire panel.
+    // Don't push its last word out of view while it can still be sung.
+    if (remainingMs !== undefined && (Math.abs(destination - originalTop) > box.clientHeight ||
+        (index > 0 && lines[index - 1].offsetTop < destination && lines[index - 1].classList.contains('active') &&
+          lines[index - 1].querySelector('.timed-active .singing')))) return;
     this.stop();
+    if (remainingMs !== undefined) this.approaching = index;
     box.scrollTop = destination;
     const delta = box.scrollTop - originalTop;
     if (!animate || !delta || Math.abs(delta) > box.clientHeight ||
         matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const curve = options['lyric-animation-timing'];
-    const duration = curve === 'sharp' ? 340 : curve === 'lazy' ? 650 : 490;
+    const duration = remainingMs ?? durationMs(curve);
     const radius = Math.min(55, Math.ceil(box.clientHeight / 20) + 2);
     for (let i = Math.max(0, index - radius); i <= Math.min(lines.length - 1, index + radius); ++i) {
-      const delay = options['lyric-stagger'] ? Math.min(8, Math.max(0, (i - index) * Math.sign(delta) + 2)) * 26 : 0;
+      const stagger = options['lyric-stagger'] ? Math.min(8, Math.max(0, (i - index) * Math.sign(delta) + 2)) * 26 : 0;
+      const delay = remainingMs === undefined ? stagger : Math.min(stagger, duration / 4);
       this.animations.push(lines[i].animate(
         [{ translate: '0 ' + delta + 'px' }, { translate: '0 0px' }],
-        { duration, delay, fill: 'backwards', easing: curves[curve] },
+        { duration: remainingMs === undefined ? duration : duration - delay, delay, fill: 'backwards', easing: curves[curve] },
       ));
     }
   }
+}
+
+function durationMs(curve: StageSettings['lyric-animation-timing']): number {
+  return curve === 'sharp' ? 340 : curve === 'lazy' ? 650 : 490;
 }

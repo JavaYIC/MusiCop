@@ -313,7 +313,26 @@ export class LyricsPanel {
       line.tabIndex = 0;
     }
     this.motion.paint(this.elements, index, this.stage);
-    if (!this.scroll.querySelector('button:focus-visible')) this.centerActive(Boolean(previous));
+    if (!this.scroll.querySelector('button:focus-visible')) {
+      this.centerActive(Boolean(previous) && !(this.timed && this.lines[index]?.words));
+    }
+  }
+
+  approachNext(rate: number): void {
+    const next = this.active + 1;
+    if (!this.timed || !this.lines[next]?.words || this.motion.preparing || !(rate > 0)) return;
+    const cue = this.times[next];
+    const remaining = (cue - (this.position + this.offset)) * 1000 / rate;
+    if (remaining > 650 || remaining <= 0) return;
+    const current = this.lines[this.active];
+    const from = this.times[this.active] ?? 0;
+    const end = current?.words?.at(-1);
+    const silence = end ? (cue * 1000 - end.startTime - end.duration) / rate : current?.text ? 0 : remaining;
+    this.motion.approach(this.elements, next, this.stage, remaining, (cue - from) * 1000 / rate, silence);
+  }
+
+  cancelApproach(): void {
+    if (this.motion.preparing) this.centerActive(false);
   }
 
   private updateToggles(): void {

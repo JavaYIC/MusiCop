@@ -64,6 +64,11 @@
   transform-origin: 0 50%;
   transition: opacity .35s, color .35s, filter .35s, transform .48s;
 }
+/* The incoming row already moved into place during the preceding cue.
+   Its first syllable must be legible immediately, even with blur enabled. */
+:root[data-presentation="now"] #lyrics-scroll .lyric-line.active:has(.timed-active) {
+  transition: none;
+}
 :root[data-presentation="now"] #lyrics-scroll.center-lines .lyric-line,
 :root[data-presentation="now"] #lyrics-scroll.center-lines .lyric-credits {
   text-align: center;

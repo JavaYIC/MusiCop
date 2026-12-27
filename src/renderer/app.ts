@@ -318,7 +318,10 @@ function paintCurrentWords(): void {
   const elapsed = player.elapsed;
   if (bar) appearances.lyricBar.syncPlayback(panel, elapsed, true, player.current?.title);
   if (panel.timed || root.dataset.presentation === 'now') panel.sync(elapsed);
-  if (root.dataset.presentation === 'now' && appearances.current.playerDisplay === 'cover') syncCover(elapsed);
+  if (root.dataset.presentation === 'now') {
+    if (appearances.current.playerDisplay === 'cover') syncCover(elapsed);
+    else if (!audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) panel.approachNext(audio.playbackRate);
+  }
   lyricFrame = requestAnimationFrame(paintCurrentWords);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) publishTimeline(); });
@@ -327,6 +330,7 @@ function publishTimeline(): void {
   const song = player.current;
   nowPage.timeline();
   const playing = player.isPlaying;
+  if (!playing || root.dataset.presentation !== 'now') player.lyricsPanel.cancelApproach();
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
   const elapsed = player.elapsed;
   appearances.lyricBar.syncPlayback(player.lyricsPanel, elapsed, playing, song?.title);
@@ -403,7 +407,10 @@ function publishDesktopLine(): void {
 }
 
 for (const event of ['waiting', 'seeking', 'ratechange']) {
-  audio.addEventListener(event, () => { if (lyricsVisible) publishDesktopLine(); });
+  audio.addEventListener(event, () => {
+    player.lyricsPanel.cancelApproach();
+    if (lyricsVisible) publishDesktopLine();
+  });
 }
 
 function trackChanged(keepHistory = false): void {
