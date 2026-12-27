@@ -46,6 +46,19 @@ MusiCop 是一款独立开发的音乐播放器。桌面端提供 Windows 和 ma
 
 ## 开发
 
+### Windows 本机维护
+
+在现有 PowerShell 构建会话里调用 `scripts/windows-desktop.ps1`。脚本通过资源管理器启动一次性 Windows GUI 助手，使用当前桌面用户的正式配置，避免播放器继承构建终端。它只负责启动、备份和核对，程序文件的替换及回滚仍由本机更新流程负责。
+
+1. 用 `-Action Inspect` 检查正式版是否正在运行。按用户要求安排正常退出，保留关窗时的存档流程。
+2. 在 `%LOCALAPPDATA%\MusiCop-LocalBackups` 下准备本次更新的私有备份目录，仅向当前用户及 SYSTEM 授权并关闭权限继承。用 `-Action Backup -BackupName <目录名>` 备份设置、歌单、音源插件和歌词资料，程序文件另行备份。
+3. 替换程序文件并校验后，在播放器仍关闭时用 `-Action Verify -BackupName <目录名>` 核对资料。播放器重新打开后可能正常更新播放进度和窗口状态。
+4. 如播放器原先处于打开状态，执行 `-Action Start`，核对返回的进程和窗口。启动助手不会启动新的命令行窗口，也不会给播放器传入其他配置目录。
+
+运行 `./scripts/windows-desktop-smoke.ps1` 可在临时目录用测试播放器验证以上流程。该检查不会关闭正式版。
+
+### 构建与测试
+
 需要 Node.js 24 和 npm。执行 `npm ci` 安装依赖，`npm start` 启动桌面开发版，`npm run typecheck` 检查类型。在首次测试前和每次代码修改后，重新构建相应平台的资源。
 
 - Windows 上执行 `npm run package:win`，在 `release/` 生成 Windows x64 安装包和升级清单。

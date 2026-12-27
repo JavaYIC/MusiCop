@@ -5,5 +5,6 @@
 - 用户明确要求 release 时，基于本次发布的源码版本构建 Windows x64 安装包，并在 GitHub Releases 发布对应的 `v<版本号>`。上传同次构建的 `MusiCop-Setup-<版本号>-x64.exe`、`latest.yml` 和构建生成的安装包 `.blockmap`。源码推送和安装包发布各按用户的指令执行。
 - `npm run package:win` 只构建本地安装包。发布前核对 `latest.yml` 的版本、安装包文件名和 SHA-512。
 - MusiCop 以 Windows 安装版作为日常入口。后续版本经 GitHub Releases 供应用内升级，用户点击「升级并重启」后更新同一份安装。
+- 用户授权本机覆盖更新时，在现有构建会话内调用 `scripts/windows-desktop.ps1` 的 Inspect、Backup、Verify、Start 操作。桌面会话只启动无控制台的 GUI 助手，禁止通过桌面快捷方式拉起 PowerShell 或 cmd 再启动播放器。检查原先是否正在运行，仅在原先已运行时重开，并确认未新增终端。详细步骤见 README。
 - 发布构建放在临时构建目录或已忽略的 `release/`。日常更新只交付 GitHub Releases 上的同一套升级资源，避免在 `outputs/` 逐版堆放压缩包或额外安装包。
 - 提交范围包含项目源码和项目所用资源。账号数据、用户配置、密钥、构建产物和临时文件留在本地。
