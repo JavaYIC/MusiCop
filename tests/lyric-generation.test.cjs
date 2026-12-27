@@ -6,6 +6,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { LyricGeneration, validGenerationInput } = require('../.test-build/main/lyric-generation.js');
 const sofa = require('../.test-build/main/lyric-generation/sofa.js');
+const { generationLines } = require('../.test-build/main/lyric-generation/japanese.js');
 const { readYrc } = require('../.test-build/shared/timed-lyrics.js');
 
 const song = {
@@ -103,6 +104,58 @@ test('Verified SOFA results are reused only for the same track, source and LRC',
     assert.equal(await restored.lookup(song.source, song.id, song.primary), yrc);
   }
   assert.equal(await fs.readFile(audio, 'utf8'), 'fixture');
+});
+
+function japaneseOutput() {
+  const phonemes = ['t', 'a', 'ch', 'i', 'a', 'g', 'a', 'r', 'u'];
+  const points = [1100, 1170, 1260, 1380, 1540, 1670, 1750, 2120, 2150, 2270];
+  const word = {
+    text: '立ち上がる', language: 'ja', moraCount: 5, start: 1100, end: 2270, phonemes,
+    phones: phonemes.map((phone, i) => ({ phone, start: points[i], end: points[i + 1] })),
+  };
+  return { ...output, language: 'ja', qualityValidation: { passed: true },
+    lines: [{ text: word.text, words: [word] }] };
+}
+
+test('a generated Japanese cache preserves measured kana onsets instead of using uniform spacing', async t => {
+  const { generation, engine, audio } = await setup(t);
+  await generation.configure(engine);
+  sofa.runSofa.mock.mockImplementation(async () => japaneseOutput());
+  const track = { ...song, primary: '[00:01.00]立ち上がる' };
+  await generation.start(track, audio);
+  assert.equal((await finished(generation)).state, 'completed');
+  const yrc = await generation.lookup(track.source, track.id, track.primary);
+  const [line] = readYrc(yrc);
+  assert.deepEqual(line.words.map(w => w.text), [...'立ち上がる']);
+  assert.deepEqual(line.words.map(w => w.startTime), [1100, 1260, 1540, 1670, 2120]);
+  assert.deepEqual(line.words.map(w => w.duration), [160, 280, 130, 450, 150]);
+});
+
+test('missing, overlapping or foreign phone detail never alters the verified word interval', async () => {
+  for (const change of [
+    word => delete word.phones,
+    word => word.phones[1].start--,
+    word => word.phones[2].end = word.phones[2].start,
+    word => word.phones.at(-1).end++,
+    word => word.phones[0].phone = 'k',
+    word => word.moraCount++,
+    word => word.phonemeLanguage = 'en',
+  ]) {
+    const raw = japaneseOutput();
+    change(raw.lines[0].words[0]);
+    const [line] = await generationLines(raw, new AbortController().signal);
+    assert.deepEqual(line.words, [{ text: '立ち上がる', startTime: 1100, duration: 1170 }]);
+  }
+});
+
+test('Japanese refinement refuses unverified data and respects cancellation', async () => {
+  const raw = japaneseOutput();
+  raw.qualityValidation.passed = false;
+  await assert.rejects(generationLines(raw, new AbortController().signal), /Unverified/);
+  const controller = new AbortController();
+  const result = generationLines(japaneseOutput(), controller.signal);
+  controller.abort();
+  await assert.rejects(result, { name: 'AbortError' });
 });
 
 test('Cancelling a generation suppresses progress and late completion', async t => {

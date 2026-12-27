@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { SongSource } from '../shared/contracts.js';
 import { generationAudioExtensions, type GenerationInput, type GenerationStatus } from '../shared/lyric-generation.js';
 import { readLrc } from '../shared/lyrics.js';
-import { attachTiming, readSofa, readYrc } from '../shared/timed-lyrics.js';
+import { attachTiming, readYrc, type WordLine } from '../shared/timed-lyrics.js';
+import { generationLines } from './lyric-generation/japanese.js';
 import { localFolder, matchesDuration, resolveEngine, runSofa, validAudioFile } from './lyric-generation/sofa.js';
 
 type Failure = NonNullable<GenerationStatus['error']>;
@@ -54,8 +55,7 @@ function settings(file: string): Settings {
 
 // Keep the generated file independent of audio paths and reject partial or
 // unrelated timelines. Consumers use exactly the same YRC reader as native lyrics.
-function timeline(raw: unknown, input: GenerationInput): string {
-  const lines = readSofa(raw);
+function timeline(lines: WordLine[], input: GenerationInput): string {
   const result = lines.map(line => {
     const first = line.words[0].startTime;
     const last = line.words.at(-1)!;
@@ -191,7 +191,7 @@ export class LyricGeneration {
         });
         signal.throwIfAborted();
         error = 'result';
-        const yrc = timeline(raw, input);
+        const yrc = timeline(await generationLines(raw, signal), input);
         await save(this.resultFile(source, id, primary), yrc, signal);
         if (!signal.aborted) this.job = { state: 'completed', source, id };
       } catch {
