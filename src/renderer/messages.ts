@@ -31,7 +31,6 @@ export const messages = {
   'lyrics.studyPlugin': ['逐字歌词 · 日语学习', 'Word lyrics · Japanese study'],
   'lyrics.studyHelp': ['日语歌曲可开启学习模式，显示罗马音和中文词义。按住 Shift 悬停查词。', 'In Japanese songs, select Study for romaji and Chinese glosses. Hold Shift and hover to look up a word.'],
   'lyrics.timed': ['逐字', 'Synced'],
-  'lyrics.study': ['学习', 'Study'],
   'lyrics.studyMode': ['学习模式', 'Study mode'],
   'lyrics.readings': ['显示罗马音', 'Show romaji'],
   'lyrics.glosses': ['显示中文词义', 'Show Chinese glosses'],
