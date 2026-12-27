@@ -35,7 +35,7 @@
   font-variant-numeric: tabular-nums;
 }
 :root[data-presentation="now"][data-window-mode="normal"] :is(.player,.transport,.player-actions,.player-options,
-  .favorite-button,#duration,#current-time,#seek,.lyric-actions,.now-titlebar,.window-controls) {
+  .favorite-button,#duration,#current-time,#seek,.lyric-actions,.lyric-actions > button,.study-rail,.now-titlebar,.window-controls) {
   transition: opacity .28s ease, background-color .28s ease;
 }
 :root.refined-controls[data-presentation="now"][data-window-mode="normal"] .player {
@@ -84,8 +84,12 @@
   :root.stage-idle[data-presentation="now"][data-window-mode="normal"]:not(.keep-controls)
     .player:not(:hover,:has(:focus-visible)) :is(.transport,.player-actions,.player-options,.favorite-button,#duration,#current-time),
   :root.stage-idle.hide-full-bar[data-presentation="now"][data-window-mode="normal"]:not(.keep-controls) .player:not(:hover,:has(:focus-visible)),
-  :root.stage-idle[data-presentation="now"][data-window-mode="normal"] :is(.lyric-actions,.now-titlebar):not(:hover,:has(:focus-visible)) {
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"] .lyric-actions:not(:hover,:has(:focus-visible)) > button,
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"] .now-titlebar:not(:hover,:has(:focus-visible)) {
     opacity: 0;
+  }
+  :root.stage-idle[data-presentation="now"][data-window-mode="normal"] .lyric-actions:not(:hover,:has(:focus-visible)) .study-rail {
+    opacity: var(--idle-rail-opacity, 0);
   }
 }
 /* Keep the gear and close controls reachable with a pointer, a keyboard or Escape. */

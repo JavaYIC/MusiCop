@@ -76,5 +76,4 @@ const plugins = [
   color: var(--stage-accent, var(--accent)); font-size: 11px; font-weight: 650;
   padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, currentColor 8%, transparent);
 }
-#study-toggle, #study-readings, #study-glosses { width: auto; padding-inline: 6px; }
 </style>

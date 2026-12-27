@@ -11,6 +11,7 @@ import { activeCue, cueRange, displayCueTimes, displayPunctuation, displayWords,
 import { stageDefaults, type StageSettings } from '../shared/refined.js';
 import { LyricMotion } from './refined/lyric-motion.js';
 import './refined/lyrics.css';
+import './refined/study-rail.css';
 
 export interface DisplayLyric {
   text: string;
@@ -360,12 +361,9 @@ export class LyricsPanel {
     get('word-timing-indicator').setAttribute('aria-pressed', String(this.stage.showKaraoke));
     get('lyric-copy-mode').hidden = this.lines.length === 0;
     this.scroll.classList.toggle('has-times', this.hasTimestamps);
-    const studying = this.japanese && this.settings?.studyMode;
+    const studying = this.japanese && this.settings.studyMode;
     get('study-toggle').hidden = !this.japanese;
-    get('study-toggle').setAttribute('aria-pressed', String(Boolean(studying)));
-    get('study-readings').hidden = get('study-glosses').hidden = !studying;
-    get('study-readings').setAttribute('aria-pressed', String(this.settings?.studyReadings ?? true));
-    get('study-glosses').setAttribute('aria-pressed', String(this.settings?.studyGlosses ?? true));
+    get('study-toggle').setAttribute('aria-pressed', String(studying));
     this.scroll.dataset.translation = String(this.translated);
     this.scroll.dataset.pronunciation = String(this.pronunciation);
     const translation = get<HTMLButtonElement>('lyric-translation-toggle');
@@ -374,6 +372,15 @@ export class LyricsPanel {
     pronunciation.hidden = studying || !this.lines.some(line => line.pronunciation && line.pronunciation !== line.text);
     translation.setAttribute('aria-pressed', String(this.translated));
     pronunciation.setAttribute('aria-pressed', String(this.pronunciation));
+    // Share the 音 slot with the song's own pronunciation outside study mode.
+    // Disabled layers keep their saved preferences for the next study session.
+    const readings = get<HTMLButtonElement>('study-readings');
+    const glosses = get<HTMLButtonElement>('study-glosses');
+    readings.hidden = !this.japanese || !pronunciation.hidden;
+    glosses.hidden = !this.japanese;
+    readings.disabled = glosses.disabled = !studying;
+    readings.setAttribute('aria-pressed', String(studying && this.settings.studyReadings));
+    glosses.setAttribute('aria-pressed', String(studying && this.settings.studyGlosses));
   }
 
   private makeLine(entry: DisplayLyric, index: number, time?: number): HTMLElement {

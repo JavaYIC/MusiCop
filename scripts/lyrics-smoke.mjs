@@ -92,6 +92,46 @@ async function seek(page, time) {
   await page.waitForFunction(value => Math.abs(document.querySelector('#audio').currentTime - value) < .05, time);
 }
 
+async function checkStudyRail(page) {
+  const layers = page.locator('.study-rail .icon-button:visible');
+  const visible = await layers.evaluateAll(buttons => buttons.map(b => b.id));
+  assert.deepEqual(visible, ['study-toggle', 'study-readings', 'study-glosses', 'lyric-translation-toggle']);
+  const layout = await layers.evaluateAll(buttons => {
+    const rects = buttons.map(button => button.getBoundingClientRect());
+    const rail = document.querySelector('.study-rail').getBoundingClientRect();
+    const panel = document.querySelector('#lyrics-panel').getBoundingClientRect();
+    return {
+      clear: panel.right <= rail.left && rail.right <= innerWidth &&
+        document.querySelector('#now-settings').getBoundingClientRect().bottom < rail.top &&
+        rail.bottom < document.querySelector('.player').getBoundingClientRect().top,
+      aligned: rects.every((r, i) => r.width >= 38 && r.height >= 38 &&
+        Math.abs(r.left + r.width / 2 - rail.left - rail.width / 2) < 1 &&
+        (!i || rects[i - 1].bottom < r.top) &&
+        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === buttons[i]),
+      labelled: buttons.every(button => button.title && button.getAttribute('aria-label')),
+    };
+  });
+  assert.deepEqual(layout, { clear: true, aligned: true, labelled: true });
+  const translation = page.locator('#lyrics-scroll .active .lyric-translation');
+  const toggle = id => page.locator('#' + id).click();
+  await toggle('lyric-translation-toggle');
+  assert.ok(await translation.isHidden());
+  await toggle('study-glosses');
+  await toggle('study-toggle');
+  assert.ok(await page.locator('#study-glosses').isDisabled());
+  assert.ok(await page.locator('#study-readings').isHidden());
+  assert.ok(await page.locator('#lyric-pronunciation-toggle').isVisible());
+  assert.ok(await translation.isHidden());
+  await toggle('lyric-translation-toggle');
+  assert.ok(await translation.isVisible());
+  await toggle('study-toggle');
+  await page.locator('#lyrics-scroll .active .study-reading').first().waitFor();
+  assert.equal(await page.locator('#study-glosses').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#lyrics-scroll .active .study-gloss').count(), 0);
+  await toggle('study-glosses');
+  await page.locator('#lyrics-scroll .active .study-gloss').first().waitFor();
+}
+
 try {
   const page = await start();
   await page.locator('#search-results [data-song-id="morning"] .track-select').click();
@@ -105,8 +145,10 @@ try {
   await checkSwitches(page, true, true);
   await seek(page, 1);
   await page.locator('#show-now').click();
+  assert.ok(await page.locator('#study-glosses').isDisabled());
   await page.locator('#study-toggle').click();
   await checkLyrics(page, true, true);
+  await checkStudyRail(page);
   const word = page.locator('#lyrics-scroll .lyric-line.active [data-study-word="僕"]');
   const distance = await word.evaluate(block => {
     const center = selector => {

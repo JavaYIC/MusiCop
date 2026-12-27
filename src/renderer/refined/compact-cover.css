@@ -4,7 +4,7 @@
   --compact-cover: clamp(112px, min(13.67vw, 22.1dvh), 260px);
 
   & .now-playing {
-    padding: 10px calc(var(--study-edge) + 70px) 12px clamp(32px, 5.9vw, 86px);
+    padding: 10px calc(var(--study-edge) + 70px) 28px clamp(32px, 5.9vw, 86px);
     column-gap: clamp(44px, 7.5vw, 108px);
   }
   & .stage-song { position: relative; padding-block: 18px; }
@@ -26,6 +26,8 @@
   }
   & #now-title {
     display: block;
+    padding-block: .15em;
+    margin-block: -.15em;
     font-size: clamp(26px, min(4.05vw, 6.55dvh), 58px);
     line-height: 1.16;
     font-weight: 620;

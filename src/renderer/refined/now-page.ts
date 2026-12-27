@@ -84,6 +84,10 @@ export class NowPage {
     this.updateArtwork();
     if (s['custom-font'] && s['font-family']) this.root.style.setProperty('--rnp-font', fontStack(s['font-family']));
     else this.root.style.removeProperty('--rnp-font');
+    const saved = this.appearances.current.refined;
+    const scroll = get('lyrics-scroll');
+    scroll.classList.toggle('fit-study-lines', saved?.['lyric-font-size'] === undefined);
+    scroll.classList.toggle('fit-study-translations', saved?.['lyric-translation-size-em'] === undefined);
     this.player.lyricsPanel.configureStage(s);
   }
 
