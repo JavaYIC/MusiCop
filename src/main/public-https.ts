@@ -6,7 +6,7 @@ import { isLxCatalogQuery } from './lx-catalog.js';
 import { isMediaProxyAddress } from './media-proxy.js';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
 import { gdQuery } from '../shared/gd.js';
-import { kuwoQuery } from '../shared/kuwo.js';
+import { kuwoMediaUrl, kuwoQuery } from '../shared/kuwo.js';
 
 export function publicHttpsUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string' || value.length > 4096 || !/^https:\/\//i.test(value) ||
@@ -73,6 +73,23 @@ function isBackupQuery(url: URL): boolean {
 // A normal HTTPS agent keys sockets by origin, not the address pinned by
 // lookup. Rotate the pool on DNS changes without interrupting active reads.
 const pools = new Map<string, { address: string; agent: https.Agent }>();
+const mediaPools = new Map<string, { address: string; agent: https.Agent }>();
+
+// Only the built-in reader opts into the media pool. A completed tail
+// request may provide a warm socket for a subsequent startup or seek.
+// Eviction drops the reference only: never interrupt an active song.
+function mediaAgent(url: URL, address: string): https.Agent | false {
+  if (kuwoMediaUrl(url.href)?.href !== url.href) return false;
+  const key = url.hostname;
+  const previous = mediaPools.get(key);
+  mediaPools.delete(key);
+  const pool = previous?.address === address ? previous : {
+    address, agent: new https.Agent({ keepAlive: true, maxFreeSockets: 2, timeout: 15_000 }),
+  };
+  mediaPools.set(key, pool);
+  if (mediaPools.size > 4) mediaPools.delete(mediaPools.keys().next().value!);
+  return pool.agent;
+}
 
 function backupAgent(url: URL, address: string): https.Agent | false {
   // Direct catalogue and detail requests use different fixed hosts. Only
@@ -116,7 +133,7 @@ export async function openPublicHttps(
     if (options.range) headers.Range = options.range;
     const request = https.get(url, {
       family: 4,
-      agent: options.backup ? backupAgent(url, address) : false,
+      agent: options.backup ? (options.media ? mediaAgent(url, address) : backupAgent(url, address)) : false,
       headers,
       lookup: (_hostname, _lookupOptions, callback) => callback(null, address, 4),
     }, (response) => {

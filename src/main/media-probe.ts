@@ -177,6 +177,7 @@ export async function probeMedia(url: URL, expectedMs: number, signal: AbortSign
   try {
     response = await (options.open ?? openPublicHttps)(target, {
       signal: scope.signal, range: consumed ? 'bytes=0-' : 'bytes=0-' + (prefixBytes - 1), media: true,
+      ...(consumed ? { backup: true } : {}),
     });
     combined.throwIfAborted();
     if (response.statusCode === 410) options.onGone?.();

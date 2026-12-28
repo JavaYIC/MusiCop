@@ -25,6 +25,39 @@ async function folder(t) {
   return directory;
 }
 
+test('built-in media sockets remain distinct from catalogue and plugin reads and rotate with DNS', async t => {
+  const dns = require('node:dns/promises');
+  const https = require('node:https');
+  let ips = ['93.184.216.34'], agent;
+  t.mock.method(dns, 'lookup', async () => ips.map(address => ({ address, family: 4 })));
+  t.mock.method(https, 'get', (_, options, reply) => {
+    agent = options.agent;
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    queueMicrotask(() => { reply(incoming({}, 200, '{}')); req.emit('close'); });
+    return req;
+  });
+  const get = async (host, backup = true) => {
+    const res = await network.openPublicHttps(new URL('https://' + host + '/song.ogg'), { media: true, backup });
+    res.destroy();
+    return agent;
+  };
+  const name = 'kw-er.kuwo.cn';
+  const first = await get(name);
+  assert.equal(first.options.keepAlive, true);
+  assert.equal(await get(name, false), false);
+  assert.equal(await get('untrusted.example.com'), false);
+  assert.notEqual(await get('kw-bj.kuwo.cn'), first);
+  assert.equal(await get(name), first);
+  ips = ['93.184.216.35'];
+  const next = await get(name);
+  assert.notEqual(next, first);
+  for (const suffix of ['aa', 'bb', 'cc', 'dd']) await get('kw-' + suffix + '.kuwo.cn');
+  assert.notEqual(await get(name), next);
+  ips.push('127.0.0.1');
+  await assert.rejects(get(name), /受限制/);
+});
+
 test('only verified backup queries pool sockets, with fresh address checks on each use', async t => {
   const dns = require('node:dns/promises');
   const https = require('node:https');

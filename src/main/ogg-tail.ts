@@ -45,7 +45,7 @@ export function matchesVorbis(head: Buffer, suffix: Buffer, durationMs: number):
 }
 
 async function readSuffix(url: URL, signal: AbortSignal, maxBytes: number): Promise<Suffix | undefined> {
-  const response = await openPublicHttps(url, { signal, media: true, range: 'bytes=-' + capacity });
+  const response = await openPublicHttps(url, { signal, media: true, backup: true, range: 'bytes=-' + capacity });
   try {
     const etag = strongTag(response);
     const type = audioContentType(response, url);

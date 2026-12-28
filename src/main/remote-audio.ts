@@ -229,7 +229,8 @@ export class RemoteAudio {
           prefix = start.prefix;
         } else start.incoming.destroy();
       }
-      incoming ??= await openPublicHttps(entry.url, { signal, range, media: true });
+      incoming ??= await openPublicHttps(entry.url, { signal, range, media: true,
+        backup: entry.media.providerKind === 'builtin' && entry.media.providerId === 'kuwo' });
       signal.throwIfAborted();
       const status = incoming.statusCode ?? 502;
       if (status === 416) {
