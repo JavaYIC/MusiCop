@@ -127,6 +127,25 @@ onUnmounted(() => resize.disconnect());
 }
 .preview-title { font-size: 13.5px; font-weight: 580; }
 .preview-artist { font-size: 12px; line-height: 16px; color: var(--muted); }
+.preview-track:first-child {
+  position: relative;
+  isolation: isolate;
+}
+.preview-track:first-child::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1px -10px 2px -7px;
+  border-radius: 11px;
+  background: linear-gradient(105deg,
+    color-mix(in srgb, var(--accent) 14%, transparent),
+    color-mix(in srgb, var(--accent) 5%, transparent));
+}
+.preview-track:first-child .preview-index {
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  font-weight: 700;
+}
+.preview-track:first-child .preview-title { font-size: 16px; font-weight: 700; }
 .preview-message { display: grid; place-items: center; height: calc(var(--row) * 2); color: var(--muted); font-size: 13px; }
 .preview-loading { height: calc(var(--row) * var(--rows)); }
 @media (min-width: 1100px) and (max-height: 805px) {

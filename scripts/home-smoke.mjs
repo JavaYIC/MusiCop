@@ -170,6 +170,18 @@ try {
       Array.from({ length: count }, (_, i) => `List track ${id} ${i + 1}`));
     assert.deepEqual(await rows.locator('.preview-artist').allTextContents(),
       Array.from({ length: count }, (_, i) => `Artist ${id} / ${i + 1}`));
+    const [lead, ...others] = await rows.evaluateAll(items => items.map(row => {
+      const title = getComputedStyle(row.querySelector('.preview-title'));
+      return {
+        size: parseFloat(title.fontSize), weight: Number(title.fontWeight), color: title.color,
+        indexColor: getComputedStyle(row.querySelector('.preview-index')).color,
+      };
+    }));
+    for (const row of others) {
+      assert.ok(lead.size > row.size && lead.weight > row.weight, 'Only the first title should be larger and bolder');
+      assert.notEqual(lead.indexColor, row.indexColor, 'The first track number should stand out');
+      assert.deepEqual(row, others[0], 'The remaining tracks should share one style');
+    }
     assert.ok(await preview.evaluate(el => {
       const box = el.getBoundingClientRect();
       const tracks = [...el.querySelectorAll('.preview-track')];
