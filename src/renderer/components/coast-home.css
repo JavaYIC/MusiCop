@@ -1,0 +1,195 @@
+#search-view[data-home="true"]:has(#coast-home:not([hidden])) {
+  max-width: 1600px;
+  padding: 12px clamp(16px, 2.35cqi, 36px) 38px;
+}
+#coast-home {
+  --coast-gap: clamp(13px, 1.75cqi, 30px);
+  --coast-section: clamp(22px, 3.4vh, 38px);
+  margin-bottom: var(--coast-section);
+}
+#coast-home button:not(.icon-button) {
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  text-align: start;
+}
+.coast-icon {
+  display: inline-block;
+  width: var(--size, 18px);
+  height: var(--size, 18px);
+  flex: none;
+  mask: var(--icon) center / contain no-repeat;
+  background: currentColor;
+}
+.coast-icon.calendar { --icon: url('@tabler/icons/outline/calendar-event.svg?inline'); --size: 16px; }
+.coast-icon.play { --icon: url('@tabler/icons/filled/player-play.svg?inline'); }
+.coast-icon.pause { --icon: url('@tabler/icons/filled/player-pause.svg?inline'); }
+.coast-icon.list { --icon: url('@tabler/icons/outline/playlist.svg?inline'); --size: 20px; }
+.coast-icon.refresh { --icon: url('@tabler/icons/outline/refresh.svg?inline'); --size: 16px; }
+.coast-icon.radio { --icon: url('@tabler/icons/outline/broadcast.svg?inline'); --size: 20px; }
+.coast-icon.next { --icon: url('@tabler/icons/filled/player-skip-forward.svg?inline'); }
+.coast-top {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(230px, 1fr);
+  gap: var(--coast-gap);
+  height: clamp(225px, 23.2cqi, 344px);
+}
+.coast-hero, .coast-radio {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  color: white;
+  border-radius: clamp(18px, 2cqi, 29px);
+}
+.coast-hero {
+  background: linear-gradient(88deg, #001b32bc, #0a315773 41%, transparent 75%),
+    linear-gradient(0deg, #00192b52, transparent 45%), url('../coast.svg?inline') 55% center / cover #254151;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 3cqi;
+  text-shadow: 0 2px 8px #00192b55;
+}
+.coast-controls, .coast-date, .coast-fm-label, .coast-heading, .coast-heading button,
+.coast-status, .coast-song, .coast-song > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.coast-date { font-weight: 500; font-size: clamp(12px, 1.25cqi, 16px); margin-bottom: 1.15cqi; }
+.coast-hero h1 { font-weight: 700; font-size: clamp(31px, 3.65cqi, 57px); letter-spacing: .02em; }
+.coast-hero p {
+  width: 65%;
+  margin: .8cqi 0 2.5cqi;
+  font-size: clamp(12px, 1.3cqi, 17px);
+  font-weight: 500;
+}
+.coast-controls button, #coast-home .coast-start {
+  border-radius: 999px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+#coast-home .coast-controls button:hover { background: #ffffff26; }
+#coast-home #coast-list { background: #fff3; border: 1px solid #fff7; height: 39px; width: 39px; }
+#coast-home #coast-list:is(:hover, [aria-expanded="true"]) { background: #fff5; }
+#coast-home :is(#coast-play, #coast-fm-play, .coast-start) { background: white; color: #172a35; }
+#coast-home #coast-play { height: 39px; width: auto; padding: 0 19px; gap: 7px; font-weight: 600; --size: 15px; }
+#coast-home #coast-fm-play { width: 38px; height: 38px; }
+#coast-home :is(#coast-play, #coast-fm-play, .coast-start):hover { background: #e9f7ff; }
+#coast-home .coast-top button:focus-visible { outline-color: white; }
+
+.coast-radio {
+  display: grid;
+  grid-template-rows: 30px minmax(0, 1fr) 45px;
+  gap: 7px;
+  padding: clamp(16px, 1.9cqi, 29px) clamp(17px, 2.1cqi, 30px);
+  background: linear-gradient(120deg, #254353, #785966);
+}
+.coast-blur, .coast-radio::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.coast-blur { filter: blur(34px) saturate(1.45); transform: scale(1.5); z-index: -2; }
+.coast-radio::before { content: ""; background: linear-gradient(15deg, #110e1df2, #32203573 54%, #23192caa); }
+.coast-radio img, .coast-art img { width: 100%; height: 100%; display: block; object-fit: cover; position: absolute; inset: 0; }
+.coast-fm-label { font-size: 16px; font-weight: 600; flex: 1; }
+.coast-caption { min-width: 0; flex: 1; }
+.coast-caption b, .coast-caption small, .coast-open b, .coast-open small, .coast-hero p {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coast-caption b { font-size: 17px; font-weight: 600; }
+.coast-caption small { font-size: 13px; opacity: .85; margin-top: 2px; }
+.coast-sleeves { position: relative; place-self: center; height: 90%; aspect-ratio: 1; max-width: 58%; transform: translateX(-8%); }
+.coast-sleeves > span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 10%;
+  transform: rotate(-8deg);
+  box-shadow: 0 4px 17px #18021033, 0 0 0 1px #ffffff26;
+  background: linear-gradient(120deg, #96acba, #495f77);
+}
+.coast-sleeves > span:first-child { transform: translate(32%, 1%) scale(.91) rotate(14deg); filter: brightness(.9); }
+.coast-heading { margin: var(--coast-section) 0 15px; justify-content: space-between; }
+.coast-heading h2 { font-size: clamp(18px, 1.85cqi, 23px); font-weight: 650; }
+.coast-heading button, .coast-status, .coast-message { gap: 5px; font-size: 13px; color: var(--muted); }
+#coast-home .coast-heading button { min-height: 32px; color: var(--muted); }
+.coast-status { margin: 9px 0 -7px; justify-content: space-between; flex-wrap: wrap; }
+#coast-home :is(.coast-heading, .coast-status) button:hover { color: var(--accent); }
+#coast-tracks { margin-top: 18px; }
+.coast-shelf, .coast-releases {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--coast-gap);
+}
+.coast-card { position: relative; }
+.coast-open { display: block; width: 100%; }
+.coast-art { display: block; position: relative; aspect-ratio: 1; border-radius: clamp(10px, 1.2cqi, 16px); overflow: hidden; background: var(--wash); }
+.coast-art::before {
+  content: "";
+  position: absolute;
+  inset: 29%;
+  mask: url('@tabler/icons/outline/vinyl.svg?inline') center / contain no-repeat;
+  background: var(--accent);
+  opacity: .6;
+}
+.coast-open b { margin-top: 10px; font-size: clamp(13px, 1.35cqi, 16px); font-weight: 570; }
+.coast-open small { margin-top: 3px; color: var(--muted); font-size: 12px; height: 18px; }
+#coast-home .coast-start { position: absolute; top: 0; right: 9px; margin-top: calc(100% - 43px); box-shadow: 0 3px 12px #0003; }
+@media (hover: hover) {
+  .coast-start { opacity: 0; }
+  .coast-card:is(:hover, :focus-within) .coast-start, .coast-start[aria-busy="true"] { opacity: 1; }
+}
+.coast-releases { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 4px; }
+.coast-song { border-radius: 10px; padding-block: 5px; }
+.coast-song:hover { background: var(--surface-hover); }
+.coast-song > button:first-child { flex: 1; gap: 12px; }
+.coast-song .coast-art { width: 42px; flex: none; border-radius: 7px; }
+.coast-song b { font-size: 14px; font-weight: 550; }
+.coast-song small { font-size: 12px; color: var(--muted); }
+.coast-song [aria-current="true"] b, .coast-card:hover b { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .coast-open img, .coast-sleeves > span { transition: transform .3s ease; }
+  .coast-card:hover img { transform: scale(1.055); }
+  .coast-sleeves:hover > span:last-child { transform: translate(-6%, 0) rotate(-13deg); }
+  .coast-sleeves:hover > span:first-child { transform: translate(42%, 0) rotate(20deg); }
+}
+@container library (max-width: 860px) {
+  .coast-top { grid-template-columns: minmax(0, 1.95fr) minmax(205px, 1fr); height: 218px; }
+  .coast-hero { padding-inline: 22px; }
+  .coast-hero p { margin: 9px 0 22px; }
+  .coast-radio { padding: 14px; }
+  .coast-radio .coast-controls { gap: 3px; }
+  .coast-fm-label { font-size: 14px; }
+  .coast-caption b { font-size: 14px; }
+  .coast-shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .coast-card:nth-child(n+6) { display: none; }
+}
+@container library (max-width: 680px) {
+  .coast-top { grid-template-columns: minmax(0, 1fr) 190px; height: 210px; }
+  .coast-shelf { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .coast-card:nth-child(n+5) { display: none; }
+  .coast-releases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container library (max-width: 530px) {
+  .coast-top { grid-template-columns: 1fr; height: auto; }
+  .coast-hero { min-height: 195px; }
+  .coast-radio { display: flex; align-items: center; }
+  .coast-radio .coast-controls:last-child { flex: 1; }
+  .coast-sleeves, #coast-fm-swap { display: none; }
+  .coast-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .coast-releases { grid-template-columns: 1fr; }
+}

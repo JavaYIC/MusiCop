@@ -4,6 +4,7 @@ import { AppearanceController } from './appearance.js';
 import { NowPage } from './refined/now-page.js';
 import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
+import CoastHome from './components/CoastHome.vue';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
 import { lyricPreferences } from './lyrics.js';
@@ -35,7 +36,7 @@ declare global {
 type Route =
   | { view: 'home' | 'playlists' | 'collection' | 'recent' | 'plugins' }
   | { view: 'search'; query: string }
-  | { view: 'remote'; playlist: Playlist }
+  | { view: 'remote'; playlist: Playlist; fromHome?: boolean }
   | { view: 'local'; id: string };
 
 const api = window.music;
@@ -159,7 +160,17 @@ mountView('lyric-plugins', () => h(LyricPlugins, {
 }));
 const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';
 const fromAccount = () => login.connected && remote(route);
+const homeSession = shallowRef(0);
+const homeActive = shallowRef(true);
+const homePlaying = shallowRef(false);
+const samples = shallowRef<readonly Song[]>([]);
+const openingPlaylist = shallowRef<string>();
+let homeActionSong: Song | undefined;
+let homeRequest = 0;
 const login = new Login(api, () => {
+  homeSession.value++;
+  homeActionSong = undefined;
+  cancelHomeRequest();
   if (!login.connected) player.signOut();
   playlistList.value = [];
   trackCache.clear();
@@ -193,6 +204,55 @@ const playlistRows = mountTrackList('playlist-tracks');
 const favoriteRows = mountTrackList('collection-results');
 const recentRows = mountTrackList('recent-results');
 const queueRows = mountTrackList('queue-results', true);
+if (api.homeNewSongs) {
+  for (const type of ['playing', 'pause', 'ended', 'emptied']) {
+    audio.addEventListener(type, () => { homePlaying.value = player.isPlaying; });
+  }
+  mountView('coast-home', () => h(CoastHome, {
+    key: homeSession.value,
+    api, connected: login.connected, active: homeActive.value && homeSession.value > 0,
+    samples: samples.value, language: language.value, currentKey: playhead.value.key,
+    playing: homePlaying.value, likedKeys: likedKeys.value, opening: openingPlaylist.value,
+    onLogin: () => login.open(),
+    onOpen: playlist => navigate({ view: 'remote', playlist, fromHome: true }),
+    onStart: startHomePlaylist,
+    onPlay: (songs, index, personal) => {
+      cancelHomeRequest();
+      player.playFrom(songs, index, personal);
+    },
+    onToggle: () => { cancelHomeRequest(); player.toggle(); },
+    onFavorite: song => library.toggleLiked(song),
+    onEnqueue: (song, personal) => player.enqueue(song, personal),
+    onOptions: (song, trigger, personal) => {
+      homeActionSong = personal ? song : undefined;
+      actions.value?.open({ kind: 'track', song }, trigger);
+    },
+  }));
+}
+
+function cancelHomeRequest(): void {
+  homeRequest++;
+  openingPlaylist.value = undefined;
+}
+
+async function startHomePlaylist(playlist: Playlist): Promise<void> {
+  const request = ++homeRequest;
+  const selection = playhead.value;
+  const key = playlist.source + ':' + playlist.id;
+  openingPlaylist.value = playlist.id;
+  try {
+    const songs = trackCache.get(key) ?? await trackCache.read(key, () => api.playlistTracks(playlist.source, playlist.id));
+    if (request !== homeRequest || selection !== playhead.value) return;
+    if (!songs.length) { notify(t('app.playlistEmpty')); return; }
+    trackCache.set(key, songs);
+    player.playFrom(songs, 0, login.connected);
+  } catch {
+    if (request === homeRequest) notify(t('app.playlistFailed'));
+  } finally {
+    if (request === homeRequest) openingPlaylist.value = undefined;
+  }
+}
+
 mountView('playlist-results', () => h(PlaylistCatalog, {
   playlists: playlistList.value,
   language: language.value,
@@ -464,6 +524,8 @@ function renderQueue(): void {
 }
 
 function updateNavigation(): void {
+  homeActive.value = route.view === 'home';
+  get('coast-home').hidden = !api.homeNewSongs || !homeActive.value;
   const pinnedRoute = route.view === 'remote' ? route.playlist.id : undefined;
   for (const key of viewIds) {
     const active = route.view === key || (key === 'search' && route.view === 'home') ||
@@ -508,6 +570,7 @@ function pruneHistory(remove: (entry: Route) => boolean): void {
 
 function renderRoute(): void {
   const ticket = ++elapsedRoute;
+  cancelHomeRequest();
   toggleNow(false);
   updateNavigation();
   renderSidebar();
@@ -575,6 +638,7 @@ async function showHome(ticket: number): Promise<void> {
   try {
     const songs = await api.playlistTracks('demo', 'offline');
     homeSongs = songs;
+    samples.value = songs;
     if (ticket !== elapsedRoute) return;
     readResults(songs);
     showText('search-message', songs.length ? undefined : 'app.noDemoTracks');
@@ -593,6 +657,7 @@ async function runSearch(query: string, ticket: number): Promise<void> {
   get('home-recent').hidden = true;
   localize(get('search-heading'), 'app.searchResults');
   get('show-sample').hidden = false;
+  if (api.homeNewSongs) localize(get('show-sample'), 'home.back');
   readResults([]);
   showText('search-message', 'app.searching');
   get('search-results').setAttribute('aria-busy', 'true');
@@ -643,6 +708,7 @@ async function listPlaylists(ticket: number): Promise<void> {
 }
 
 function setPlaylistHeader(name: string, cover?: string, creator?: string, demo = false): void {
+  localize(get('playlist-back'), route.view === 'remote' && route.fromHome ? 'home.back' : 'ui.backToPlaylists');
   get('playlist-catalog').hidden = true;
   get('playlist-detail').hidden = false;
   refreshButton.hidden = true;
@@ -778,7 +844,7 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   ref: actions,
   lists: localPlaylists.value,
   language: language.value,
-  onEnqueue: song => player.enqueue(song, fromAccount()),
+  onEnqueue: song => player.enqueue(song, fromAccount() || song === homeActionSong),
   onAdd: (list, song) => {
     const added = library.add(list.id, song);
     if (added !== undefined) notify(added ? t('app.addedToPlaylist', { name: list.name }) : t('app.playlistAlreadyContains'));
@@ -871,8 +937,11 @@ get('playlist-detail-retry').addEventListener('click', () => {
 get('nav-back').addEventListener('click', () => stepRoute(-1));
 get('nav-forward').addEventListener('click', () => stepRoute(1));
 get('playlist-back').addEventListener('click', () => {
-  if (routes[routeIndex - 1]?.view === 'playlists') stepRoute(-1);
-  else navigate({ view: 'playlists' });
+  const home = route.view === 'remote' && route.fromHome;
+  const previous = routes[routeIndex - 1]?.view;
+  const destination = home ? 'home' : 'playlists';
+  if (previous === destination) stepRoute(-1);
+  else navigate({ view: destination });
 });
 refreshButton.addEventListener('click', () => { void listPlaylists(elapsedRoute); });
 get('playlist-login').addEventListener('click', () => login.open());
@@ -1057,6 +1126,7 @@ onLanguageChange(next => {
 });
 await showHome(elapsedRoute);
 void login.initialize().then(() => {
+  if (!homeSession.value) homeSession.value = 1;
   if (login.connected && !playbackChanged &&
       (savedSelection?.fromAccount || savedSelection?.queue?.some(item => item.fromAccount))) {
     player.restoreSelection(savedSelection, true, appearances.current.lyricBar?.enabled);
