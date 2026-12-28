@@ -152,8 +152,15 @@
     height: 23px;
   }
   & .player input.volume-slider { writing-mode: horizontal-tb; direction: ltr; width: 84px; height: 16px; }
-  & .queue-dialog[open] { display: flex; flex-direction: column; padding: 3px 6px; overflow: hidden; }
-  & .queue-dialog .dialog-header { margin: 0; flex: 0 0 25px; }
+  /* Only the rows scroll when centering the current track at minimum height. */
+  & .queue-dialog[open] { display: flex; flex-direction: column; padding: 3px 6px; overflow: clip; }
+  & .queue-dialog .dialog-header {
+    position: static;
+    padding: 0;
+    margin: 0;
+    flex: 0 0 25px;
+    background: transparent;
+  }
   & .queue-dialog h2 { font-size: 12px; }
   & .queue-dialog .icon-button { min-height: 0; height: 24px; }
   & #queue-results {
@@ -161,6 +168,7 @@
     --cell-gap: 4px;
     --row-inset: 3px;
     overflow: auto;
+    flex: 1;
     min-height: 0;
   }
   & .track-select { padding-block: 0; min-height: 30px; }

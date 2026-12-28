@@ -568,6 +568,13 @@ try {
       return r.width && r.height && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }), id);
   }
+  await click('#show-queue');
+  await frame();
+  assert.ok(await page.locator('#close-queue').evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight;
+  }), 'queue back button fits at 280 × 78');
+  await click('#close-queue');
   await click('#mini-layout');
   await mini('cover');
   await click('#mini-restore');
