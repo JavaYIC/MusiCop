@@ -80,6 +80,22 @@ test('localized names and complete artist credits require the same detail credit
   }
 });
 
+test('numbered soundtrack ranges and bilingual guests need exact credits and independent proof', () => {
+  const target = { ...song, artist: 'Artist / 歌手', title: 'Song (feat. Guest)' };
+  const hit = { ...row, singer: 'Artist&Guest', album: target.album };
+  assert.deepEqual(rankedRecordings(target, [hit]), []);
+  assert.ok(audioCandidate(target, [hit]));
+  for (const change of [{ singer: 'Artist&Guest&Another' }, { singer: 'Artist&Another' },
+    { singer: 'Other&Guest' }, { singer: 'Guest' }, { album: 'Other' }, { song: 'Song (Live)' }]) {
+    assert.equal(audioCandidate(target, [{ ...hit, ...change }]), undefined);
+  }
+  assert.equal(audioCandidate({ ...target, title: 'Song' }, [hit]), undefined);
+  assert.equal(audioCandidate({ ...target, artist: 'Artist / Another' }, [hit]), undefined);
+  const show = { ...row, album: song.album, song: 'Song-《动画》TV动画第274-297集片头曲' };
+  assert.ok(audioCandidate(song, [show]));
+  assert.equal(audioCandidate(song, [{ ...show, song: show.song + ' (现场)' }]), undefined);
+});
+
 test('a single may reorder all credited performers or repeat one guest, never drop or invent a performer', () => {
   const target = { ...song, album: 'Song', artist: 'Band / Guest' };
   for (const labels of [

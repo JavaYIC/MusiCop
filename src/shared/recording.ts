@@ -187,7 +187,7 @@ function equivalentCredit(a: string, b: string, sameAlbum: boolean): boolean {
 }
 
 function conditionalTitle(name: string, target: string, sameAlbum: boolean): boolean {
-  const base = name.replace(/[-–—]《[^《》|]{1,80}》(日剧|韩剧|电视剧|电影|TV动画|游戏)(?:第\d+集(?:[-、]第\d+集){0,8})?(主题曲|片头曲|片尾曲|插曲)[1-9]?$/iu, '');
+  const base = name.replace(/[-–—]《[^《》|]{1,80}》(日剧|韩剧|电视剧|电影|TV动画|游戏)(?:第\d+(?:-\d+)?集(?:[-、]第\d+集){0,8})?(主题曲|片头曲|片尾曲|插曲)[1-9]?$/iu, '');
   if (base.replace(/〜/gu, '~') === target.replace(/〜/gu, '~')) return true;
   if (!sameAlbum) return false;
   // A translated title may be printed on only one catalogue. Keep the
@@ -224,11 +224,19 @@ function audioRow(song: Song, input: unknown) {
   const base = album.replace(/\s+\(explicit\)$/iu, '');
   const singer = artist(row.singer), listed = artist(song.artist);
   const credits = song.artist.split(' / ');
-  const guest = credits.length === 2 && singer === listed ? artist(credits[1]) : '';
+  // Some bilingual duets list the guest in the local script, but explicitly
+  // credit the Latin name in the original title. Require that literal credit,
+  // the unchanged first artist, two performers and the same album.
+  const [lead, second, extra] = singer.split('/');
+  const guestAlias = credits.length === 2 && extra === undefined && lead === artist(credits[0]) &&
+    /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Hangul}ー]{2,40}$/u.test(artist(credits[1])) &&
+    !!second && second !== lead && /^[a-z]{4,48}$/u.test(second) && text(base) === text(song.album) &&
+    withoutGuest(song.title, second) === text(row.song) && text(song.title) !== text(row.song);
+  const guest = guestAlias ? second : credits.length === 2 && singer === listed ? artist(credits[1]) : '';
   const name = withoutGuest(row.song, guest), target = withoutGuest(song.title, guest);
   const sameAlbum = withoutGuest(base, guest) === withoutGuest(song.album, guest);
   const single = credits.length > 1 && (text(base) === name || text(song.album) === target);
-  if (singer !== listed && (!(sameAlbum || single) || !equivalentCredit(singer, listed, sameAlbum))) return;
+  if (singer !== listed && !guestAlias && (!(sameAlbum || single) || !equivalentCredit(singer, listed, sameAlbum))) return;
   if (!name || !target || !singer || !text(base) || hasEdition(base) || (base !== album && !sameAlbum) ||
       !conditionalTitle(name, target, sameAlbum)) return;
   return {
