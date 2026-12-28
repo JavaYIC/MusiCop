@@ -35,6 +35,27 @@ const { date, songs, hasDaily, radio, personal, cards, releases, loading, unavai
   refresh, rotate, stations, playlists } = useHomeFeed(props);
 const expanded = ref(false);
 const shelf = ref<HTMLElement>();
+const playlistCards = computed(() => cards.value.map(list => ({
+  list, count: playCountLabel(list.playCount, props.language),
+})));
+
+function playCountLabel(plays: number | undefined, language: Language) {
+  if (!plays || !Number.isSafeInteger(plays) || plays < 1) return;
+  // Truncate at one decimal so a count just below a threshold never rounds up to it.
+  const compact = (unit: number, suffix: string) => Math.floor(plays / (unit / 10)) / 10 + suffix;
+  const full = t(plays === 1 ? 'home.onePlay' : 'home.plays', { count: plays.toLocaleString(language) });
+  let short = String(plays);
+  if (language === 'zh-CN') {
+    if (plays >= 100_000_000) short = compact(100_000_000, '亿');
+    else if (plays >= 10_000) short = compact(10_000, '万');
+  } else {
+    if (plays >= 1_000_000_000) short = compact(1_000_000_000, 'B');
+    else if (plays >= 1_000_000) short = compact(1_000_000, 'M');
+    else if (plays >= 1_000) short = compact(1_000, 'K');
+  }
+  return { full, short };
+}
+
 const entries = computed(() => songs.value.map(song => ({ song, addedAt: 0 })));
 const dayLabel = computed(() => new Intl.DateTimeFormat(props.language, {
   month: 'long', day: 'numeric', weekday: 'long',
@@ -148,9 +169,14 @@ async function nextRadio(play: boolean): Promise<void> {
     </button>
   </div>
   <div v-if="cards.length" ref="shelf" class="coast-shelf">
-    <div v-for="list in cards" :key="list.id" class="coast-card">
+    <div v-for="{ list, count } in playlistCards" :key="list.id" class="coast-card">
       <button class="coast-open" :title="list.name" @click="emit('open', list)">
-        <CoverArt class="coast-art" :url="list.cover" />
+        <span class="coast-cover">
+          <CoverArt class="coast-art" :url="list.cover" />
+          <span v-if="count" class="coast-count" role="img" :aria-label="count.full" :title="count.full">
+            <span class="coast-icon headphones" aria-hidden="true"></span>{{ count.short }}
+          </span>
+        </span>
         <b>{{ list.name }}</b>
         <small>{{ list.creator || (list.trackCount ? t(list.trackCount === 1 ? 'app.oneTrack' : 'app.trackCount', { count: list.trackCount }) : '') }}</small>
       </button>

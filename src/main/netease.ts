@@ -300,7 +300,10 @@ export class NeteaseProvider {
     for (const value of array(result)) {
       const row = record(value);
       const item = playlist({ ...row, coverImgUrl: row.picUrl ?? row.coverImgUrl });
-      if (item && item.name.trim() && !lists.has(item.id)) lists.set(item.id, item);
+      if (!item?.name.trim() || lists.has(item.id)) continue;
+      const plays = number(row.playCount);
+      if (Number.isSafeInteger(plays) && plays > 0) item.playCount = plays;
+      lists.set(item.id, item);
       if (lists.size === homeLimits.playlists) break;
     }
     return [...lists.values()];

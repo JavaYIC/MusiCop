@@ -137,6 +137,48 @@
 }
 .coast-card { position: relative; }
 .coast-open { display: block; width: 100%; }
+.coast-cover {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  overflow: hidden;
+  border-radius: clamp(10px, 1.2cqi, 16px);
+}
+.coast-cover .coast-art { border-radius: inherit; }
+.coast-cover:has(.coast-count)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 85% -5%, #06121fbd, #06121f88 35%, transparent 63%),
+    linear-gradient(180deg, #04091245, transparent 33%);
+}
+.coast-count {
+  position: absolute;
+  z-index: 1;
+  top: 7%;
+  right: 7%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #fff;
+  font-size: clamp(10.5px, 7.33cqi, 13px);
+  line-height: 1.17;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  text-shadow: 0 1px 5px #070d1a91;
+  white-space: nowrap;
+}
+.coast-count .headphones {
+  --icon: url('@tabler/icons/outline/headphones.svg?inline');
+  --size: 1.25em;
+  filter: drop-shadow(0 1px 3px #04050d66);
+}
+@media (forced-colors: active) {
+  .coast-count { color: CanvasText; background: Canvas; text-shadow: none; }
+}
 .coast-art { display: block; position: relative; aspect-ratio: 1; border-radius: clamp(10px, 1.2cqi, 16px); overflow: hidden; background: var(--wash); }
 .coast-art::before {
   content: "";

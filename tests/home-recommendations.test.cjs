@@ -20,6 +20,14 @@ function fixture(client, connected = false) {
   return provider;
 }
 
+test('home counts omit invalid plays without losing playlists or reusing the track total', async () => {
+  const invalid = [undefined, null, 0, -1, 3.5, NaN, Infinity, '124', Number.MAX_SAFE_INTEGER + 1];
+  const result = invalid.map((playCount, index) => ({ id: index + 1, name: 'List', playCount, trackCount: 72 }));
+  const lists = await fixture({ personalized: async () => reply({ result }) }).homePlaylists();
+  assert.equal(lists.length, invalid.length);
+  assert.ok(lists.every(list => list.playCount === undefined && list.trackCount === 72));
+});
+
 test('home guests skip private requests, normalize public suggestions and reject unsafe artwork', async () => {
   let privateCalls = 0;
   function unexpected() { privateCalls++; return reply({}); }
@@ -29,7 +37,7 @@ test('home guests skip private requests, normalize public suggestions and reject
       assert.deepEqual(options, { randomCNIP: false, limit: 24 });
       return reply({ result: [
         null, { id: 'bad', name: 'Invalid' }, { id: 4, name: ' ' },
-        { id: 71, name: 'New', picUrl: 'http://p1.music.126.net/example.jpg', trackCount: 9 },
+        { id: 71, name: 'New', picUrl: 'http://p1.music.126.net/example.jpg', trackCount: 9, playCount: 3684915 },
         { id: '71', name: 'Duplicate' },
         { id: 72, name: 'Next', picUrl: 'https://example.com/other.jpg', creator: { nickname: 'DJ' } },
       ] });
@@ -48,7 +56,7 @@ test('home guests skip private requests, normalize public suggestions and reject
   assert.deepEqual(await provider.homeFM(), []);
   assert.equal(privateCalls, 0);
   assert.deepEqual(await provider.homePlaylists(), [
-    { id: '71', name: 'New', source: 'netease', cover, creator: undefined, trackCount: 9 },
+    { id: '71', name: 'New', source: 'netease', cover, creator: undefined, trackCount: 9, playCount: 3684915 },
     { id: '72', name: 'Next', source: 'netease', cover: undefined, creator: 'DJ', trackCount: 0 },
   ]);
   const songs = await provider.homeNewSongs();

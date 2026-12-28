@@ -8,6 +8,8 @@ export const messages = {
   'home.songs': ['查看曲目', 'View tracks'],
   'home.subtitle': ['{song} 等 {count} 首', '{count} tracks starting with {song}'],
   'home.playlists': ['为你推荐的歌单', 'Playlists for you'],
+  'home.plays': ['{count} 次播放', '{count} plays'],
+  'home.onePlay': ['{count} 次播放', '{count} play'],
   'home.rotate': ['换一批', 'Show more'],
   'home.swap': ['换一首预览', 'Preview another song'],
   'home.hide': ['收起', 'Collapse'],

@@ -49,9 +49,11 @@ try {
     provider.homeNewSongs = async () => data.mode === 'offline' ? [] : songs(53000, 'News', 12);
     provider.homePlaylists = async () => {
       if (data.mode === 'offline') throw new Error('Offline fixture');
+      const plays = [8462, 3684915, 127865320, 0, -1, undefined, 10000, 1000000000, 100000000];
       return Array.from({ length: 18 }, (_, i) => ({
         source: 'netease', id: String(61000 + i), name: 'List ' + (i + 1) + ' 长歌单名称'.repeat(12),
         cover: './demo-morning.webp', creator: 'Creator', trackCount: 3,
+        ...(plays[i] === undefined ? {} : { playCount: plays[i] }),
       }));
     };
     provider.playlistTracks = async id => songs(54000, 'List track ' + id, 3);
@@ -64,6 +66,29 @@ try {
   const title = '.coast-hero h1';
   const station = '.coast-fm-label';
   const cards = '#coast-home .coast-card:visible';
+  async function checkCounts(expected) {
+    const readings = await page.locator(cards).evaluateAll(elements => elements.map(card => {
+      const badge = card.querySelector('.coast-count');
+      if (!badge || !badge.getClientRects().length) return null;
+      const box = badge.getBoundingClientRect();
+      const art = card.querySelector('.coast-art').getBoundingClientRect();
+      const play = card.querySelector('.coast-start').getBoundingClientRect();
+      const icon = badge.querySelector('.coast-icon.headphones');
+      return {
+        text: badge.textContent.trim(), title: badge.title,
+        white: getComputedStyle(badge).color === 'rgb(255, 255, 255)',
+        headphones: Boolean(icon?.clientWidth && getComputedStyle(icon).maskImage !== 'none'),
+        inside: box.width > 0 && box.height > 0 && box.left >= art.left - 1 && box.right <= art.right + 1 &&
+          box.top >= art.top - 1 && box.bottom <= art.top + art.height / 2 && box.bottom <= play.top,
+      };
+    }));
+    assert.ok(readings.length >= 3);
+    assert.deepEqual(readings.map(item => item?.text ?? null), expected.slice(0, readings.length));
+    for (const item of readings.filter(Boolean)) {
+      assert.ok(item.inside && item.headphones && item.white, JSON.stringify(item));
+    }
+    return readings;
+  }
   const heading = (selector, text) => page.locator(selector).filter({ hasText: text }).first().waitFor();
   const ready = () => page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   const fixture = mode => app.evaluate(({ app }, mode) => {
@@ -120,12 +145,14 @@ try {
     });
     assert.ok(layout.visible && layout.inside && layout.overflow <= 1 && layout.count > 0, JSON.stringify(layout));
     if (width === 1290) assert.equal(layout.count, 6);
+    const counts = await checkCounts(['8462', '368.4万', '1.2亿', null, null, null]);
+    assert.match(counts[1].title, /3,684,915/);
   }
-  await cdp.detach();
   const first = page.locator(cards).first();
   const before = await first.innerText();
   await click('#coast-rotate');
   await page.waitForFunction(before => document.querySelector('.coast-card').innerText !== before, before);
+  await checkCounts(['1万', '10亿', '1亿', null, null, null]);
   const name = (await first.innerText()).match(/List \d+/)?.[0];
   assert.ok(name);
   await first.locator('.coast-open').click();
@@ -195,8 +222,15 @@ try {
   await page.locator('html[lang="en"]').waitFor();
   await heading(title, 'Offline samples');
   await heading(station, 'Offline radio');
+  await reload('guest');
+  await first.waitFor();
+  await checkCounts(['8.4K', '3.6M', '127.8M', null, null, null]);
+  await click('#coast-rotate');
+  await first.filter({ hasText: 'List 7 ' }).waitFor();
+  await checkCounts(['10K', '1B', '100M', null, null, null]);
+  await cdp.detach();
   assert.deepEqual(errors, []);
-  console.log('Offline fallback and language switch passed.');
+  console.log('Offline fallback, language switch and responsive playlist play counts passed.');
 } finally {
   if (app) await app.close();
   if (path.dirname(await realpath(profile)) === await realpath(tmpdir()) && /^musicop-home-\w{6}$/.test(path.basename(profile))) {

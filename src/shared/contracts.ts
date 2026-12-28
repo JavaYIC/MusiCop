@@ -22,6 +22,7 @@ export interface Playlist {
   cover?: string;
   creator?: string;
   trackCount: number;
+  playCount?: number;
 }
 
 export interface Account {
