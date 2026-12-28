@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
+import { playlistPreviewSize } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
 import { lyricTaskHandler } from './lyric-tasks.js';
 import { PlaybackPlanner } from '../shared/playback-planner.js';
@@ -335,10 +336,11 @@ function connectWindow(
       return { items: [demoPlaylist], onlineNotice: safeMessage(error, '暂时无法读取网易云歌单。') };
     }
   });
-  handle('playlistTracks', async (source, id) => {
+  handle('playlistTracks', async (source, id, mode) => {
     const key = validateId(id);
-    if (source === 'netease') return netease.playlistTracks(key);
-    if (source === 'demo' && key === demoPlaylist.id) return demoSongs;
+    if (mode !== undefined && mode !== 'preview') throw new UserError('无效的歌单请求。');
+    if (source === 'netease') return netease.playlistTracks(key, mode);
+    if (source === 'demo' && key === demoPlaylist.id) return mode ? demoSongs.slice(0, playlistPreviewSize) : demoSongs;
     throw new UserError('找不到该歌单。');
   });
 

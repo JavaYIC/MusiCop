@@ -137,6 +137,50 @@ test('desktop playlists reuse included rows and only the matching ordered detail
   assert.deepEqual(requests, ['22', '33', '11']);
 });
 
+test('playlist previews resolve only missing IDs in the first five and never truncate full playback', async () => {
+  const { provider, requests } = fixture({
+    async playlist_detail() {
+      return ok({ playlist: {
+        trackIds: [7, 7, 'bad', 3, 2, 6, 9, 1, 5].map(id => ({ id })),
+        tracks: [1, 9, 2, 7].map(row),
+      } });
+    },
+  });
+  const first = await provider.playlistTracks('123', 'preview');
+  assert.deepEqual(first.map(t => t.id), ['7', '3', '2', '6', '9']);
+  assert.deepEqual(first.map(t => [t.title, t.artist]), [7, 3, 2, 6, 9].map(id => ['Song ' + id, 'Artist']));
+  assert.deepEqual(requests, ['3,6']);
+  await provider.song('7');
+  assert.deepEqual(requests, ['3,6', '7'], 'hover must not replace playback metadata');
+  const all = await provider.playlistTracks('123');
+  assert.deepEqual(all.map(t => t.id), ['7', '3', '2', '6', '9', '1', '5']);
+  assert.deepEqual(requests, ['3,6', '7', '3,6,5']);
+});
+
+test('playlist previews without explicit IDs use at most five unique valid embedded rows', async () => {
+  const { provider, requests } = fixture({
+    async playlist_detail() {
+      return ok({ playlist: { tracks: [{ id: 4 }, ...[7, 7, 4, 3, 2, 9, 5].map(row)] } });
+    },
+  });
+  assert.deepEqual((await provider.playlistTracks('123', 'preview')).map(t => t.id), ['7', '4', '3', '2', '9']);
+  assert.deepEqual(requests, []);
+});
+
+test('desktop discards a delayed playlist preview on session reset before fetching any missing details', async () => {
+  const started = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  const { provider, requests } = fixture({
+    playlist_detail() { started.resolve(); return held.promise; },
+  });
+  const result = provider.playlistTracks('123', 'preview');
+  await started.promise;
+  provider.logout();
+  held.resolve(ok({ playlist: { trackIds: [{ id: 11 }] } }));
+  await assert.rejects(result, /登录状态已变更/);
+  assert.deepEqual(requests, []);
+});
+
 test('missing, incomplete and mismatched metadata never satisfy a subsequent lookup', async () => {
   const { provider, requests } = fixture({
     async cloudsearch() {

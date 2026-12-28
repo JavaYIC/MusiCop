@@ -125,15 +125,39 @@ test('cancel while checking QR prevents committing a late confirmation', async (
   assert.equal(stats().commits, 0);
 });
 
-test('sign-out invalidates a late private playlist response', async () => {
+for (const mode of [undefined, 'preview']) test('sign-out invalidates a late private playlist ' + (mode ?? 'response'), async () => {
   const started = Promise.withResolvers();
   const response = Promise.withResolvers();
   const { api } = mobileSession({ detail: () => { started.resolve(); return response.promise; } });
-  const pending = api.playlistTracks('101');
+  const pending = api.playlistTracks('101', mode);
   await started.promise;
   await api.logout();
   response.resolve({ status: 200, data: { code: 200, playlist: { tracks: [{ id: 42, name: 'Test' }] } } });
   await assert.rejects(pending, /登录状态已变更/);
+});
+
+test('mobile requests five embedded preview rows and orders only the necessary follow-up details', async () => {
+  const calls = [];
+  const row = id => ({ id, name: 'Title ' + id, ar: [{ name: 'Singer ' + id }] });
+  const api = new MobileNetease({
+    async request({ url }) {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/api/v6/playlist/detail') {
+        calls.push(['list', searchParams.get('n')]);
+        return { status: 200, data: { code: 200, playlist: {
+          trackIds: [3, 1, 7, 4, 2, 8, 9].map(id => ({ id })), tracks: [2, 4, 3].map(row),
+        } } };
+      }
+      const ids = JSON.parse(searchParams.get('ids'));
+      calls.push(['details', ...ids]);
+      return { status: 200, data: { code: 200, songs: ids.reverse().map(row) } };
+    },
+  }, false);
+  const preview = await api.playlistTracks('101', 'preview');
+  assert.deepEqual(preview.map(t => [t.title, t.artist]), [3, 1, 7, 4, 2].map(id => ['Title ' + id, 'Singer ' + id]));
+  assert.deepEqual(calls, [['list', '5'], ['details', 1, 7]]);
+  assert.equal((await api.playlistTracks('101')).length, 7);
+  assert.deepEqual(calls.slice(2), [['list', '0'], ['details', 1, 7, 8, 9]]);
 });
 
 test('playlist pagination continues beyond page eight and stops on a repeated page', async () => {

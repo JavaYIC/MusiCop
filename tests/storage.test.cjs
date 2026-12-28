@@ -382,6 +382,29 @@ test('playlist cache limits total tracks, shares requests and isolates sign-in c
   assert.deepEqual(await cache.read('a', async () => []), []);
 });
 
+test('playlist previews share requests, stay separate from playback, and expire on account change', async () => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  const all = Array.from({ length: 8 }, (_, i) => ({ ...demoSongs[0], id: String(i) }));
+  const unexpected = () => assert.fail('redundant lookup');
+  const gate = Promise.withResolvers();
+  const old = cache.preview('a', () => gate.promise);
+  assert.equal(cache.preview('a', unexpected), old);
+  assert.deepEqual(await cache.read('a', async () => all), all);
+  assert.equal(cache.get('a'), undefined);
+  cache.clear();
+  const fresh = cache.preview('a', async () => [demoSongs[1]]);
+  gate.resolve(all);
+  assert.deepEqual(await old, all.slice(0, 5));
+  assert.deepEqual(await cache.preview('a', unexpected), await fresh);
+  assert.deepEqual(await fresh, [demoSongs[1]]);
+  cache.set('a', all);
+  assert.deepEqual(await cache.preview('a', unexpected), all.slice(0, 5));
+  assert.equal(cache.get('a').length, 8);
+  await assert.rejects(cache.preview('b', async () => { throw new Error('offline'); }), /offline/);
+  assert.deepEqual(await cache.preview('b', async () => []), []);
+});
+
 test('structurally valid JSON cannot silently discard unreadable tracks or playlists', async t => {
   const file = await profile(t);
   const backup = JSON.stringify({ library: { liked: [{ song: demoSongs[0] }] } });

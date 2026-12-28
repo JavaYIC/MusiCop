@@ -2,6 +2,7 @@ import type { GenerationApi } from './lyric-generation.js';
 
 export type SongSource = 'netease' | 'demo' | 'plugin';
 export type PlaylistSource = 'netease' | 'demo';
+export const playlistPreviewSize = 5;
 
 export interface Song {
   id: string;
@@ -232,7 +233,7 @@ export interface MusicApi {
   account(): Promise<Account | null>;
   logout(): Promise<void>;
   playlists(): Promise<PlaylistResult>;
-  playlistTracks(source: PlaylistSource, id: string): Promise<Song[]>;
+  playlistTracks(source: PlaylistSource, id: string, mode?: 'preview'): Promise<Song[]>;
   plugins(): Promise<PluginInfo[]>;
   installPlugin(): Promise<PluginInfo | null>;
   uninstallPlugin(id: string): Promise<boolean>;

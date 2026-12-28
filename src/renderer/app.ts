@@ -14,7 +14,8 @@ import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import type { LyricPreferences } from '../shared/contracts.js';
 import SidebarPlaylists from './components/SidebarPlaylists.vue';
 import { trackLists } from './track-list.js';
-import { PlaylistCache } from './playlist-cache.js';
+import { trackCache } from './playlist-cache.js';
+import { dismissPlaylistPreview } from './playlist-hover.js';
 import { bindSearch } from './search-history.js';
 import './shell-chrome.css';
 import './library-player.css';
@@ -55,7 +56,6 @@ const actions = shallowRef<InstanceType<typeof PlaylistActions>>();
 const installButton = get<HTMLButtonElement>('install-plugin');
 const routes: Route[] = [{ view: 'home' }];
 const viewIds = ['search', 'playlists', 'collection', 'recent', 'plugins'] as const;
-const trackCache = new PlaylistCache();
 const apiMessages = new Map<string, { raw: string; error: boolean }>();
 let elapsedRoute = 0;
 let routeIndex = 0;
@@ -173,6 +173,7 @@ const login = new Login(api, () => {
   cancelHomeRequest();
   if (!login.connected) player.signOut();
   playlistList.value = [];
+  dismissPlaylistPreview();
   trackCache.clear();
   if (remote(route)) {
     route = routes[routeIndex] = { view: 'playlists' };

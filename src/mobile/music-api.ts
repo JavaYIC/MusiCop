@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import type { RendererMusicApi, StreamResult } from '../shared/contracts.js';
+import { playlistPreviewSize } from '../shared/contracts.js';
 import { stageLink } from '../shared/now-playing.js';
 import { playbackMessages } from '../shared/playback.js';
 import { PlaybackPlanner } from '../shared/playback-planner.js';
@@ -111,9 +112,9 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
       try { return { items: [demoPlaylist, ...await netease.playlists()] }; }
       catch { return { items: [demoPlaylist], onlineNotice: '暂时无法读取网易云歌单。' }; }
     },
-    async playlistTracks(source, id) {
-      if (source === 'netease') return netease.playlistTracks(id);
-      return id === demoPlaylist.id ? [...demoSongs] : [];
+    async playlistTracks(source, id, mode) {
+      if (source === 'netease') return netease.playlistTracks(id, mode);
+      return id === demoPlaylist.id ? demoSongs.slice(0, mode ? playlistPreviewSize : undefined) : [];
     },
     async plugins() { return []; },
     async installPlugin() { throw new Error('iOS 版暂不支持桌面音源插件。'); },

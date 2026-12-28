@@ -38,6 +38,7 @@ function illuminate(card: HTMLElement, pointer?: PointerEvent) {
 }
 
 function dismiss() {
+  if (!current) return;
   visit?.abort();
   visit = undefined;
   current = undefined;
@@ -48,6 +49,8 @@ function dismiss() {
     highlight = undefined;
   }, 200);
 }
+
+export { dismiss as dismissPlaylistPreview };
 
 function enter(event: PointerEvent | FocusEvent) {
   const card = event.currentTarget as HTMLElement;

@@ -1,7 +1,8 @@
 import { toDataURL } from 'qrcode';
 import { normalizeIsrc } from '../shared/kuwo-catalog.js';
-import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+import { playlistPreviewSize, type Account, type Lyrics, type Playlist, type QrSession, type QrStatus, type Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 
@@ -325,20 +326,23 @@ export class MobileNetease {
     return [...result.values()];
   }
 
-  async playlistTracks(id: string): Promise<Song[]> {
+  async playlistTracks(id: string, mode?: 'preview'): Promise<Song[]> {
     const key = requiredId(id);
     const signedIn = Boolean(await this.account().catch(() => null));
     const version = this.sessionVersion;
-    const data = await this.json('/api/v6/playlist/detail', { id: key, n: '0' }, signedIn);
+    const n = mode === 'preview' ? String(playlistPreviewSize) : '0';
+    const data = await this.json('/api/v6/playlist/detail', { id: key, n }, signedIn);
     const playlist = record(data.playlist);
-    const ids = [...new Set(list(playlist.trackIds).map(item => neteaseId(record(item).id))
-      .filter((value): value is string => value !== undefined))];
-    const tracks = await orderedTracks(ids, songRows(playlist.tracks), trackBatchSize, async batch => {
+    const idOf = (row: unknown) => neteaseId(record(row).id);
+    const { ids, included } = mode === 'preview'
+      ? playlistPreviewRows(list(playlist.trackIds), list(playlist.tracks), idOf, song)
+      : { ids: list(playlist.trackIds).map(idOf).filter(id => id !== undefined), included: songRows(playlist.tracks) };
+    const tracks = await orderedTracks(ids, included, trackBatchSize, async batch => {
       if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
       const detail = await this.json('/api/song/detail/', { ids: `[${batch.join(',')}]` }, signedIn);
       return songRows(detail.songs);
     });
     if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
-    return this.remember(tracks);
+    return mode === 'preview' ? tracks : this.remember(tracks);
   }
 }

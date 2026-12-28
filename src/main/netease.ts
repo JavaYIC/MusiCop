@@ -9,6 +9,7 @@ import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatu
 import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
@@ -655,27 +656,30 @@ export class NeteaseProvider {
     }
   }
 
-  async playlistTracks(id: string): Promise<Song[]> {
+  async playlistTracks(id: string, mode?: 'preview'): Promise<Song[]> {
     const playlistId = requireId(id);
     await this.restored;
     const metadata = this.metadata;
     const cookie = this.cookie;
     const checkSession = () => {
-      if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌单。');
+      if (cookie !== this.cookie || metadata !== this.metadata) throw new NeteaseError('登录状态已变更，请重新打开歌单。');
     };
     const { body } = await request(() => this.client().playlist_detail({ ...requestOptions, id: playlistId, cookie }));
     checkSession();
     const detail = record(record(body).playlist);
-    const ids = array(detail.trackIds).map(row => neteaseId(record(row).id)).filter(Boolean);
+    const idOf = (row: unknown) => neteaseId(record(row).id);
     const songs = (rows: unknown) => array(rows).map(song).filter(item => item !== undefined);
-    const result = await orderedTracks(ids, songs(detail.tracks), 300, async batch => {
+    const { ids, included } = mode === 'preview'
+      ? playlistPreviewRows(array(detail.trackIds), array(detail.tracks), idOf, song)
+      : { ids: array(detail.trackIds).map(idOf).filter(Boolean), included: songs(detail.tracks) };
+    const result = await orderedTracks(ids, included, 300, async batch => {
       checkSession();
       const reply = await request(() => this.client().song_detail({ ...requestOptions, ids: batch.join(','), cookie }));
       checkSession();
       return songs(record(reply.body).songs);
     });
     checkSession();
-    metadata.remember(result);
+    if (mode !== 'preview') metadata.remember(result);
     return result;
   }
 }
