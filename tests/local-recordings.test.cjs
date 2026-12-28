@@ -1,0 +1,127 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { appendFile, link, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { LocalRecordings } = require('../.test-build/main/local-recordings.js');
+
+const song = { id: '123', source: 'netease', title: 'Sample', artist: 'Singer', album: 'Record', durationMs: 4000 };
+const signal = new AbortController().signal;
+
+function chunk(name, data) {
+  const header = Buffer.alloc(8);
+  header.write(name);
+  header.writeUInt32LE(data.length, 4);
+  return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
+}
+
+// A tagged mono PCM recording, generated locally without downloading media.
+function wav({ title = 'Sample', artist = 'Singer', album = 'Record', seconds = 4, value = 0, isrc } = {}) {
+  const fmt = Buffer.alloc(16);
+  fmt.writeUInt16LE(1, 0);
+  fmt.writeUInt16LE(1, 2);
+  fmt.writeUInt32LE(8000, 4);
+  fmt.writeUInt32LE(16000, 8);
+  fmt.writeUInt16LE(2, 12);
+  fmt.writeUInt16LE(16, 14);
+  const info = Buffer.concat([Buffer.from('INFO'), chunk('INAM', Buffer.from(title + '\0')),
+    chunk('IART', Buffer.from(artist + '\0')), chunk('IPRD', Buffer.from(album + '\0'))]);
+  // ID3v2.3, one TSRC frame with a 12-character recording code.
+  const id3 = isrc ? chunk('id3 ', Buffer.concat([
+    Buffer.from('ID3'), Buffer.from([3, 0, 0, 0, 0, 0, 23]),
+    Buffer.from('TSRC'), Buffer.from([0, 0, 0, 13, 0, 0, 0]), Buffer.from(isrc),
+  ])) : Buffer.alloc(0);
+  return chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), chunk('fmt ', fmt),
+    chunk('LIST', info), id3, chunk('data', Buffer.alloc(seconds * 16000, value))]));
+}
+
+async function fixture(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'musicop-local-recordings-'));
+  const library = new LocalRecordings(() => dir);
+  t.after(async () => {
+    library.clear();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { library, dir };
+}
+
+test('local recordings serve only an opaque grant, with playback and seek support', async t => {
+  const { library, dir } = await fixture(t);
+  const data = wav();
+  const file = path.join(dir, 'Sample - Singer.wav');
+  await writeFile(file, data);
+  const url = await library.resolve(song, signal);
+  assert.match(url, /^app:\/\/player\/local-recording\/[0-9a-f-]{36}$/);
+  const id = url.split('/').pop();
+  const request = range => library.response(id, new Request(url, { headers: range ? { range } : {} }));
+  const full = await request();
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.equal(full.headers.get('content-type'), 'audio/wav');
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), data);
+  for (const [range, start, end] of [['bytes=4-12', 4, 12], ['bytes=-12', data.length - 12, data.length - 1],
+    ['bytes=100-', 100, data.length - 1]]) {
+    const response = await request(range);
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-range'), 'bytes ' + start + '-' + end + '/' + data.length);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), data.subarray(start, end + 1));
+  }
+  for (const range of ['bytes=10-9', 'bytes=0-4,6-9', 'bytes=-0', 'bytes=' + data.length + '-']) {
+    assert.equal((await request(range)).status, 416);
+  }
+  assert.equal((await library.response(id, new Request(url + '?invalid'))).status, 404);
+  await appendFile(file, 'changed');
+  assert.equal((await request()).status, 404);
+});
+
+test('local recordings verify tags, duration and version even when the filename matches', async t => {
+  const { library, dir } = await fixture(t);
+  const file = path.join(dir, 'Sample.wav');
+  for (const change of [{ title: 'Sample (Live)' }, { title: 'Other' }, { artist: 'Cover' },
+    { album: 'Remastered' }, { seconds: 1 }, { seconds: 5 }]) {
+    await writeFile(file, wav(change));
+    assert.equal(await library.resolve(song, signal), undefined);
+  }
+  await writeFile(file, 'invalid');
+  assert.equal(await library.resolve(song, signal), undefined);
+  await writeFile(file, wav());
+  assert.equal(await library.resolve(song, AbortSignal.abort()), undefined);
+  const url = await library.resolve(song, signal);
+  assert.ok(url);
+  library.clear();
+  assert.equal((await library.response(url.split('/').pop(), new Request(url))).status, 404);
+});
+
+test('a normal filename wins over a numbered copy, with fallback to a verified duplicate', async t => {
+  const { library, dir } = await fixture(t);
+  const file = path.join(dir, 'Singer - Sample.wav');
+  await writeFile(file, wav({ value: 1 }));
+  await writeFile(path.join(dir, 'Sample - Singer (1).wav'), wav({ value: 2 }));
+  async function lastByte() {
+    const url = await library.resolve(song, signal);
+    const response = await library.response(url.split('/').pop(), new Request(url, { headers: { range: 'bytes=-1' } }));
+    return new Uint8Array(await response.arrayBuffer())[0];
+  }
+  assert.equal(await lastByte(), 1);
+  await writeFile(file, wav({ seconds: 1 }));
+  assert.equal(await lastByte(), 2);
+});
+
+test('local recordings reject conflicting ISRC even with the same tags and duration', async t => {
+  const { library, dir } = await fixture(t);
+  await writeFile(path.join(dir, 'Sample.wav'), wav({ isrc: 'USAAA2600001' }));
+  assert.ok(await library.resolve({ ...song, isrc: 'US-AAA-26-00001' }, signal));
+  assert.equal(await library.resolve({ ...song, isrc: 'USAAA2600002' }, signal), undefined);
+});
+
+test('the library ignores nested files, hard links and disabled directories', async t => {
+  const { library, dir } = await fixture(t);
+  const sub = path.join(dir, 'sub');
+  await mkdir(sub);
+  const file = path.join(sub, 'Sample.wav');
+  await writeFile(file, wav());
+  assert.equal(await library.resolve(song, signal), undefined);
+  await link(file, path.join(dir, 'Sample.wav'));
+  assert.equal(await library.resolve(song, signal), undefined);
+  assert.equal(await new LocalRecordings(() => undefined).resolve(song, signal), undefined);
+});

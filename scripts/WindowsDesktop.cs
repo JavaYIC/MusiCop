@@ -75,7 +75,7 @@ internal static class WindowsDesktop
         DirectoryCheck(root);
         var files = new List<string>();
         foreach (var key in new[] { "ui-state.json", "ui-state.json.bak", "desktop-windows.json",
-            "kuwo-mappings.json", "sofa.json", ".liusheng-profile-imported" })
+            "kuwo-mappings.json", "sofa.json", "local-playback.json", ".liusheng-profile-imported" })
             if (File.Exists(Path.Combine(root, key))) files.Add(key);
         foreach (var pattern in new Dictionary<string, string> {
             { "plugins", @"^(lx-[a-f0-9]{32}|catalog-[a-z0-9]+([.-][a-z0-9]+)*)\.json$" },

@@ -144,6 +144,7 @@ const knownApiMessages: Readonly<Record<string, string>> = {
   [playbackMessages.accountPreview]: 'NetEase offers this account a preview. No alternate source is available.',
   [playbackMessages.unavailable]: 'No full track is available right now.',
   [playbackMessages.network]: 'Could not reach the source. Check your connection and try again.',
+  '本地音乐': 'Local music',
   '网易云未提供有效的扫码凭据，请刷新二维码。': 'NetEase did not return a valid sign-in code. Generate a new QR code.',
   '二维码已取消，请重新生成。': 'The QR code was canceled. Generate a new one.',
   '网易云二维码生成失败，请重试。': 'Could not generate the NetEase QR code. Try again.',

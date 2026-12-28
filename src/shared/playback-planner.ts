@@ -16,12 +16,14 @@ interface Fallback {
   progress?: ResolverProgress;
 }
 type Continuation = (Fallback & { kind: 'official' | 'alternate' }) |
+  { id: string; kind: 'official'; localTrack: Song } |
   { id: string; kind: 'public-release'; track: Song; failure: Failure } | { id: string; kind: 'backup' };
 
 interface Options {
   parallelMetadata?: boolean;
   official(id: string): Promise<Official>;
   song(id: string): Promise<Song | undefined>;
+  local?(song: Song, signal: AbortSignal): Promise<string | undefined>;
   alternate?(song: Song, signal: AbortSignal, progress: ResolverProgress): Promise<StreamResult | undefined>;
   publicRelease?(song: Song, signal: AbortSignal): Promise<Extract<StreamResult, { ok: true }> | undefined>;
   grant?(url: string): string;
@@ -31,6 +33,23 @@ interface Options {
 const preparationMs = 15_000;
 const previewMs = 5 * 60_000;
 const publicReleaseMs = 1600;
+type LocalMatch = { song: Song; url: string };
+
+// Keep a single read alive while the official provider is answering. If the
+// official reply is a preview we can still use a late local match.
+async function waitForLocal(read: Promise<LocalMatch | undefined>, signal: AbortSignal) {
+  if (signal.aborted) return;
+  let stop!: () => void;
+  const stopped = new Promise<undefined>(done => { stop = () => done(undefined); });
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, 450);
+  try {
+    return await Promise.race([read, stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
 
 // The next-track slot is single-use. Only the official provider is contacted
 // ahead of playback, and an address is never granted to the player early.
@@ -98,10 +117,25 @@ export class PlaybackPlanner {
     }
   }
 
-  private async verifiedTrack({ id, metadata }: Fallback): Promise<Song | undefined> {
+  private async verifiedTrack({ id, metadata }: Pick<Fallback, 'id' | 'metadata'>): Promise<Song | undefined> {
     const track = await (metadata ?? this.options.song(id).catch(() => undefined));
     if (track?.id === id && track.source === 'netease' &&
         Number.isFinite(track.durationMs) && track.durationMs > 0) return track;
+  }
+
+  // The renderer cannot nominate a filesystem path or supply the reference
+  // metadata. A slow disk must not hold the online chain indefinitely.
+  private async checkLocal(track: Promise<Song | undefined>, signal: AbortSignal) {
+    const resolve = this.options.local;
+    if (!resolve || signal.aborted) return;
+    try {
+      const song = await track;
+      if (!song || signal.aborted) return;
+      const url = await resolve(song, signal);
+      if (url && !signal.aborted) return { song, url };
+    } catch {
+      // An inaccessible file is a miss, not the end of the playback request.
+    }
   }
 
   async play(id: string, failed: StreamRetry = [], needDuration = false): Promise<StreamResult> {
@@ -122,6 +156,9 @@ export class PlaybackPlanner {
       if (signal.aborted) throw new Error('已切换歌曲。');
     };
     const { backups } = this.options;
+    let localRead: Promise<LocalMatch | undefined> | undefined;
+    const localMedia = ({ song, url }: LocalMatch): StreamResult =>
+      ({ ok: true, url, media: { providerName: '本地音乐', durationMs: song.durationMs } });
     const finish = (result: StreamResult) => {
       assertCurrent();
       const granted = this.grant(result);
@@ -133,6 +170,15 @@ export class PlaybackPlanner {
       const track = await this.verifiedTrack(state);
       assertCurrent();
       if (!track) return failure;
+      if (localRead) {
+        const late = await waitForLocal(localRead, signal);
+        assertCurrent();
+        if (late) {
+          // Official already failed. A decoder failure must resume at backups.
+          this.continuation = { ...state, kind: 'official', metadata: track };
+          return localMedia(late);
+        }
+      }
 
       if (this.options.alternate) {
         const progress = state.progress ?? { tried: new Set<string>(), spentMs: 0 };
@@ -161,7 +207,7 @@ export class PlaybackPlanner {
     };
     try {
       if (Array.isArray(failed) && failed.length) return finish(await backups.retry(id, failed, signal));
-      if (typeof failed === 'string' && retry && retry.kind !== 'backup') {
+      if (typeof failed === 'string' && retry && retry.kind !== 'backup' && !('localTrack' in retry)) {
         if (retry.kind === 'public-release') {
           return finish(await backups.start(retry.track, retry.failure, signal));
         }
@@ -171,13 +217,28 @@ export class PlaybackPlanner {
       const prior = this.previews.get(id);
       this.previews.delete(id);
       const repeat = !slot && prior && prior.expires > this.now() ? prior.song : undefined;
+      // Local failures use the existing primary-media retry channel. Resume at
+      // the official provider once instead of selecting the same file again.
+      let localMetadata: Promise<Song | undefined> | undefined;
+      if (failed === 'official' && retry && 'localTrack' in retry) {
+        localMetadata = Promise.resolve(retry.localTrack);
+      } else if (!failed.length && this.options.local) {
+        localMetadata = this.verifiedTrack({ id, metadata: repeat });
+        localRead = this.checkLocal(localMetadata, signal);
+        const local = await waitForLocal(localRead, signal);
+        assertCurrent();
+        if (local) {
+          this.continuation = { id, kind: 'official', localTrack: local.song };
+          return localMedia(local);
+        }
+      }
       // Only a recent, explicit preview on this recording permits a parallel
       // lookup. Neither a lookup failure nor a missing URL is evidence of one.
       const official = slot ?? this.options.official(id);
       // A normal primary hit never waits for metadata. Only old or incomplete
       // selections need to fetch the reference duration before a media grant.
-      const metadata = !repeat && !slot && this.options.parallelMetadata
-        ? this.options.song(id).catch(() => undefined) : undefined;
+      const metadata = localMetadata ?? (!repeat && !slot && this.options.parallelMetadata
+        ? this.options.song(id).catch(() => undefined) : undefined);
       const speculative = repeat
         ? backups.resolve(repeat, [], signal).catch(() => undefined) : undefined;
       const direct = await official;

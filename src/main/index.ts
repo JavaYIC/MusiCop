@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
 import { playlistPreviewSize } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
+import { playbackLibrary } from './playback-library.js';
 import { lyricTaskHandler } from './lyric-tasks.js';
 import { PlaybackPlanner } from '../shared/playback-planner.js';
 import { playbackMessages } from '../shared/playback.js';
@@ -136,6 +137,7 @@ function connectWindow(
   });
   const planner = new PlaybackPlanner({
     backups,
+    local: player.local?.resolve.bind(player.local),
     parallelMetadata: true,
     async official(id) {
       try { return { ok: true, url: await netease.stream(id) }; }
@@ -168,6 +170,7 @@ function connectWindow(
     grant: url => /^app:\/\/player\/stream\/[a-f0-9-]{36}$/.test(url) ? url : player.allowMedia(url),
   });
   netease.onSessionChange = () => {
+    player.local?.clear();
     remoteAudio.discardPrepared();
     planner.resetSession();
   };
@@ -429,7 +432,7 @@ if (process.platform === 'win32' && app.isPackaged && !app.commandLine.hasSwitch
     await lx.load();
     app.once('will-quit', () => sandbox.dispose());
     revealWindow = connectWindow(
-      new PlayerSession(remoteAudio),
+      new PlayerSession(remoteAudio, await playbackLibrary(userData)),
       remoteAudio,
       new NeteaseProvider(path.join(userData, 'netease-session.bin')),
       new PluginCatalog(path.join(userData, 'plugins'), id => remoteAudio.revokePlugin(id)),

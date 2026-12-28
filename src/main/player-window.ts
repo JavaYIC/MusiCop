@@ -2,6 +2,7 @@ import { app, BrowserWindow, protocol, session } from 'electron';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RemoteAudio } from './remote-audio.js';
+import type { LocalRecordings } from './local-recordings.js';
 
 export const playerUrl = 'app://player/index.html';
 
@@ -106,9 +107,11 @@ export class PlayerSession {
   private readonly browserSession = session.fromPartition('musicop-player');
   private readonly mediaUrls = new Map<string, number>();
 
-  constructor(remoteAudio: RemoteAudio) {
+  constructor(remoteAudio: RemoteAudio, readonly local?: LocalRecordings) {
     this.browserSession.protocol.handle('app', (request) => {
       const url = new URL(request.url);
+      const recording = /^app:\/\/player\/local-recording\/([a-f0-9-]{36})$/.exec(request.url);
+      if (recording && request.method === 'GET' && local) return local.response(recording[1], request);
       const stream = /^\/stream\/([a-f0-9-]{36})$/.exec(url.pathname);
       if (url.host === 'player' && stream && request.method === 'GET') {
         return remoteAudio.response(stream[1], request);

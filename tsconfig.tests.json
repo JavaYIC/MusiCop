@@ -16,6 +16,8 @@
     "src/main/lx-playback.ts",
     "src/main/media-probe.ts",
     "src/main/lyric-generation.ts",
+    "src/main/playback-library.ts",
+    "src/main/local-recordings.ts",
     "src/main/remote-audio.ts",
     "src/main/profile-migration.ts",
     "src/main/profile-launch.ts",
