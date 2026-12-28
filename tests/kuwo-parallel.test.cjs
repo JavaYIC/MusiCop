@@ -265,6 +265,51 @@ test('when OIAPI is first, direct lookup can race without changing the 900 ms ti
   assert.equal(calls.length, 3);
 });
 
+test('a fast OIAPI primary defers direct requests until a miss or the original 900 ms deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  let now = 1000, mode = 'hit';
+  const chain = new DesktopBackups({
+    parallelCatalog: true, parallelFirst: true,
+    async fish() { assert.fail('unexpected Fish lookup'); },
+    async request(url, signal) {
+      if (url.hostname === 'search.kuwo.cn') {
+        calls.push('direct');
+        return new Promise(resolve => signal.addEventListener('abort', () => resolve({ status: 200 })));
+      }
+      calls.push(rank(url) ? 'detail' : 'page');
+      if (mode === 'slow') return new Promise(resolve => signal.addEventListener('abort', () => resolve({ status: 200 })));
+      if (mode === 'miss' && rank(url)) return ok({ ...detail, preview: true });
+      return ok(rank(url) ? detail : [row]);
+    },
+  }, () => now);
+  const play = (id, signal) => chain.resolve({ ...song, id }, ['gd', 'fish'], signal);
+  assert.equal((await play('1')).media.backupSource, 'kuwo');
+  assert.deepEqual(calls.splice(0), ['direct', 'page', 'detail']);
+  assert.equal((await play('2')).media.backupSource, 'kuwo');
+  assert.deepEqual(calls.splice(0), ['page', 'detail']);
+  for (const modeName of ['slow', 'miss']) {
+    mode = modeName;
+    const stop = new AbortController();
+    const task = play(mode === 'slow' ? '3' : '4', stop.signal);
+    await tick();
+    if (mode === 'slow') {
+      t.mock.timers.tick(899);
+      assert.deepEqual(calls, ['page', 'detail']);
+      t.mock.timers.tick(1);
+    }
+    assert.deepEqual(calls.splice(0), ['page', 'detail', 'direct']);
+    stop.abort();
+    assert.equal(await task, undefined);
+  }
+  mode = 'hit';
+  assert.equal((await play('5')).media.backupSource, 'kuwo');
+  assert.deepEqual(calls.splice(0), ['direct', 'page', 'detail']);
+  now += 600_001;
+  assert.equal((await play('6')).media.backupSource, 'kuwo');
+  assert.deepEqual(calls, ['direct', 'page', 'detail']);
+});
+
 test('cold parallel lookup waits for the title page, uses rank one once and awaits storage', async () => {
   const page = Promise.withResolvers(), saved = Promise.withResolvers();
   const calls = [], writes = [];

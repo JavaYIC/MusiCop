@@ -266,7 +266,7 @@ export class BackupSources {
               this.fastCatalogUntil = 0;
               // Replace the failed companion immediately, without advancing
               // or restarting the independent LX/GD/Fish timer.
-              if (latest !== source) launch('kuwoDirect');
+              if (latest !== source || order[0] !== 'kuwoDirect') launch('kuwoDirect');
             }
             if (latest === source || !active.size) launch();
             return;
@@ -302,8 +302,13 @@ export class BackupSources {
       // Suppress the extra request after a fast OIAPI win. A circuit breaker
       // or a miss frees its slot immediately. Only the main chain owns a timer.
       if (this.options.parallelCatalog && !controller.signal.aborted) {
-        launch(latest === 'kuwo' ? 'kuwoDirect' : 'kuwo');
-        if (parallelPair && (time >= this.fastCatalogUntil || !active.has('kuwo'))) launch('kuwoDirect');
+        if (latest !== 'kuwo') launch('kuwo');
+        // The fast path also applies when OIAPI has moved to the front
+        // (e.g. LX, GD and Fish are cooling down). Its timer still owns 900 ms.
+        const pairDirect = parallelPair
+          ? time >= this.fastCatalogUntil || !active.has('kuwo')
+          : latest === 'kuwo';
+        if (pairDirect) launch('kuwoDirect');
       }
     });
   }
