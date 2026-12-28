@@ -17,6 +17,7 @@ interface Mapping {
   rid: string;
   rank: number;
   byArtist?: true;
+  quality?: 2 | 3;
   savedAt: number;
 }
 
@@ -71,6 +72,14 @@ export class KuwoProvider {
     private readonly cache?: MappingStore, private readonly searchArtist = false,
     private readonly parallelFirst = false, private readonly options: SearchOptions = {}) {}
 
+  // Only the verified desktop reader can switch from standard to high.
+  // Conditional matches may require proof specific to the standard encoding.
+  private otherQuality(quality: 2 | 3 | undefined, choice?: Choice): 2 | 3 | undefined {
+    if (!this.searchArtist || !this.parallelFirst || !this.options.quality) return;
+    if (quality === 2) return 3;
+    if (this.options.canVerifyAudio && (!choice || !('match' in choice))) return 2;
+  }
+
   async resolve(song: Song, signal?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
     if (!searchable(song)) return undefined;
     await (this.loaded ??= this.restore());
@@ -79,8 +88,22 @@ export class KuwoProvider {
     // Rankings can change. Even a warm hit must resolve a fresh URL and prove the same recording.
     const warm = cached && Date.now() - cached.savedAt < CACHE_TTL;
     if (warm) {
-      const url = await this.detail(song, cached, signal, report).catch((error: unknown) => {
+      const url = await this.detail(song, cached, signal, report).catch(async (error: unknown) => {
         if (!(error instanceof KuwoQueryMiss)) throw error;
+        const next = this.otherQuality(cached.quality ?? this.options.quality);
+        if (next && !signal?.aborted) {
+          const alternate = { ...cached, quality: next };
+          try {
+            const media = await this.detail(song, alternate, signal, report);
+            if (media && !signal?.aborted && this.mappings.get(song.id) === cached) {
+              this.remember(alternate);
+              await this.save();
+            }
+            return media;
+          } catch (second) {
+            if (!(second instanceof KuwoQueryMiss)) throw second;
+          }
+        }
         // Allow the fresh page to locate the recording at a different rank.
         return undefined;
       });
@@ -187,14 +210,17 @@ export class KuwoProvider {
           // A missing tier is not necessarily a missing recording. Spend
           // the second detail slot on the same verified rank before changing
           // keywords. Never repeat a denial, transport error or failed proof.
-          if (pass || details !== 1 || warm || !this.searchArtist || !this.parallelFirst ||
+          if (retry || details !== 1 || warm || !this.searchArtist || !this.parallelFirst ||
               signal?.aborted || !(error instanceof KuwoQueryMiss)) throw error;
-          if (quality !== 2) {
+          const next = this.otherQuality(quality, choice);
+          if (!next) {
+            if (pass) throw error;
             retry = choice;
             break;
           }
           details++;
-          url = await this.detail(song, mapping, signal, report, choice, undefined, false, 3);
+          mapping.quality = next;
+          url = await this.detail(song, mapping, signal, report, choice, undefined, false, next);
         }
         if (signal?.aborted) return;
         if (!url) continue;
@@ -263,7 +289,7 @@ export class KuwoProvider {
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
-    match?: Choice, first?: FirstDetail, allowRefresh = !match, quality = this.options.quality): Promise<URL | undefined> {
+    match?: Choice, first?: FirstDetail, allowRefresh = !match, quality = mapping.quality ?? this.options.quality): Promise<URL | undefined> {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;
@@ -306,13 +332,15 @@ export class KuwoProvider {
       if (data?.version !== 1 || !Array.isArray(data.entries)) return;
       const now = Date.now();
       for (const item of data.entries.slice(-CACHE_LIMIT)) {
-        const { id, rid, rank, savedAt, byArtist } = record(item) ?? {};
+        const { id, rid, rank, savedAt, byArtist, quality } = record(item) ?? {};
         if (byArtist !== undefined && (byArtist !== true || !this.searchArtist)) continue;
         if (typeof id !== 'string' || !TRACK_ID.test(id) || typeof rid !== 'string' || !KUWO_ID.test(rid) ||
             typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1 || rank > PAGE_SIZE ||
             typeof savedAt !== 'number' || !Number.isSafeInteger(savedAt) || savedAt > now ||
             now - savedAt >= CACHE_TTL) continue;
-        this.remember({ id, rid, rank, savedAt, ...(byArtist ? { byArtist: true as const } : {}) });
+        const tier = (quality === 2 || quality === 3) && (quality === this.options.quality ||
+          quality === this.otherQuality(this.options.quality)) ? quality : undefined;
+        this.remember({ id, rid, rank, savedAt, quality: tier, ...(byArtist ? { byArtist: true as const } : {}) });
       }
     } catch { /* A corrupt or unavailable cache is a cold start. */ }
   }
