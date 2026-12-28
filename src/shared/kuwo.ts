@@ -33,6 +33,7 @@ interface FirstDetail {
 
 type Selection = URL | { pendingAudio: URL };
 type Choice = RecordingMatch | AudioCandidate;
+interface Refresh { song: Song; byArtist: boolean; choice: Choice }
 function recording(choice: Choice) {
   return 'match' in choice ? choice.match : choice;
 }
@@ -59,6 +60,7 @@ export class KuwoQueryMiss extends Error {
 
 export class KuwoProvider {
   private readonly mappings = new Map<string, Mapping>();
+  private readonly refreshable = new WeakMap<URL, Refresh>();
   private loaded?: Promise<void>;
   private writes = Promise.resolve();
   private legacyParams = false;
@@ -88,15 +90,26 @@ export class KuwoProvider {
     return this.select(song, this.lookup(kuwoQuery(song.title), signal), signal, report, warm ? cached : undefined);
   }
 
+  // Only a 410 may consume the single unused keyword. Bind the capability
+  // to this request's URL object, never persist an address or reuse a rank.
+  async refresh(song: Song, old: URL, signal: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
+    const prior = this.refreshable.get(old);
+    if (prior?.song !== song || signal.aborted || (!prior.byArtist && !artistQuery(song))) return;
+    this.refreshable.delete(old);
+    return this.parallelSearch(song, signal, report, prior, old);
+  }
+
   // Only the corresponding page can authorize use of a speculative first detail.
   // Never contact the media host, record a mapping or report a mismatch here.
-  private async parallelSearch(song: Song, parent?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
+  private async parallelSearch(song: Song, parent?: AbortSignal, report?: ReportIssue,
+    prior?: Refresh, old?: URL): Promise<Selection | undefined> {
     const scope = new AbortController();
     const signal = parent ? AbortSignal.any([parent, scope.signal]) : scope.signal;
     const stopped = new Promise<undefined>((resolve, reject) => {
       signal.addEventListener('abort', () => parent?.aborted ? resolve(undefined) : reject(signal.reason), { once: true });
     });
-    const artist = this.searchArtist && this.options.preferArtist && ambiguousTitle(song) ? artistQuery(song) : undefined;
+    const byArtist = prior ? !prior.byArtist : this.searchArtist && this.options.preferArtist && ambiguousTitle(song);
+    const artist = byArtist ? artistQuery(song) : undefined;
     const keyword = artist ?? song.title;
     const page = this.lookup(kuwoQuery(keyword), signal);
     const first = new AbortController();
@@ -111,7 +124,7 @@ export class KuwoProvider {
     try {
       const selected = this.select(song, page, signal, report, undefined, {
         reply, byArtist: !!artist, cancel: () => first.abort(),
-      });
+      }, prior?.choice, old);
       return await Promise.race([stopped, selected]);
     } finally {
       scope.abort();
@@ -119,11 +132,10 @@ export class KuwoProvider {
   }
 
   private async select(song: Song, page: Promise<unknown>, signal?: AbortSignal, report?: ReportIssue,
-    warm?: Mapping, first?: FirstDetail): Promise<Selection | undefined> {
+    warm?: Mapping, first?: FirstDetail, retry?: Choice, old?: URL): Promise<Selection | undefined> {
     let byArtist = !!first?.byArtist;
-    let retry: Choice | undefined;
     let details = 0;
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = retry ? 1 : 0; pass < 2; pass++) {
       let data: unknown;
       let emptyKeyword = false;
       try { data = await page; }
@@ -149,7 +161,7 @@ export class KuwoProvider {
         const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
         if (byArtist) mapping.byArtist = true;
         let url: URL | undefined;
-        try { url = await this.detail(song, mapping, signal, report, choice, first); }
+        try { url = await this.detail(song, mapping, signal, report, choice, first, !pass && !warm && details === 1); }
         catch (error) {
           // A missing rank may be re-located on the other page, once. Access
           // limits, service errors, previews and failed verification never retry.
@@ -160,6 +172,7 @@ export class KuwoProvider {
         }
         if (signal?.aborted) return;
         if (!url) continue;
+        if (old?.href === url.href) { report?.('invalid-media'); return; }
         // Neither a conditional hit nor a single can establish its uniqueness
         // from a cached detail. Both require a fresh page on replay.
         if ('match' in choice) return { pendingAudio: url };
@@ -221,7 +234,7 @@ export class KuwoProvider {
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
-    match?: Choice, first?: FirstDetail): Promise<URL | undefined> {
+    match?: Choice, first?: FirstDetail, allowRefresh = !match): Promise<URL | undefined> {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;
@@ -244,6 +257,10 @@ export class KuwoProvider {
     }
     const url = kuwoMediaUrl(row.url);
     if (!url && row.url) report?.('blocked');
+    if (url && allowRefresh && this.parallelFirst && this.searchArtist) {
+      const choice = match ?? rankedRecordings(song, [row])[0];
+      if (choice) this.refreshable.set(url, { song, byArtist: !!mapping.byArtist, choice });
+    }
     return url;
   }
 

@@ -106,14 +106,16 @@ export class RemoteAudio {
   // Only the built-in Kuwo reader may pass its already validated stream to
   // the audio element. Keep one unopened stream, scoped to a single grant.
   async prepareKuwo(song: Song, url: URL, signal: AbortSignal, readTail = false,
-    verify?: 'vorbis' | { mp3Bytes: number }): Promise<MediaProbeResult | URL> {
+    verify?: 'vorbis' | { mp3Bytes: number }): Promise<MediaProbeResult | URL | 'gone'> {
     if (signal.aborted) return 'cancelled';
     if (kuwoMediaUrl(url.href)?.href !== url.href) return 'blocked';
     const tail = readTail ? OggTail.start(url, maxAudioBytes) : undefined;
     const abort = () => tail?.cancel();
     signal.addEventListener('abort', abort, { once: true });
     let body: { incoming: IncomingMessage; prefix: Buffer[] } | undefined;
+    let gone = false;
     let result = await probeMedia(url, song.durationMs, signal, {
+      onGone: () => { gone = true; },
       maxBytes: maxAudioBytes,
       referenceMp3Bytes: verify && verify !== 'vorbis' ? verify.mp3Bytes : undefined,
       onStream: (incoming, prefix) => { body = { incoming, prefix }; },
@@ -126,7 +128,7 @@ export class RemoteAudio {
     if (signal.aborted || result !== 'ok') {
       body?.incoming.destroy();
       tail?.cancel();
-      return signal.aborted ? 'cancelled' : result;
+      return signal.aborted ? 'cancelled' : gone && result === 'invalid-media' ? 'gone' : result;
     }
     // Always use the restricted reader, even if a short initial response
     // already ended and the player must reopen it with its own Range.

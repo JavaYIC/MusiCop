@@ -161,7 +161,7 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number, co
 
 export async function probeMedia(url: URL, expectedMs: number, signal: AbortSignal,
   options: { open?: typeof openPublicHttps; timeoutMs?: number; maxBytes?: number; referenceMp3Bytes?: number;
-    onStream?(response: IncomingMessage, consumed: Buffer[]): void } = {}): Promise<MediaProbeResult> {
+    onGone?(): void; onStream?(response: IncomingMessage, consumed: Buffer[]): void } = {}): Promise<MediaProbeResult> {
   if (signal.aborted) return 'cancelled';
   const target = anonymousUrl(url.href);
   if (!target) return 'blocked';
@@ -179,6 +179,7 @@ export async function probeMedia(url: URL, expectedMs: number, signal: AbortSign
       signal: scope.signal, range: consumed ? 'bytes=0-' : 'bytes=0-' + (prefixBytes - 1), media: true,
     });
     combined.throwIfAborted();
+    if (response.statusCode === 410) options.onGone?.();
     const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed,
       options.maxBytes, options.referenceMp3Bytes);
     combined.throwIfAborted();

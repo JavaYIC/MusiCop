@@ -134,6 +134,41 @@ test('a conditional rank retry still requires a unique identical credit and inde
   }
 });
 
+test('one gone link permits only a different URL for the identical revalidated recording', async () => {
+  for (const mode of ['fresh', 'rank', 'same-url', 'changed-id', 'preview', 'blocked', 'short-media',
+    'invalid-media', 'rate-limit', 'gone-again', 'conditional', 'cancel']) {
+    const checks = [], calls = [], stop = new AbortController();
+    const hit = mode === 'conditional' ? { ...row, album: song.album + ' (Explicit)' } : row;
+    const inspect = async url => {
+      checks.push(url.pathname);
+      if (mode === 'cancel') stop.abort();
+      if (['blocked', 'short-media', 'invalid-media', 'rate-limit'].includes(mode)) return mode;
+      return checks.length === 1 || mode === 'gone-again' ? 'gone' : new URL('app://player/ok');
+    };
+    const chain = new DesktopBackups({
+      parallelCatalog: true, parallelFirst: true, fish: async () => undefined,
+      inspect: async url => { assert.notEqual(mode, 'conditional'); return inspect(url); },
+      verifyAudio: async url => { assert.equal(mode, 'conditional'); return inspect(url); },
+      async request(url) {
+        if (url.hostname !== 'oiapi.net') return { status: 200, data: {} };
+        const other = url.searchParams.get('msg') === song.title;
+        calls.push([other, rank(url)]);
+        if (!other) return ok(rank(url) ? { ...detail, ...hit } : [hit]);
+        if (!rank(url)) return ok(mode === 'changed-id' ? [{ ...hit, rid: 'MUSIC_1234' }] :
+          mode === 'rank' ? [null, hit] : [hit]);
+        return ok({ ...detail, ...hit, preview: mode === 'preview',
+          url: mode === 'same-url' ? detail.url : 'https://kw-er.kuwo.cn/fresh.mp3' });
+      },
+    });
+    const result = await chain.resolve(song, [], stop.signal);
+    const success = ['fresh', 'rank', 'conditional'].includes(mode);
+    assert.equal(result?.url, success ? 'app://player/ok' : undefined, mode);
+    assert.deepEqual(checks, success || mode === 'gone-again' ? ['/a.mp3', '/fresh.mp3'] : ['/a.mp3']);
+    const retry = !['blocked', 'short-media', 'invalid-media', 'rate-limit', 'cancel'].includes(mode);
+    assert.equal(calls.length, mode === 'rank' ? 5 : retry ? 4 : 2);
+  }
+});
+
 test('a missing keyword or detail affects one song but an outage still pauses the service', async () => {
   for (const mode of ['rank', 'secondary', 'first', 'http', 'upstream', 'limit']) {
     let pages = 0;

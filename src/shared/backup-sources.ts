@@ -22,8 +22,8 @@ interface Sample { id: string; time: number; cost: number }
 interface Options {
   parallelCatalog?: boolean;
   parallelFirst?: boolean;
-  inspect?(url: URL, durationMs: number, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL>;
-  verifyAudio?(url: URL, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL>;
+  inspect?(url: URL, durationMs: number, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL | 'gone'>;
+  verifyAudio?(url: URL, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL | 'gone'>;
   lx?: {
     available(): boolean;
     resolve(song: Song, signal: AbortSignal, report?: ReportIssue): Promise<Required<ProbeResult> | undefined>;
@@ -154,16 +154,25 @@ export class BackupSources {
       case 'fish': url = await this.options.fish(song, signal); break;
       case 'kuwoDirect': url = await resolveKuwoDirect(song, this.options.request, signal, report); break;
       case 'kuwo': {
-        const selection = await this.kuwo.resolve(song, signal, report);
-        if (!selection || signal.aborted) return;
-        if ('pendingAudio' in selection) {
-          const verified = await this.options.verifyAudio?.(selection.pendingAudio, signal, song);
-          if (verified instanceof URL) return { url: verified, providerName: names.kuwo };
-          if (verified !== 'cancelled') report?.(verified && verified !== 'ok' ? verified : 'no-match');
+        let selection = await this.kuwo.resolve(song, signal, report);
+        for (let pass = 0; selection && !signal.aborted; pass++) {
+          const current = selection;
+          const conditional = 'pendingAudio' in current;
+          const target = conditional ? current.pendingAudio : current;
+          const check = conditional ? await this.options.verifyAudio?.(target, signal, song)
+            : this.options.inspect ? await this.options.inspect(target, song.durationMs, signal, song) : 'ok';
+          if (signal.aborted || check === 'cancelled') return;
+          if (check instanceof URL) return { url: check, providerName: names.kuwo };
+          if (check === 'ok' && !conditional) return { url: target, providerName: names.kuwo };
+          if (!conditional) this.kuwo.invalidate(song);
+          if (check === 'gone' && pass === 0) {
+            selection = await this.kuwo.refresh(song, target, signal, report);
+            if (selection) continue;
+          }
+          report?.(check === 'gone' ? 'invalid-media' : !check || check === 'ok' ? 'no-match' : check);
           return;
         }
-        url = selection;
-        break;
+        return;
       }
       case 'gd': url = await resolveGdTrack(song, target => this.options.request(target, signal)); break;
     }
@@ -172,8 +181,7 @@ export class BackupSources {
       if (check instanceof URL) return { url: check, providerName: names[source] };
       if (check !== 'ok') {
         if (check !== 'cancelled') {
-          report?.(check);
-          if (source === 'kuwo') this.kuwo.invalidate(song);
+          report?.(check === 'gone' ? 'invalid-media' : check);
         }
         return;
       }

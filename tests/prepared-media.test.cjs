@@ -24,6 +24,16 @@ function request(value, range = 'bytes=0-') {
 }
 function id(value) { return value.pathname.split('/').at(-1); }
 
+test('only an HTTP 410 from the media host identifies a gone link', async t => {
+  const service = new RemoteAudio();
+  let statusCode;
+  t.mock.method(network, 'openPublicHttps', async () => Object.assign(stream(), { statusCode }));
+  for (const [status, expected] of [[410, 'gone'], [404, 'invalid-media'], [403, 'blocked'], [429, 'rate-limit']]) {
+    statusCode = status;
+    assert.equal(await service.prepareKuwo(track, url, new AbortController().signal), expected);
+  }
+});
+
 test('validated Kuwo startup transfers every byte once and separates resolver cancellation from playback', async t => {
   const service = new RemoteAudio();
   const source = stream();
