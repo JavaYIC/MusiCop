@@ -2,6 +2,7 @@
 import { nextTick } from 'vue';
 import type { LocalPlaylist, Playlist } from '../../shared/contracts.js';
 import { t } from '../i18n.js';
+import { vPlaylistPreview } from '../playlist-hover.js';
 type SidebarPlaylist = LocalPlaylist | Playlist;
 
 const props = defineProps<{
@@ -52,7 +53,7 @@ function reorder(event: KeyboardEvent, index: number): void {
     type="button"
     class="nav-button sidebar-list-button"
     :class="{ active: item.id === activeId }"
-    :title="item.name"
+    v-playlist-preview="item"
     :data-count="trackCount(item)"
     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
     :aria-description="description(trackCount(item))"

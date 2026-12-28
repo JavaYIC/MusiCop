@@ -5,6 +5,8 @@ import { coverFor } from '../dom.js';
 import { useHomeFeed } from '../home-feed.js';
 import { t, type Language } from '../i18n.js';
 import { songKey } from '../library.js';
+import { vPlaylistPreview } from '../playlist-hover.js';
+import { playCountLabel } from '../playlist-info.js';
 import CoverArt from './CoverArt.vue';
 import TrackList from './TrackList.vue';
 import './coast-home.css';
@@ -39,23 +41,6 @@ const playlistCards = computed(() => cards.value.map(list => ({
   list, count: playCountLabel(list.playCount, props.language),
 })));
 
-function playCountLabel(plays: number | undefined, language: Language) {
-  if (!plays || !Number.isSafeInteger(plays) || plays < 1) return;
-  // Truncate at one decimal so a count just below a threshold never rounds up to it.
-  const compact = (unit: number, suffix: string) => Math.floor(plays / (unit / 10)) / 10 + suffix;
-  const full = t(plays === 1 ? 'home.onePlay' : 'home.plays', { count: plays.toLocaleString(language) });
-  let short = String(plays);
-  if (language === 'zh-CN') {
-    if (plays >= 100_000_000) short = compact(100_000_000, '亿');
-    else if (plays >= 10_000) short = compact(10_000, '万');
-  } else {
-    if (plays >= 1_000_000_000) short = compact(1_000_000_000, 'B');
-    else if (plays >= 1_000_000) short = compact(1_000_000, 'M');
-    else if (plays >= 1_000) short = compact(1_000, 'K');
-  }
-  return { full, short };
-}
-
 const entries = computed(() => songs.value.map(song => ({ song, addedAt: 0 })));
 const dayLabel = computed(() => new Intl.DateTimeFormat(props.language, {
   month: 'long', day: 'numeric', weekday: 'long',
@@ -77,7 +62,7 @@ watch(() => props.currentKey, key => {
 });
 
 function rotateCards(): void {
-  const visible = [...(shelf.value?.children ?? [])].filter(el => el.clientWidth).length;
+  const visible = [...(shelf.value?.querySelectorAll('.coast-card') ?? [])].filter(el => el.clientWidth).length;
   rotate(visible);
 }
 function playRadio(): void {
@@ -169,11 +154,11 @@ async function nextRadio(play: boolean): Promise<void> {
     </button>
   </div>
   <div v-if="cards.length" ref="shelf" class="coast-shelf">
-    <div v-for="{ list, count } in playlistCards" :key="list.id" class="coast-card">
-      <button class="coast-open" :title="list.name" @click="emit('open', list)">
+    <div v-for="{ list, count } in playlistCards" :key="list.id" v-playlist-preview="list" class="coast-card">
+      <button class="coast-open" @click="emit('open', list)">
         <span class="coast-cover">
           <CoverArt class="coast-art" :url="list.cover" />
-          <span v-if="count" class="coast-count" role="img" :aria-label="count.full" :title="count.full">
+          <span v-if="count" class="coast-count" role="img" :aria-label="count.full">
             <span class="coast-icon headphones" aria-hidden="true"></span>{{ count.short }}
           </span>
         </span>
