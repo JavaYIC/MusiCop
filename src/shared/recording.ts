@@ -172,11 +172,14 @@ export interface AudioCandidate {
   credit: string;
 }
 
-function sameCredit(a: string, b: string): boolean {
-  if (a === b) return true;
-  // An alternate spelling in parentheses must leave the full original name.
-  const alias = /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]{2,40})\(([a-z]{3,40})\)$/u;
-  if (alias.exec(a)?.[1] === b || alias.exec(b)?.[1] === a) return true;
+function equivalentCredit(a: string, b: string, sameAlbum: boolean): boolean {
+  if (sameAlbum) {
+    // An alternate spelling in parentheses must leave the full original name.
+    const alias = (s: string) =>
+      /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]{2,40})\([a-z]{3,40}\)$/u.exec(s)?.[1] ??
+      /^([a-z][a-z0-9-]{1,39})\([\p{Script=Hangul}]{2,40}\)$/u.exec(s)?.[1];
+    if (alias(a) === b || alias(b) === a) return true;
+  }
   const names = a.split('/'), original = b.split('/');
   return names.length > 1 && names.length === original.length && names.every(Boolean) &&
     names.sort().join('/') === original.sort().join('/');
@@ -190,6 +193,15 @@ function conditionalTitle(name: string, target: string, sameAlbum: boolean): boo
     name.slice(name.indexOf('(') + 1, -1) === target;
 }
 
+// Some catalogues repeat the second performer on the single and song.
+// Only remove a literal duplicate of an independently confirmed credit.
+function withoutGuest(value: unknown, guest: string): string {
+  if (typeof value !== 'string' || !guest || value.length > 256) return text(value);
+  const label = value.normalize('NFKC').trim();
+  const end = /(?:\s+feat\.\s*([^()]{1,80})|\s*\(feat\.\s*([^()]{1,80})\))$/iu.exec(label);
+  return end && artist(end[1] ?? end[2]) === guest ? text(label.slice(0, end.index)) : text(label);
+}
+
 function audioRow(song: Song, input: unknown) {
   const row = objectRow(input);
   if (!row || typeof row.album !== 'string' || (typeof row.time !== 'string' && typeof row.time !== 'number') ||
@@ -199,14 +211,18 @@ function audioRow(song: Song, input: unknown) {
       row.preview || row.freeTrialInfo) return;
   const album = row.album.normalize('NFKC').trim();
   const base = album.replace(/\s+\(explicit\)$/iu, '');
-  const sameAlbum = text(base) === text(song.album);
-  const name = text(row.song), singer = artist(row.singer);
-  if (!name || !singer || !text(base) || hasEdition(base) || (base !== album && !sameAlbum) ||
-      !conditionalTitle(name, text(song.title), sameAlbum) ||
-      !(sameAlbum ? sameCredit(singer, artist(song.artist)) : singer === artist(song.artist))) return;
+  const singer = artist(row.singer), listed = artist(song.artist);
+  const credits = song.artist.split(' / ');
+  const guest = credits.length === 2 && singer === listed ? artist(credits[1]) : '';
+  const name = withoutGuest(row.song, guest), target = withoutGuest(song.title, guest);
+  const sameAlbum = withoutGuest(base, guest) === withoutGuest(song.album, guest);
+  const single = credits.length > 1 && (text(base) === name || text(song.album) === target);
+  if (singer !== listed && (!(sameAlbum || single) || !equivalentCredit(singer, listed, sameAlbum))) return;
+  if (!name || !target || !singer || !text(base) || hasEdition(base) || (base !== album && !sameAlbum) ||
+      !conditionalTitle(name, target, sameAlbum)) return;
   return {
     entry: { ...row, song: song.title, singer: song.artist, album: base },
-    credit: JSON.stringify([name, singer, text(album)]),
+    credit: JSON.stringify([text(row.song), singer, text(album)]),
   };
 }
 

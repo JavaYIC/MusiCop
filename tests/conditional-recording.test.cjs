@@ -61,6 +61,34 @@ test('localized names and complete artist credits require the same detail credit
   }
 });
 
+test('a single may reorder all credited performers or repeat one guest, never drop or invent a performer', () => {
+  const target = { ...song, album: 'Song', artist: 'Band / Guest' };
+  for (const labels of [
+    { singer: 'Guest&Band', album: 'Collection' },
+    { singer: 'Band&Guest', album: 'Song (feat. Guest)', song: 'Song(feat. Guest)' },
+    { singer: 'Band&Guest', album: 'Song', song: 'Song feat. Guest' },
+  ]) {
+    const hit = { ...row, ...labels };
+    const match = audioCandidate(target, [hit]);
+    assert.ok(match);
+    assert.equal(confirmAudioRow(target, { ...hit, id: 34 }, match), true);
+    assert.equal(confirmAudioRow(target, { ...hit, song: 'Song (feat. Other)' }, match), false);
+    assert.equal(audioCandidate(target, [hit, { ...hit, rid: 'MUSIC_48' }]), undefined);
+  }
+  const duo = { ...row, album: 'Song', singer: 'Band&Guest' };
+  for (const change of [{ singer: 'Band' }, { singer: 'Guest&Band&Other' },
+    { song: 'Song(feat. Band)' }, { song: 'Song (feat. Guest Remix)' }, { song: 'Song (feat. Guest & Other)' },
+    { song: 'Song (feat. Guest)', preview: true }, { singer: 'Guest&Band', album: 'Song (Live)' }]) {
+    assert.equal(audioCandidate(target, [{ ...duo, ...change }]), undefined);
+  }
+  const other = { ...target, album: 'Collection' };
+  assert.equal(audioCandidate(other, [{ ...duo, singer: 'Guest&Band', album: 'Another' }]), undefined);
+  const alias = { ...row, album: song.album, singer: 'Band (밴드)' };
+  assert.ok(audioCandidate(song, [alias]));
+  assert.equal(audioCandidate(song, [{ ...alias, album: 'Another' }]), undefined);
+  assert.equal(audioCandidate(song, [{ ...alias, singer: 'Another (밴드)' }]), undefined);
+});
+
 test('a verified desktop stream is mandatory for conditional hits and no rank is persisted', async () => {
   let calls = 0, writes = 0;
   const create = verifyAudio => new BackupSources({
