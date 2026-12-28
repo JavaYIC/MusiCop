@@ -40,8 +40,8 @@ test('short names bind a speculative detail to the artist query and its verified
   }
 });
 
-test('a missing detail or second page does not cool down the working catalogue for another track', async () => {
-  for (const mode of ['rank', 'secondary', 'first', 'http', 'limit']) {
+test('a missing keyword or detail affects one song but an outage still pauses the service', async () => {
+  for (const mode of ['rank', 'secondary', 'first', 'http', 'upstream', 'limit']) {
     let pages = 0;
     const chain = new DesktopBackups({
       parallelCatalog: true, parallelFirst: true, fish: async () => undefined,
@@ -52,6 +52,7 @@ test('a missing detail or second page does not cool down the working catalogue f
         if (!rank(url) && primary) pages++;
         if (pages > 2) return ok(rank(url) ? detail : [row]);
         if (mode === 'http') return { status: 503, data: { code: -2 } };
+        if (mode === 'upstream') return { status: 200, data: { code: -10014 } };
         if (mode === 'limit') return { status: 429 };
         if (mode === 'rank' && !rank(url)) return ok([row]);
         if (mode === 'secondary' && primary) return ok([null]);
@@ -60,9 +61,41 @@ test('a missing detail or second page does not cool down the working catalogue f
     });
     const results = [];
     for (const id of ['1', '2', '3']) results.push(await chain.resolve({ ...song, id }));
-    const usable = mode === 'rank' || mode === 'secondary';
+    const usable = mode === 'rank' || mode === 'secondary' || mode === 'first';
     assert.equal(results[2]?.media.backupSource, usable ? 'kuwo' : undefined, mode);
     assert.equal(pages, usable ? 3 : mode === 'limit' ? 1 : 2);
+  }
+});
+
+test('an empty title lookup can use one distinct artist search, only with its own detail', async () => {
+  const calls = [];
+  const catalog = parallel(async url => {
+    const key = url.searchParams.get('msg'), n = rank(url);
+    calls.push([key, n]);
+    if (key === song.title) return n ? ok({ ...detail, url: 'https://kw-er.kuwo.cn/unverified.mp3' }) :
+      { status: 200, data: { code: -2 } };
+    return ok(n ? detail : [row]);
+  }, undefined, true);
+  assert.equal((await catalog.resolve(song)).href, detail.url);
+  const other = song.title + ' ' + song.artist;
+  assert.deepEqual(calls, [[song.title, 0], [song.title, 1], [other, 0], [other, 1]]);
+});
+
+test('a missing cached rank permits a remap, but a transport failure never does', async () => {
+  for (const status of [200, 403, 429, 503]) {
+    const calls = [];
+    const cache = { read: async () => ({ version: 1, entries: [
+      { id: song.id, rid: row.rid, rank: 1, savedAt: Date.now() },
+    ] }), write: async () => {} };
+    const catalog = parallel(async url => {
+      const n = rank(url);
+      calls.push(n);
+      if (n === 1) return { status, data: { code: -2 } };
+      return ok(n ? detail : [null, row]);
+    }, cache, true);
+    if (status === 200) assert.equal((await catalog.resolve(song)).href, detail.url);
+    else await assert.rejects(catalog.resolve(song), { status });
+    assert.deepEqual(calls, status === 200 ? [1, 0, 2] : [1]);
   }
 });
 

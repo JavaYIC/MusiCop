@@ -45,9 +45,9 @@ function ambiguousTitle(song: Song): boolean {
   return title.length <= 24 && /^[\p{Script=Latin}\d]+(?:[ '-][\p{Script=Latin}\d]+){0,2}[!?]?$/u.test(title);
 }
 
-// A previously successful page can have a missing rank or an empty secondary
-// search. Keep the legacy error status for standalone callers, but let the
-// scheduler distinguish it from a service outage. Never retry the same rank.
+// OIAPI returns HTTP 200 with code -2 for individual keywords and stale
+// ranks. Keep the legacy status for standalone callers, but distinguish it
+// from a transport failure before it reaches the service circuit breaker.
 export class KuwoQueryMiss extends Error {
   readonly status = 503;
 }
@@ -70,7 +70,11 @@ export class KuwoProvider {
     // Rankings can change. Even a warm hit must resolve a fresh URL and prove the same recording.
     const warm = cached && Date.now() - cached.savedAt < CACHE_TTL;
     if (warm) {
-      const url = await this.detail(song, cached, signal, report);
+      const url = await this.detail(song, cached, signal, report).catch((error: unknown) => {
+        if (!(error instanceof KuwoQueryMiss)) throw error;
+        // Allow the fresh page to locate the recording at a different rank.
+        return undefined;
+      });
       if (signal?.aborted) return undefined;
       if (url) return url;
     }
@@ -89,7 +93,7 @@ export class KuwoProvider {
     });
     const artist = this.searchArtist && this.options.preferArtist && ambiguousTitle(song) ? artistQuery(song) : undefined;
     const keyword = artist ?? song.title;
-    const page = this.lookup(kuwoQuery(keyword), signal, !!artist);
+    const page = this.lookup(kuwoQuery(keyword), signal);
     const first = new AbortController();
     const detailSignal = AbortSignal.any([signal, first.signal]);
     const reply = this.lookup(kuwoQuery(keyword, 1), detailSignal).then(data => ({ data }), (error: unknown) => {
@@ -115,10 +119,13 @@ export class KuwoProvider {
     let matches: RecordingMatch[] = [];
     for (let pass = 0; pass < 2; pass++) {
       let data: unknown;
+      let missing = false;
       try { data = await page; }
       catch (error) {
-        // A narrow keyword with no data says nothing about a title search.
-        if (pass || !byArtist || !(error instanceof KuwoQueryMiss)) throw error;
+        // A single empty keyword permits the other, distinct search. Never
+        // retry a service error, repeat the keyword or reuse its first detail.
+        if (pass || !this.searchArtist || !(error instanceof KuwoQueryMiss)) throw error;
+        missing = true;
         data = [];
       }
       if (signal?.aborted) return;
@@ -140,11 +147,11 @@ export class KuwoProvider {
         if (url && !signal?.aborted) return { pendingAudio: url };
         return;
       }
-      if (pass || matches.length || !this.searchArtist || (!rows.length && !byArtist)) break;
+      if (pass || matches.length || !this.searchArtist || (!rows.length && !byArtist && !missing)) break;
       const other = byArtist ? song.title : artistQuery(song);
       if (!other) break;
       byArtist = !byArtist;
-      page = this.lookup(kuwoQuery(other), signal, byArtist);
+      page = this.lookup(kuwoQuery(other), signal);
     }
     if (!matches.length) report?.('no-match');
     let details = 0;
@@ -171,12 +178,12 @@ export class KuwoProvider {
     if (song.source === 'netease' && this.mappings.delete(song.id)) void this.save();
   }
 
-  private async lookup(url: URL, signal?: AbortSignal, secondary = false): Promise<unknown> {
+  private async lookup(url: URL, signal?: AbortSignal): Promise<unknown> {
     const legacy = () => kuwoQuery(url.searchParams.get('msg')!, Number(url.searchParams.get('n')) || undefined, true);
     const sentLegacy = this.legacyParams;
     let reply = await this.request(sentLegacy ? legacy() : url, signal);
     const unpack = () => {
-      if ((secondary || url.searchParams.has('n')) && reply.status === 200 && Number(record(reply.data)?.code) === -2) {
+      if (reply.status === 200 && Number(record(reply.data)?.code) === -2) {
         throw new KuwoQueryMiss('未找到对应曲目的可用详情。');
       }
       return oiData(reply.status, reply.data);
