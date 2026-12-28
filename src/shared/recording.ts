@@ -154,7 +154,7 @@ export function rankedRecordings(song: Song, rows: readonly unknown[]): Recordin
   return single && alternatives.size === 1 ? [single] : [];
 }
 
-export function verifyRecording(song: Song, detail: unknown, expected: RecordingMatch): boolean {
+export function verifyRecording(song: Song, detail: unknown, expected: Candidate): boolean {
   const row = objectRow(detail);
   if (!row || (row.id !== undefined && ((typeof row.id !== 'string' && typeof row.id !== 'number') ||
       'MUSIC_' + row.id !== expected.rid))) return false;
@@ -168,34 +168,64 @@ export function verifyRecording(song: Song, detail: unknown, expected: Recording
 // label nor a single found only on a filtered page proves identity. Such rows
 // can be sent to the desktop audio verifier, never to the normal URL path.
 export interface AudioCandidate {
-  match: RecordingMatch;
-  album: string;
+  match: Candidate;
+  credit: string;
+}
+
+function sameCredit(a: string, b: string): boolean {
+  if (a === b) return true;
+  // An alternate spelling in parentheses must leave the full original name.
+  const alias = /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]{2,40})\(([a-z]{3,40})\)$/u;
+  if (alias.exec(a)?.[1] === b || alias.exec(b)?.[1] === a) return true;
+  const names = a.split('/'), original = b.split('/');
+  return names.length > 1 && names.length === original.length && names.every(Boolean) &&
+    names.sort().join('/') === original.sort().join('/');
+}
+
+function conditionalTitle(name: string, target: string, sameAlbum: boolean): boolean {
+  const base = name.replace(/[-–—]《[^《》|]{1,80}》(日剧|韩剧|电视剧|电影|TV动画)(?:第\d+集(?:[-、]第\d+集){0,8})?(主题曲|片头曲|片尾曲|插曲)$/iu, '');
+  if (base.replace(/〜/gu, '~') === target.replace(/〜/gu, '~')) return true;
+  // Some Korean releases display the original title before its Latin name.
+  return sameAlbum && /^[\p{Script=Hangul}]{2,50}\([a-z0-9]{3,48}\)$/u.test(name) &&
+    name.slice(name.indexOf('(') + 1, -1) === target;
 }
 
 function audioRow(song: Song, input: unknown) {
   const row = objectRow(input);
-  if (!row || text(row.song) !== text(song.title) || artist(row.singer) !== artist(song.artist) ||
-      typeof row.album !== 'string' || hasEdition(song.title) || hasEdition(song.album) ||
+  if (!row || typeof row.album !== 'string' || (typeof row.time !== 'string' && typeof row.time !== 'number') ||
+      Math.abs(Number(row.time) * 1000 - song.durationMs) > 1000 || hasEdition(song.title) || hasEdition(song.album) ||
+      hasEdition(row.song) || hasEdition(row.singer) || hasEdition(song.artist) ||
       [row.explicit, row.EXPLICIT].some(flag => flag != null && flag !== false && flag !== 0 && flag !== '0' && flag !== 'false') ||
       row.preview || row.freeTrialInfo) return;
   const album = row.album.normalize('NFKC').trim();
   const base = album.replace(/\s+\(explicit\)$/iu, '');
-  const advisory = base !== album;
-  if (advisory && text(base) !== text(song.album)) return;
-  return { entry: { ...row, album: base }, album: text(album), advisory };
+  const sameAlbum = text(base) === text(song.album);
+  const name = text(row.song), singer = artist(row.singer);
+  if (!name || !singer || !text(base) || hasEdition(base) || (base !== album && !sameAlbum) ||
+      !conditionalTitle(name, text(song.title), sameAlbum) ||
+      !(sameAlbum ? sameCredit(singer, artist(song.artist)) : singer === artist(song.artist))) return;
+  return {
+    entry: { ...row, song: song.title, singer: song.artist, album: base },
+    credit: JSON.stringify([name, singer, text(album)]),
+  };
 }
 
 export function audioCandidate(song: Song, rows: readonly unknown[]): AudioCandidate | undefined {
-  const normalized = rows.map(row => audioRow(song, row));
-  const matches = rankedRecordings(song, normalized.map(row => row?.entry));
-  const [match] = matches;
-  if (!match || matches.some(other => other.rid !== match.rid)) return;
-  const row = normalized[match.index]!;
-  if (!row.advisory && match.basis !== 'single') return;
-  return { match, album: row.album };
+  // Keep this opt-in path more restrictive than ordinary ranking. No choice
+  // between two plausible recordings, even if one appears earlier in search.
+  let result: AudioCandidate | undefined;
+  for (const [index, raw] of rows.entries()) {
+    const row = audioRow(song, raw);
+    if (!row) continue;
+    const match = candidate(song, row.entry, index);
+    if (!match) continue;
+    if (result && (result.match.rid !== match.rid || result.credit !== row.credit)) return;
+    result ??= { match, credit: row.credit };
+  }
+  return result;
 }
 
 export function confirmAudioRow(song: Song, detail: unknown, candidate: AudioCandidate): boolean {
   const row = audioRow(song, detail);
-  return !!row && row.album === candidate.album && verifyRecording(song, row.entry, candidate.match);
+  return !!row && row.credit === candidate.credit && verifyRecording(song, row.entry, candidate.match);
 }

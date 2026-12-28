@@ -42,7 +42,7 @@ interface SearchOptions {
 // Choose which of the two existing queries goes first, without adding a third.
 function ambiguousTitle(song: Song): boolean {
   const title = song.title.trim();
-  return title.length <= 24 && /^[\p{Script=Latin}\d]+(?:[ '-][\p{Script=Latin}\d]+){0,2}$/u.test(title);
+  return title.length <= 24 && /^[\p{Script=Latin}\d]+(?:[ '-][\p{Script=Latin}\d]+){0,2}[!?]?$/u.test(title);
 }
 
 // A previously successful page can have a missing rank or an empty secondary
@@ -126,14 +126,15 @@ export class KuwoProvider {
       if (!Array.isArray(list)) return;
       const rows = list.slice(0, PAGE_SIZE);
       matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
-      const candidate = !matches.length && byArtist && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
+      const candidate = !matches.length && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
       if (first && !matches.slice(0, 2).some(match => match.index === 0) && candidate?.match.index !== 0) {
         first.cancel();
         first = undefined;
       }
       if (candidate) {
         const { rid, index } = candidate.match;
-        const mapping: Mapping = { id: song.id, rid, rank: index + 1, byArtist: true, savedAt: Date.now() };
+        const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
+        if (byArtist) mapping.byArtist = true;
         const url = await this.detail(song, mapping, signal, report, candidate, first);
         // Conditional hits are never cached, including on replay.
         if (url && !signal?.aborted) return { pendingAudio: url };

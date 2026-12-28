@@ -33,6 +33,34 @@ test('album-only advisory and filtered single are conditional candidates, never 
   assert.equal(audioCandidate({ ...song, isrc: 'CNABC2700001' }, [{ ...row, isrc: 'CNABC2700002' }]), undefined);
 });
 
+test('localized names and complete artist credits require the same detail credit and independent audio proof', () => {
+  for (const [target, labels] of [
+    [{ ...song, album: 'First' }, { album: 'Collection' }],
+    [{ ...song, album: 'Song' }, { song: 'Song-《剧名》日剧主题曲', album: 'アルバム' }],
+    [song, { song: '노래 제목 (Song)' }],
+    [song, { song: 'Song-《剧名》TV动画第1集-第12集、第22集片尾曲' }],
+    [{ ...song, artist: '歌手甲' }, { singer: '歌手甲 (Artist)' }],
+    [{ ...song, artist: '甲 / 乙 / 丙' }, { singer: '甲&丙&乙' }],
+  ]) {
+    const entry = { ...row, album: target.album, ...labels };
+    const candidate = audioCandidate(target, [entry]);
+    assert.ok(candidate, JSON.stringify(labels));
+    assert.equal(confirmAudioRow(target, { ...entry, id: 34 }, candidate), true);
+    for (const change of [{ id: 35 }, { singer: 'Unknown' }, { time: '202' }, { preview: true },
+      { explicit: true }, { album: 'Live' }, { song: 'Song (Remix)' }, { album: 'Another Collection' }]) {
+      assert.equal(confirmAudioRow(target, { ...entry, ...change }, candidate), false);
+    }
+    assert.equal(audioCandidate(target, [entry, { ...entry, rid: 'MUSIC_99' }]), undefined);
+  }
+  const group = { ...song, artist: '甲 / 乙 / 丙' };
+  for (const singer of ['甲', '甲&乙&乙', '乙&甲', '甲&乙&丙&丁']) {
+    assert.equal(audioCandidate(group, [{ ...row, singer }]), undefined);
+  }
+  for (const name of ['노래 (Song) (Live)', '노래 (Songs)', 'Song-《曲名》电影翻唱片尾曲', 'Song (Explicit)']) {
+    assert.equal(audioCandidate(song, [{ ...row, song: name }]), undefined);
+  }
+});
+
 test('a verified desktop stream is mandatory for conditional hits and no rank is persisted', async () => {
   let calls = 0, writes = 0;
   const create = verifyAudio => new BackupSources({
