@@ -185,7 +185,7 @@ function connectWindow(
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
   const commands: ReadonlySet<DesktopCommand> = new Set([
     'minimize', 'maximize', 'close', 'normal', 'classic', 'strip', 'cover', 'wide', 'lyrics',
-    'fullscreen', 'exit-fullscreen',
+    'fullscreen', 'exit-fullscreen', 'cover-move', 'cover-resize', 'cover-drag', 'cover-release',
   ]);
   let window: BrowserWindow | null = null;
   let desktop: DesktopWindows | null = null;

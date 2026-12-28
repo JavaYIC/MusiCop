@@ -530,9 +530,29 @@ try {
     .every(selector => getComputedStyle(document.querySelector(selector)).opacity === '0'));
   await page.mouse.move(25, 42);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.transport')).opacity === '1');
+  await page.mouse.move(120, 13);
+  await frame();
+  const coverWindow = await app.browserWindow(page);
+  assert.equal(await coverWindow.evaluate(win => win.isResizable()), true);
+  assert.deepEqual(await page.evaluate(() => {
+    const header = document.querySelector('.mini-header');
+    return [
+      getComputedStyle(header).webkitAppRegion,
+      document.elementFromPoint(innerWidth - 5, innerHeight - 5)?.id,
+      ...['.transport', '.volume-control', '#show-queue', '.timeline'].map(s => getComputedStyle(document.querySelector(s)).opacity),
+    ];
+  }), ['no-drag', 'mini-resize', '1', '1', '1', '1']);
+  await coverWindow.evaluate(win => win.setSize(396, 423));
+  await page.waitForFunction(() => innerWidth === 396 && innerHeight === 423);
   await page.locator('#show-now').click({ position: { x: 15, y: 15 } });
   await page.waitForFunction(() => innerWidth >= 820);
   assert.equal(await attr('html', 'data-presentation'), 'library');
+  await click('#window-mini');
+  await page.waitForFunction(() => innerWidth === 396 && innerHeight === 423);
+  await coverWindow.evaluate(win => win.setSize(301, 349));
+  await mini('cover');
+  await click('#mini-restore');
+  await page.waitForFunction(() => innerWidth >= 820);
   await click('#app-settings');
   await dialog.getByText('迷你播放器', { exact: true }).first().click();
   await dialog.getByText('经典', { exact: true }).click();

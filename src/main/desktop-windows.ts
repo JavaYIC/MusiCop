@@ -16,15 +16,18 @@ const presets = {
   wide: { width: 510, height: 266 },
 };
 const normalMinimum = { width: 820, height: 560 };
+const coverMinimum = { width: 240, height: 284 };
 const lyricsSize = { width: 560, height: 134 };
 const blankLyrics: DesktopLyricsState = { title: '', line: '', translation: '', offsetMs: 0, theme: 'dark', accent: '' };
 
 type MiniMode = keyof typeof presets;
 type Position = Pick<Rectangle, 'x' | 'y'>;
+type Size = Pick<Rectangle, 'width' | 'height'>;
 
 interface WindowPreferences {
   normal?: Rectangle;
   mini?: Position;
+  coverSize?: Size;
   lyrics?: Position;
 }
 
@@ -38,21 +41,29 @@ function position(value: unknown): Position | undefined {
   return { x, y };
 }
 
-function rectangle(value: unknown): Rectangle | undefined {
-  const origin = position(value);
-  if (!origin) return undefined;
-  const { width, height } = value as Partial<Rectangle>;
-  if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < normalMinimum.width || width > 10_000 ||
-      typeof height !== 'number' || !Number.isSafeInteger(height) || height < normalMinimum.height || height > 10_000) {
+function sizeOf(value: unknown, minimum: Size): Size | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { width, height } = value as Partial<Size>;
+  if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < minimum.width || width > 10_000 ||
+      typeof height !== 'number' || !Number.isSafeInteger(height) || height < minimum.height || height > 10_000) {
     return undefined;
   }
-  return { ...origin, width, height };
+  return { width, height };
+}
+
+function rectangle(value: unknown): Rectangle | undefined {
+  const origin = position(value);
+  const size = sizeOf(value, normalMinimum);
+  return origin && size ? { ...origin, ...size } : undefined;
 }
 
 function readPreferences(file: string): WindowPreferences {
   try {
     const data = JSON.parse(readFileSync(file, 'utf8')) as WindowPreferences | null;
-    return { normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics) };
+    return {
+      normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics),
+      coverSize: sizeOf(data?.coverSize, coverMinimum),
+    };
   } catch {
     return {};
   }
@@ -78,6 +89,7 @@ export class DesktopWindows {
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
   private miniTray?: Tray;
+  private coverDrag?: { resize: boolean; start: Position; bounds: Rectangle };
   private latest = blankLyrics;
   private writeTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -112,7 +124,23 @@ export class DesktopWindows {
 
   command(command: DesktopCommand): void {
     if (this.disposed || this.primary.isDestroyed()) return;
+    if (command !== 'cover-drag' && command !== 'cover-release') this.coverDrag = undefined;
     switch (command) {
+      case 'cover-move':
+      case 'cover-resize':
+        if (this.mode === 'cover' && this.primary.isVisible()) {
+          this.coverDrag = {
+            resize: command === 'cover-resize',
+            start: screen.getCursorScreenPoint(),
+            bounds: this.primary.getBounds(),
+          };
+        }
+        break;
+      case 'cover-drag':
+      case 'cover-release':
+        this.updateCoverDrag();
+        if (command === 'cover-release') this.coverDrag = undefined;
+        break;
       case 'minimize':
         this.primary.minimize();
         break;
@@ -223,6 +251,24 @@ export class DesktopWindows {
     }
   }
 
+  // Read coordinates in the main process, in the same units as the window.
+  // Anchoring every frame to the original rectangle avoids accumulating DPI rounding errors.
+  private updateCoverDrag(): void {
+    if (!this.coverDrag || this.mode !== 'cover' || !this.primary.isVisible()) return;
+    const { start, bounds, resize } = this.coverDrag;
+    const point = screen.getCursorScreenPoint();
+    const dx = point.x - start.x;
+    const dy = point.y - start.y;
+    if (resize) {
+      const area = screen.getDisplayMatching(bounds).workArea;
+      const width = Math.max(coverMinimum.width, Math.min(bounds.width + dx, area.x + area.width - bounds.x));
+      const height = Math.max(coverMinimum.height, Math.min(bounds.height + dy, area.y + area.height - bounds.y));
+      this.primary.setSize(width, height);
+    } else {
+      this.primary.setBounds(visibleBounds({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }));
+    }
+  }
+
   private showMini(mode: MiniMode): void {
     if (mode === this.mode) return;
     const win = this.primary;
@@ -237,7 +283,7 @@ export class DesktopWindows {
       if (this.resumeMaximized) win.unmaximize();
     }
     const { workArea } = screen.getDisplayMatching(win.getNormalBounds());
-    const size = presets[mode];
+    const size = mode === 'cover' ? this.preferences.coverSize ?? presets.cover : presets[mode];
     const origin = this.preferences.mini ?? {
       x: workArea.x + workArea.width - size.width - 24,
       y: workArea.y + 24,
@@ -246,10 +292,11 @@ export class DesktopWindows {
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
     const bounds = visibleBounds({ ...origin, ...size });
-    win.setMinimumSize(bounds.width, bounds.height);
+    const minimum = mode === 'cover' ? coverMinimum : bounds;
+    win.setMinimumSize(Math.min(bounds.width, minimum.width), Math.min(bounds.height, minimum.height));
     win.setBounds(bounds);
     win.setMaximizable(false);
-    win.setResizable(false);
+    if (mode !== 'cover') win.setResizable(false);
     win.setAlwaysOnTop(true);
     this.publishWindowState();
     this.scheduleSave();
@@ -349,7 +396,11 @@ export class DesktopWindows {
   private capture(): void {
     if (!this.primary.isDestroyed() && !this.primary.isFullScreen()) {
       if (this.mode) {
-        if (!this.primary.isMinimized()) this.preferences.mini = position(this.primary.getBounds());
+        if (!this.primary.isMinimized()) {
+          const bounds = this.primary.getBounds();
+          this.preferences.mini = position(bounds);
+          if (this.mode === 'cover') this.preferences.coverSize = sizeOf(bounds, coverMinimum);
+        }
       } else {
         this.preferences.normal = rectangle(this.primary.getNormalBounds()) ?? this.preferences.normal;
       }

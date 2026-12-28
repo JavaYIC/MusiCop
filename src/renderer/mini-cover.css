@@ -1,4 +1,5 @@
 /* Share the main audio element and controls. Only the cover tile gets shaded. */
+#mini-resize { display: none; }
 :root[data-window-mode="cover"]:not([data-platform="ios"]) {
   --mini-bg: var(--my-surface, #232626);
   --mini-text: #f6f7f7;
@@ -22,12 +23,38 @@
     box-shadow: inset 0 0 0 1px var(--mini-outline);
   }
   & .player .mini-header {
-    inset: 4px 9px auto;
-    height: 18px;
-    translate: 0 -5px;
+    inset: 0 0 auto;
+    height: 27px;
+    translate: none;
+    -webkit-app-region: no-drag;
+    touch-action: none;
+    cursor: grab;
     opacity: 0;
-    transition: translate 160ms ease, opacity 160ms ease;
+    transition: opacity 160ms ease;
   }
+  & .mini-header:active { cursor: grabbing; }
+  & .mini-header-actions { inset-inline-end: 9px; }
+  & #mini-resize {
+    display: block;
+    position: absolute;
+    inset: auto 0 0 auto;
+    z-index: 3;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+    touch-action: none;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  }
+  & #mini-resize::after {
+    content: "";
+    position: absolute;
+    inset: auto 4px 4px auto;
+    width: 9px;
+    height: 9px;
+    opacity: 0;
+    background: linear-gradient(135deg, transparent 40%, currentColor 40% 50%, transparent 50% 70%, currentColor 70% 80%, transparent 80%);
+  }
+  & .player:hover #mini-resize::after { opacity: .38; }
   & .mini-dots { column-gap: 3px; opacity: .65; }
   & .mini-header-actions .icon-button {
     --icon-size: 13px;
@@ -119,6 +146,8 @@
     background: rgb(255 255 255 / 18%);
   }
   & .volume-control { translate: -72px 0; }
+  & .volume-popover { height: clamp(74px, 50dvh - 67px, 105px); }
+  & input.volume-slider { height: calc(100% - 16px); }
   & .queue-button { translate: 72px 0; }
   & .player .timeline {
     align-self: end;

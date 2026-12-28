@@ -43,7 +43,8 @@ export interface Lyrics {
 }
 
 export type DesktopCommand = 'minimize' | 'maximize' | 'close' | 'normal' | 'classic' |
-  'strip' | 'cover' | 'wide' | 'lyrics' | 'fullscreen' | 'exit-fullscreen';
+  'strip' | 'cover' | 'wide' | 'lyrics' | 'fullscreen' | 'exit-fullscreen' |
+  'cover-move' | 'cover-resize' | 'cover-drag' | 'cover-release';
 export type DesktopOffsetChange = -100 | 100 | 'reset';
 export type Language = 'zh-CN' | 'en';
 

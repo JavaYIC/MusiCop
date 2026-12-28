@@ -907,6 +907,33 @@ get('close-now').addEventListener('click', () => {
 });
 get('window-mini').addEventListener('click', openMini);
 get('now-mini').addEventListener('click', openMini);
+// Native drag regions stop DOM hover events. Capture the pointer instead so
+// moving over the header keeps the same controls visible as moving over the art.
+function bindCoverDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize'): void {
+  let frame = 0;
+  handle.addEventListener('pointerdown', event => {
+    if (root.dataset.windowMode !== 'cover' || event.button !== 0 || !event.isPrimary ||
+        (event.target instanceof Element && event.target.closest('.mini-header-actions'))) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    fireWindow(command);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!handle.hasPointerCapture(event.pointerId) || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      fireWindow('cover-drag');
+    });
+  });
+  handle.addEventListener('lostpointercapture', event => {
+    if (event.target !== handle) return;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    fireWindow('cover-release');
+  });
+}
+bindCoverDrag(document.querySelector<HTMLElement>('.mini-header')!, 'cover-move');
+bindCoverDrag(get('mini-resize'), 'cover-resize');
 get('mini-layout').addEventListener('click', () => {
   const forms = ['strip', 'cover', 'wide'] as const;
   const miniVariant = forms[(forms.indexOf(appearances.value.miniVariant) + 1) % forms.length];
