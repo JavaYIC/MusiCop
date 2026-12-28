@@ -32,6 +32,10 @@ interface FirstDetail {
 }
 
 type Selection = URL | { pendingAudio: URL };
+type Choice = RecordingMatch | AudioCandidate;
+function recording(choice: Choice) {
+  return 'match' in choice ? choice.match : choice;
+}
 
 interface SearchOptions {
   canVerifyAudio?: boolean;
@@ -117,84 +121,78 @@ export class KuwoProvider {
   private async select(song: Song, page: Promise<unknown>, signal?: AbortSignal, report?: ReportIssue,
     warm?: Mapping, first?: FirstDetail): Promise<Selection | undefined> {
     let byArtist = !!first?.byArtist;
-    let matches: RecordingMatch[] = [];
-    let missingRankId: string | undefined;
+    let retry: Choice | undefined;
+    let details = 0;
     for (let pass = 0; pass < 2; pass++) {
       let data: unknown;
-      let missing = false;
+      let emptyKeyword = false;
       try { data = await page; }
       catch (error) {
-        // A single empty keyword permits the other, distinct search. Never
-        // retry a service error, repeat the keyword or reuse its first detail.
         if (pass || !this.searchArtist || !(error instanceof KuwoQueryMiss)) throw error;
-        missing = true;
+        emptyKeyword = true;
         data = [];
       }
       if (signal?.aborted) return;
       const list = Array.isArray(data) ? data : record(data)?.items;
       if (!Array.isArray(list)) return;
       const rows = list.slice(0, PAGE_SIZE);
-      matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
-      if (missingRankId) {
-        // The artist page already identified the recording. Spend only the
-        // remaining detail on that same ID, revalidated on the title page.
-        matches = matches.filter(match => match.rid === missingRankId).slice(0, 1);
-        if (!matches.length) {
-          report?.('no-audio');
-          return;
-        }
-        break;
-      }
-      if (!pass && byArtist && first && matches[0]?.index === 0) {
-        const reply = await first.reply;
-        if (signal?.aborted) return;
-        if ('error' in reply && reply.error instanceof KuwoQueryMiss) {
-          missingRankId = matches[0].rid;
-          first = undefined;
-          byArtist = false;
-          page = this.lookup(kuwoQuery(song.title), signal);
-          continue;
-        }
-      }
-      const candidate = !matches.length && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
-      if (first && !matches.slice(0, 2).some(match => match.index === 0) && candidate?.match.index !== 0) {
+      const choices = this.choices(song, rows, byArtist, retry);
+      if (first && !choices.slice(0, 2).some(choice => recording(choice).index === 0)) {
         first.cancel();
         first = undefined;
       }
-      if (candidate) {
-        const { rid, index } = candidate.match;
+      for (const choice of choices) {
+        const { rid, index } = recording(choice);
+        // A stale cached detail may move to a new rank, never repeat the old one.
+        if (warm && !!warm.byArtist === byArtist && warm.rank === index + 1 && warm.rid === rid) continue;
+        if (++details > 2) return;
         const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
         if (byArtist) mapping.byArtist = true;
-        const url = await this.detail(song, mapping, signal, report, candidate, first);
-        // Conditional hits are never cached, including on replay.
-        if (url && !signal?.aborted) return { pendingAudio: url };
-        return;
+        let url: URL | undefined;
+        try { url = await this.detail(song, mapping, signal, report, choice, first); }
+        catch (error) {
+          // A missing rank may be re-located on the other page, once. Access
+          // limits, service errors, previews and failed verification never retry.
+          if (pass || details !== 1 || warm || !this.searchArtist || !this.parallelFirst ||
+              !(error instanceof KuwoQueryMiss)) throw error;
+          retry = choice;
+          break;
+        }
+        if (signal?.aborted) return;
+        if (!url) continue;
+        // Neither a conditional hit nor a single can establish its uniqueness
+        // from a cached detail. Both require a fresh page on replay.
+        if ('match' in choice) return { pendingAudio: url };
+        if (choice.basis === 'single') return url;
+        this.remember(mapping);
+        await this.save();
+        return url;
       }
-      if (pass || matches.length || !this.searchArtist || (!rows.length && !byArtist && !missing)) break;
+      if (choices.length && (pass || !retry)) return;
+      if (signal?.aborted || pass || !this.searchArtist || (!rows.length && !byArtist && !emptyKeyword)) break;
       const other = byArtist ? song.title : artistQuery(song);
       if (!other) break;
+      first?.cancel();
+      first = undefined;
       byArtist = !byArtist;
       page = this.lookup(kuwoQuery(other), signal);
     }
-    if (!matches.length) report?.('no-match');
-    let details = 0;
-    for (const match of matches) {
-      const { rid, index } = match;
-      // Avoid duplicate probes after an expired URL or an unchanged stale rank.
-      if (warm && !!warm.byArtist === byArtist && warm.rank === index + 1 && warm.rid === rid) continue;
-      if (++details > 2) break;
-      const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
-      if (byArtist) mapping.byArtist = true;
-      const url = await this.detail(song, mapping, signal, report, match, first);
-      if (signal?.aborted) return undefined;
-      if (!url) continue;
-      // Single/album matches must prove uniqueness on a fresh page each time.
-      if (match.basis === 'single') return url;
-      this.remember(mapping);
-      await this.save();
-      return url;
+    report?.(retry ? 'no-audio' : 'no-match');
+  }
+
+  private choices(song: Song, rows: unknown[], byArtist: boolean, retry?: Choice): Choice[] {
+    const matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
+    const conditional = !matches.length && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
+    if (!retry) return conditional ? [conditional] : matches;
+
+    // A second keyword can change the ordering, never the recording. Both
+    // pages must independently agree on ID, credit, album and recording code.
+    if ('match' in retry) {
+      return conditional && conditional.match.isrc === retry.match.isrc &&
+        confirmAudioRow(song, rows[conditional.match.index], retry) ? [conditional] : [];
     }
-    return undefined;
+    return matches.filter(match => match.isrc === retry.isrc &&
+      verifyRecording(song, rows[match.index], retry)).slice(0, 1);
   }
 
   invalidate(song: Song): void {
@@ -223,7 +221,7 @@ export class KuwoProvider {
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
-    match?: RecordingMatch | AudioCandidate, first?: FirstDetail): Promise<URL | undefined> {
+    match?: Choice, first?: FirstDetail): Promise<URL | undefined> {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;

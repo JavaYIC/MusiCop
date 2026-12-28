@@ -82,6 +82,58 @@ test('a missing artist detail may be found only by the same revalidated ID on th
   }
 });
 
+test('a missing lower rank can move from a title page to its artist page without changing ID or ISRC', async () => {
+  const track = { ...song, title: '三葉のテーマ' };
+  const hit = { ...row, song: track.title, isrc: 'JPABC2600001' };
+  for (const mode of ['same', 'isrc', 'absent', 'limited', 'missing-again', 'cancelled']) {
+    const stop = new AbortController();
+    const calls = [];
+    const provider = new KuwoProvider(async url => {
+      const n = rank(url), filtered = url.searchParams.get('msg') !== track.title;
+      calls.push([filtered, n]);
+      if (!filtered) {
+        if (!n) return ok([null, hit]);
+        if (n === 2 && mode === 'cancelled') stop.abort();
+        return { status: n === 2 && mode === 'limited' ? 429 : 200, data: { code: -2 } };
+      }
+      if (!n) return ok(mode === 'absent' ? [{ ...hit, rid: 'MUSIC_111' }] :
+        [{ ...hit, isrc: mode === 'isrc' ? 'JPABC2600002' : hit.isrc }]);
+      return mode === 'missing-again' ? { status: 200, data: { code: -2 } } : ok({ ...hit, id: 456, url: detail.url });
+    }, undefined, true, true, { preferArtist: true });
+    const response = provider.resolve(track, stop.signal);
+    if (mode === 'limited') await assert.rejects(response, { status: 429 });
+    else if (mode === 'missing-again') await assert.rejects(response, { status: 503 });
+    else assert.equal((await response)?.href, mode === 'same' ? detail.url : undefined);
+    const expected = [[false, 0], [false, 1], [false, 2]];
+    if (!['limited', 'cancelled'].includes(mode)) expected.push([true, 0]);
+    if (mode === 'same' || mode === 'missing-again') expected.push([true, 1]);
+    assert.deepEqual(calls, expected, mode);
+  }
+});
+
+test('a conditional rank retry still requires a unique identical credit and independent audio proof', async () => {
+  const track = { ...song, title: 'Song' };
+  const album = track.album + ' (Explicit)';
+  const hit = { ...row, album, song: track.title };
+  for (const mode of ['same', 'different', 'duplicate', 'changed-credit', 'preview']) {
+    const calls = [];
+    const catalog = new KuwoProvider(async url => {
+      const n = rank(url), filtered = url.searchParams.get('msg') !== track.title;
+      calls.push([filtered, n]);
+      if (filtered) return n ? { status: 200, data: { code: -2 } } : ok([hit]);
+      if (n) return ok({ ...hit, id: 456, url: detail.url, preview: mode === 'preview' });
+      if (mode === 'different') return ok([{ ...hit, rid: 'MUSIC_99' }]);
+      if (mode === 'duplicate') return ok([hit, { ...hit, rid: 'MUSIC_99' }]);
+      if (mode === 'changed-credit') return ok([{ ...hit, album: track.album }]);
+      return ok([null, hit]);
+    }, undefined, true, true, { preferArtist: true, canVerifyAudio: true });
+    const selection = await catalog.resolve(track);
+    if (mode === 'same') assert.equal(selection.pendingAudio.href, detail.url);
+    else assert.equal(selection, undefined);
+    assert.equal(calls.length, mode === 'same' || mode === 'preview' ? 4 : 3);
+  }
+});
+
 test('a missing keyword or detail affects one song but an outage still pauses the service', async () => {
   for (const mode of ['rank', 'secondary', 'first', 'http', 'upstream', 'limit']) {
     let pages = 0;
