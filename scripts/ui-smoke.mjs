@@ -518,10 +518,25 @@ try {
 
   const mini = async variant => {
     assert.equal(await attr('html', 'data-window-mode'), variant);
-    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 414, cover: 330, wide: 510 }[variant]);
+    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 414, cover: 301, wide: 510 }[variant]);
     await page.hover('.player');
     await inspect(variant);
   };
+  await click('#window-mini');
+  await mini('cover');
+  assert.deepEqual(await page.locator('#show-now').evaluate(el => [el.offsetWidth, el.offsetHeight]), [281, 265]);
+  await page.mouse.move(-10, -10);
+  await page.waitForFunction(() => ['.mini-header', '.transport', '.timeline']
+    .every(selector => getComputedStyle(document.querySelector(selector)).opacity === '0'));
+  await page.mouse.move(25, 42);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.transport')).opacity === '1');
+  await page.locator('#show-now').click({ position: { x: 15, y: 15 } });
+  await page.waitForFunction(() => innerWidth >= 820);
+  assert.equal(await attr('html', 'data-presentation'), 'library');
+  await click('#app-settings');
+  await dialog.getByText('迷你播放器', { exact: true }).first().click();
+  await dialog.getByText('经典', { exact: true }).click();
+  await key('Escape');
   await click('#window-mini');
   await mini('classic');
   await click('#mini-restore');

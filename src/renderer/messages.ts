@@ -103,6 +103,7 @@ export const messages = {
   'ui.switchMiniLayout': ['切换迷你布局', 'Switch mini player layout'],
   'ui.restoreWindow': ['恢复窗口', 'Restore window'],
   'ui.closeMini': ['关闭迷你窗口', 'Close mini player'],
+  'ui.hideMini': ['隐藏迷你播放器，继续播放', 'Hide mini player and keep playing'],
   'ui.openNow': ['打开播放页', 'Open Now Playing'],
   'ui.favoriteTrack': ['收藏歌曲', 'Favorite track'],
   'ui.addToPlaylist': ['添加到歌单', 'Add to playlist'],

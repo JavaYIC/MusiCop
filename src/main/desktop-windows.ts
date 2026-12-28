@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
+import { BrowserWindow, ipcMain, Menu, screen, Tray, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ const closeChannel = 'desktop-lyrics:close';
 const presets = {
   classic: { width: 276, height: 276 },
   strip: { width: 414, height: 94 },
-  cover: { width: 330, height: 396 },
+  cover: { width: 301, height: 349 },
   wide: { width: 510, height: 266 },
 };
 const normalMinimum = { width: 820, height: 560 };
@@ -77,6 +77,7 @@ export class DesktopWindows {
   private pendingMini?: MiniMode;
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
+  private miniTray?: Tray;
   private latest = blankLyrics;
   private writeTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -121,7 +122,8 @@ export class DesktopWindows {
         else this.primary.maximize();
         break;
       case 'close':
-        this.primary.close();
+        if (this.mode === 'cover') this.hideCover();
+        else this.primary.close();
         break;
       case 'normal':
         this.pendingMini = undefined;
@@ -161,6 +163,7 @@ export class DesktopWindows {
     if (this.disposed) return;
     this.save();
     this.disposed = true;
+    this.clearTray();
     this.primary.removeListener('move', this.scheduleSave);
     this.primary.removeListener('resize', this.scheduleSave);
     this.primary.removeListener('close', this.save);
@@ -183,6 +186,42 @@ export class DesktopWindows {
       } else this.publishWindowState();
     });
   };
+
+  private readonly clearTray = (): void => {
+    this.primary.removeListener('show', this.clearTray);
+    this.miniTray?.destroy();
+    this.miniTray = undefined;
+  };
+
+  private hideCover(): void {
+    const win = this.primary;
+    if (this.miniTray) return;
+    if (process.platform !== 'win32') return win.minimize();
+    const show = () => {
+      if (win.isDestroyed()) return;
+      win.show();
+      win.focus();
+    };
+    try {
+      const en = this.latest.language === 'en';
+      const tray = new Tray(path.join(__dirname, '..', 'media', 'musicop.ico'));
+      this.miniTray = tray;
+      tray.setToolTip('MusiCop');
+      tray.on('click', show);
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: en ? 'Show mini player' : '显示迷你播放器', click: show },
+        { label: en ? 'Restore main window' : '恢复主窗口', click: () => { show(); this.command('normal'); } },
+        { type: 'separator' },
+        { label: en ? 'Quit' : '退出', click: () => { show(); win.close(); } },
+      ]));
+      win.once('show', this.clearTray);
+      win.hide();
+    } catch {
+      // Keep a taskbar entry if the notification area is unavailable.
+      this.clearTray();
+      win.minimize();
+    }
+  }
 
   private showMini(mode: MiniMode): void {
     if (mode === this.mode) return;

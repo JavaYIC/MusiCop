@@ -203,6 +203,7 @@ function connectWindow(
   const reveal = () => {
     if (window) {
       if (window.isMinimized()) window.restore();
+      if (!window.isVisible()) window.show();
       window.focus();
       return;
     }

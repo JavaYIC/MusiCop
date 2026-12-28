@@ -897,7 +897,10 @@ get('main-favorite').addEventListener('click', () => { if (player.current) libra
 get('main-add-playlist').addEventListener('click', () => {
   if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
 });
-get('show-now').addEventListener('click', () => toggleNow(true));
+get('show-now').addEventListener('click', () => {
+  if (root.dataset.windowMode === 'cover') restoreMini();
+  else toggleNow(true);
+});
 get('close-now').addEventListener('click', () => {
   toggleNow(false);
   get('show-now').focus({ preventScroll: true });
@@ -910,10 +913,11 @@ get('mini-layout').addEventListener('click', () => {
   appearances.update({ miniStyle: 'adaptive', miniVariant });
   fireWindow(miniVariant);
 });
-get('mini-restore').addEventListener('click', () => {
+function restoreMini(): void {
   fireWindow('normal');
   if (root.dataset.presentation === 'now') requestAnimationFrame(() => player.centerLyrics());
-});
+}
+get('mini-restore').addEventListener('click', restoreMini);
 get('mini-close').addEventListener('click', () => fireWindow('close'));
 get('window-minimize').addEventListener('click', () => fireWindow('minimize'));
 get('window-maximize').addEventListener('click', () => fireWindow('maximize'));
@@ -961,7 +965,8 @@ document.addEventListener('keydown', event => {
     searchInput.select();
   }
   if (event.key === 'Escape' && !modal) {
-    if (searchHistory.open) searchHistory.close();
+    if (root.dataset.windowMode === 'cover') restoreMini();
+    else if (searchHistory.open) searchHistory.close();
     else if (root.dataset.presentation === 'now' && !nowPage.escape()) get('close-now').click();
   }
   const interactive = event.target instanceof HTMLElement &&
@@ -985,6 +990,10 @@ api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) =>
   lyricsVisible = visible;
   publishTimeline();
   root.dataset.windowMode = mode;
+  for (const attribute of ['aria-label', 'title'] as const) {
+    localizeAttribute(get('show-now'), attribute, mode === 'cover' ? 'ui.restoreWindow' : 'ui.openNow');
+    localizeAttribute(get('mini-close'), attribute, mode === 'cover' ? 'ui.hideMini' : 'ui.closeMini');
+  }
   root.dataset.stageFullscreen = String(!!fullscreen);
   nowPage.setPage(mode === 'normal' && root.dataset.presentation === 'now');
   root.dataset.maximized = String(maximized);

@@ -22,7 +22,7 @@ const initialAppearance: UiAppearance = {
   lyricShadow: false,
   inlineLyrics: true,
   desktopOffsetMs: 0,
-  miniStyle: 'classic',
+  miniStyle: 'adaptive',
   miniVariant: 'cover',
   hiddenNav: [],
 };

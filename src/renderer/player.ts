@@ -446,7 +446,9 @@ export class Player {
       get('now-album').textContent = song.album;
     }
     playerTitle.textContent = song.title;
+    playerTitle.title = song.title;
     get('player-artist').textContent = song.artist;
+    get('player-artist').title = song.artist;
     setImage(get<HTMLImageElement>('now-cover'), coverFor(song));
     setImage(get<HTMLImageElement>('player-cover'), coverFor(song));
     this.syncTime();
