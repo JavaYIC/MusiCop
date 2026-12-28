@@ -13,6 +13,79 @@ const parallel = (request, cache, artist = false) => new KuwoProvider(request, c
 // Scheduler coverage for desktop resolution after higher-priority providers fail.
 const { BackupSources: DesktopBackups } = require('../.test-build/shared/backup-sources.js');
 
+test('a missing detail or second page does not cool down the working catalogue for another track', async () => {
+  for (const mode of ['rank', 'secondary', 'first', 'http', 'limit']) {
+    let pages = 0;
+    const chain = new DesktopBackups({
+      parallelCatalog: true, parallelFirst: true, fish: async () => undefined,
+      inspect: async () => 'ok',
+      async request(url) {
+        if (url.hostname !== 'oiapi.net') return { status: 200, data: {} };
+        const primary = url.searchParams.get('msg') === song.title;
+        if (!rank(url) && primary) pages++;
+        if (pages > 2) return ok(rank(url) ? detail : [row]);
+        if (mode === 'http') return { status: 503, data: { code: -2 } };
+        if (mode === 'limit') return { status: 429 };
+        if (mode === 'rank' && !rank(url)) return ok([row]);
+        if (mode === 'secondary' && primary) return ok([null]);
+        return { status: 200, data: { code: -2 } };
+      },
+    });
+    const results = [];
+    for (const id of ['1', '2', '3']) results.push(await chain.resolve({ ...song, id }));
+    const usable = mode === 'rank' || mode === 'secondary';
+    assert.equal(results[2]?.media.backupSource, usable ? 'kuwo' : undefined, mode);
+    assert.equal(pages, usable ? 3 : mode === 'limit' ? 1 : 2);
+  }
+});
+
+test('cold catalogues start together, a fast winner saves a request, a miss immediately frees its slot', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [], signals = [];
+  let miss = false;
+  const chain = new DesktopBackups({
+    parallelCatalog: true, parallelFirst: true,
+    lx: { available: () => true, resolve: (_, signal) => {
+      calls.push('lx');
+      signals.push(signal);
+      return new Promise(() => {});
+    } },
+    async fish() { calls.push('fish'); },
+    async request(url) {
+      if (url.hostname === 'search.kuwo.cn') {
+        calls.push('direct');
+        return new Promise(() => {});
+      }
+      if (url.hostname !== 'oiapi.net') {
+        calls.push('gd');
+        return new Promise(() => {});
+      }
+      calls.push(rank(url) ? 'detail' : 'page');
+      if (miss && rank(url)) return { status: 200, data: { code: -2 } };
+      return ok(rank(url) ? detail : [row]);
+    },
+  });
+  assert.equal((await chain.resolve(song)).media.backupSource, 'kuwo');
+  assert.deepEqual(calls.splice(0), ['lx', 'direct', 'page', 'detail']);
+  assert.ok(signals[0].aborted);
+  assert.equal((await chain.resolve({ ...song, id: '2' })).media.backupSource, 'kuwo');
+  assert.deepEqual(calls.splice(0), ['lx', 'page', 'detail']);
+  miss = true;
+  const controller = new AbortController();
+  const task = chain.resolve({ ...song, id: '3' }, [], controller.signal);
+  await tick();
+  assert.deepEqual(calls, ['lx', 'page', 'detail', 'direct']);
+  t.mock.timers.tick(599);
+  assert.equal(calls.length, 4);
+  t.mock.timers.tick(1);
+  assert.equal(calls.at(-1), 'gd');
+  controller.abort();
+  assert.equal(await task, undefined);
+  assert.ok(signals[2].aborted);
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 5);
+});
+
 test('when OIAPI is first, direct lookup can race without changing the 900 ms timer', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];

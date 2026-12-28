@@ -4,7 +4,7 @@ import type { FishReply } from './fish.js';
 import { resolveGdTrack } from './gd.js';
 import { resolveKuwoDirect } from './kuwo-direct.js';
 import { SourceCircuit } from './source-circuit.js';
-import { KuwoProvider } from './kuwo.js';
+import { KuwoProvider, KuwoQueryMiss } from './kuwo.js';
 
 const names = { fish: 'Fish', kuwo: '酷我音乐', gd: 'GD 音乐台', kuwoDirect: '酷我直连' };
 const cooldownMs = 10 * 60_000;
@@ -51,6 +51,7 @@ export class BackupSources {
   private readonly demoted = new Map<BackupSource, number>();
   private readonly circuit: SourceCircuit<BackupSource>;
   private readonly samples = new Map<BackupSource, Sample[]>();
+  private fastCatalogUntil = 0;
   private readonly pending = new Map<string, Promise<Attempt | undefined>>();
   private readonly continuations = new Map<string, Continuation>();
   private session = 0;
@@ -64,6 +65,7 @@ export class BackupSources {
 
   resetSession(): void {
     this.session++;
+    this.fastCatalogUntil = 0;
     this.continuations.clear();
   }
 
@@ -187,7 +189,10 @@ export class BackupSources {
     if (failed) {
       this.observe(failed, song.id, 0, true);
       this.miss(failed, song.id, this.mediaFailures);
-      if (failed === 'kuwo') this.kuwo.invalidate(song);
+      if (failed === 'kuwo') {
+        this.fastCatalogUntil = 0;
+        this.kuwo.invalidate(song);
+      }
     }
     const time = this.now();
     const cooling = (source: BackupSource) => Number((this.demoted.get(source) ?? 0) > time);
@@ -215,7 +220,9 @@ export class BackupSources {
       };
       const cancel = () => finish();
       signal?.addEventListener('abort', cancel, { once: true });
+      const parallelPair = this.options.parallelCatalog && this.options.parallelFirst;
       const launch = (companion?: 'kuwo' | 'kuwoDirect') => {
+        if (companion && (!order.includes(companion) || cooling(companion))) return;
         if (!companion) clearTimeout(timer);
         const source = companion ? order.splice(order.indexOf(companion), 1)[0] : order.shift();
         if (!source) {
@@ -236,6 +243,11 @@ export class BackupSources {
           complete();
           return result;
         }, (error: unknown) => {
+          if (source === 'kuwo' && error instanceof KuwoQueryMiss) {
+            diagnostics?.report(source)('no-audio');
+            complete();
+            return undefined;
+          }
           const status = error instanceof Error && 'status' in error ? Number(error.status) : 0;
           diagnostics?.report(source)(sourceError(error));
           complete(status);
@@ -248,6 +260,12 @@ export class BackupSources {
             diagnostics?.fallback(source, 'no-audio');
             misses.push({ source, elapsed: now - started, error: result === 'error' });
             tried.push(source);
+            if (source === 'kuwo' && parallelPair) {
+              this.fastCatalogUntil = 0;
+              // Replace the failed companion immediately, without advancing
+              // or restarting the independent LX/GD/Fish timer.
+              if (latest !== source) launch('kuwoDirect');
+            }
             if (latest === source || !active.size) launch();
             return;
           }
@@ -257,6 +275,10 @@ export class BackupSources {
             if (now - start >= headStartMs[other]) this.observe(other, song.id, now - start);
           }
           if (this.demoted.delete(source)) this.samples.delete(source);
+          if (source === 'kuwo' || source === 'kuwoDirect') {
+            this.fastCatalogUntil = source === 'kuwo' && now - started < headStartMs.kuwoDirect
+              ? now + cooldownMs : 0;
+          }
           this.observe(source, song.id, now - started);
           this.misses.delete(source);
           // Only confirmed misses and the winner are consumed. A cancelled
@@ -274,11 +296,13 @@ export class BackupSources {
         });
       };
       launch();
-      // Keep one companion even when recent successes moved the catalogue
-      // into first place. Neither companion advances the regular chain's timer.
-      const companion = latest === 'kuwo' ? 'kuwoDirect' : 'kuwo';
-      if (this.options.parallelCatalog && !controller.signal.aborted && order.includes(companion) &&
-          !cooling(companion)) launch(companion);
+      // On a cold desktop session both catalogues can start alongside LX.
+      // Suppress the extra request after a fast OIAPI win. A circuit breaker
+      // or a miss frees its slot immediately. Only the main chain owns a timer.
+      if (this.options.parallelCatalog && !controller.signal.aborted) {
+        launch(latest === 'kuwo' ? 'kuwoDirect' : 'kuwo');
+        if (parallelPair && (time >= this.fastCatalogUntil || !active.has('kuwo'))) launch('kuwoDirect');
+      }
     });
   }
 }

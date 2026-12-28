@@ -32,6 +32,13 @@ interface FirstDetail {
 
 type Selection = URL | { pendingMp3: URL };
 
+// A previously successful page can have a missing rank or an empty secondary
+// search. Keep the legacy error status for standalone callers, but let the
+// scheduler distinguish it from a service outage. Never retry the same rank.
+export class KuwoQueryMiss extends Error {
+  readonly status = 503;
+}
+
 export class KuwoProvider {
   private readonly mappings = new Map<string, Mapping>();
   private loaded?: Promise<void>;
@@ -98,7 +105,7 @@ export class KuwoProvider {
     }
     const keyword = this.searchArtist && !matches.length && rows.length ? artistQuery(song) : undefined;
     if (keyword) {
-      const extra = await this.lookup(kuwoQuery(keyword), signal);
+      const extra = await this.lookup(kuwoQuery(keyword), signal, true);
       if (signal?.aborted) return;
       const candidates = Array.isArray(extra) ? extra : record(extra)?.items;
       // A narrower page cannot establish that a cross-album single is unique.
@@ -143,19 +150,25 @@ export class KuwoProvider {
     if (song.source === 'netease' && this.mappings.delete(song.id)) void this.save();
   }
 
-  private async lookup(url: URL, signal?: AbortSignal): Promise<unknown> {
+  private async lookup(url: URL, signal?: AbortSignal, secondary = false): Promise<unknown> {
     const legacy = () => kuwoQuery(url.searchParams.get('msg')!, Number(url.searchParams.get('n')) || undefined, true);
     const sentLegacy = this.legacyParams;
     let reply = await this.request(sentLegacy ? legacy() : url, signal);
+    const unpack = () => {
+      if ((secondary || url.searchParams.has('n')) && reply.status === 200 && Number(record(reply.data)?.code) === -2) {
+        throw new KuwoQueryMiss('未找到对应曲目的可用详情。');
+      }
+      return oiData(reply.status, reply.data);
+    };
     // Only negotiate an older query format for a rejected parameter, never for a service outage.
     if (!sentLegacy && !signal?.aborted && (reply.status === 400 || reply.status === 422 ||
         (reply.status === 200 && Number(record(reply.data)?.code) === -10001))) {
       reply = await this.request(legacy(), signal);
-      const data = oiData(reply.status, reply.data);
+      const data = unpack();
       if (data != null) this.legacyParams = true;
       return data;
     }
-    return oiData(reply.status, reply.data);
+    return unpack();
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
