@@ -380,13 +380,16 @@ test('Kuwo or Fish transport errors do not prevent GD and the final miss stays b
 });
 
 test('proxy compatibility is limited to exact built-in requests', () => {
-  for (const u of [gdQuery('1'), kuwoQuery('A & B'), kuwoQuery('C', 20)]) {
+  for (const u of [gdQuery('1'), kuwoQuery('A & B'), kuwoQuery('C', 20), kuwoQuery('C', 1, false, 2),
+    kuwoQuery('C', 1, true, 2)]) {
     assert.equal(isBuiltInProxyAddress('198.18.0.2', u), true);
     assert.equal(isBuiltInProxyAddress('127.0.0.1', u), false);
     u.searchParams.append('id', '1');
     assert.equal(isBuiltInProxyAddress('198.18.0.2', u), false);
   }
   for (const u of [gdQuery('other'), kuwoQuery(''), kuwoQuery('c', -1), kuwoQuery('a', 21),
+    new URL(kuwoQuery('a', 1).href.replace('br=3', 'br=1')), new URL(kuwoQuery('a').href + '&br=2'),
+    new URL(kuwoQuery('a', 1).href + '&br=2'),
     new URL('https://oiapi.net/api/Other?msg=A&page=1&num=20'), new URL('https://kw-er.kuwo.cn/example.ogg')]) {
     assert.equal(isBuiltInProxyAddress('198.19.0.2', u), false);
   }

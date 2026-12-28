@@ -59,7 +59,8 @@ function isBackupQuery(url: URL): boolean {
     const rank = url.searchParams.get('n');
     if (!title?.trim() || title.length > 200 || /[\x00-\x1f\x7f]/.test(title) ||
         (rank !== null && !/^(?:[1-9]|1\d|20)$/.test(rank))) return false;
-    return url.href === kuwoQuery(title, rank === null ? undefined : Number(rank), url.searchParams.has('num')).href;
+    const quality = url.searchParams.get('br') === '2' ? 2 : 3;
+    return url.href === kuwoQuery(title, rank === null ? undefined : Number(rank), url.searchParams.has('num'), quality).href;
   }
   if (FISH_ENDPOINTS.some((endpoint) => endpoint === url.origin + url.pathname)) {
     const params = url.searchParams;

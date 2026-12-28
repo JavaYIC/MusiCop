@@ -152,6 +152,7 @@ test('one gone link permits only a different URL for the identical revalidated r
       async request(url) {
         if (url.hostname !== 'oiapi.net') return { status: 200, data: {} };
         const other = url.searchParams.get('msg') === song.title;
+        if (rank(url)) assert.equal(url.searchParams.get('br'), other || (mode === 'conditional' && calls.length === 2) ? '3' : '2');
         calls.push([other, rank(url)]);
         if (!other) return ok(rank(url) ? { ...detail, ...hit } : [hit]);
         if (!rank(url)) return ok(mode === 'changed-id' ? [{ ...hit, rid: 'MUSIC_1234' }] :
@@ -165,7 +166,7 @@ test('one gone link permits only a different URL for the identical revalidated r
     assert.equal(result?.url, success ? 'app://player/ok' : undefined, mode);
     assert.deepEqual(checks, success || mode === 'gone-again' ? ['/a.mp3', '/fresh.mp3'] : ['/a.mp3']);
     const retry = !['blocked', 'short-media', 'invalid-media', 'rate-limit', 'cancel'].includes(mode);
-    assert.equal(calls.length, mode === 'rank' ? 5 : retry ? 4 : 2);
+    assert.equal(calls.length, mode === 'rank' || mode === 'conditional' ? 5 : retry ? 4 : 2);
   }
 });
 

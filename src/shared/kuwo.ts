@@ -41,6 +41,7 @@ function recording(choice: Choice) {
 interface SearchOptions {
   canVerifyAudio?: boolean;
   preferArtist?: boolean;
+  quality?: 2 | 3;
 }
 
 // Short titles frequently have unrelated namesakes on the first page.
@@ -114,7 +115,8 @@ export class KuwoProvider {
     const page = this.lookup(kuwoQuery(keyword), signal);
     const first = new AbortController();
     const detailSignal = AbortSignal.any([signal, first.signal]);
-    const reply = this.lookup(kuwoQuery(keyword, 1), detailSignal).then(data => ({ data }), (error: unknown) => {
+    const query = kuwoQuery(keyword, 1, false, prior ? 3 : this.options.quality);
+    const reply = this.lookup(query, detailSignal).then(data => ({ data }), (error: unknown) => {
       // A service block applies even if the guess was wrong. A missing or
       // broken detail (including code -2) only matters if its rank is chosen.
       const status = error instanceof Error && 'status' in error ? Number(error.status) : 0;
@@ -160,9 +162,20 @@ export class KuwoProvider {
         if (++details > 2) return;
         const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
         if (byArtist) mapping.byArtist = true;
+        // The advisory is on the album, not the song. Retain the standard
+        // encoding for its independent byte/sample proof. A different encode
+        // can have different encoder padding even for the same recording.
+        const advisory = 'match' in choice && choice.albumAdvisory;
+        const quality = retry || advisory ? 3 : this.options.quality;
+        if (!retry && advisory && this.options.quality === 2 && first) {
+          first.cancel();
+          first = undefined;
+        }
         let url: URL | undefined;
-        try { url = await this.detail(song, mapping, signal, report, choice, first, !pass && !warm && details === 1); }
-        catch (error) {
+        try {
+          url = await this.detail(song, mapping, signal, report, choice, first,
+            !pass && !warm && details === 1, quality);
+        } catch (error) {
           // A missing rank may be re-located on the other page, once. Access
           // limits, service errors, previews and failed verification never retry.
           if (pass || details !== 1 || warm || !this.searchArtist || !this.parallelFirst ||
@@ -213,7 +226,8 @@ export class KuwoProvider {
   }
 
   private async lookup(url: URL, signal?: AbortSignal): Promise<unknown> {
-    const legacy = () => kuwoQuery(url.searchParams.get('msg')!, Number(url.searchParams.get('n')) || undefined, true);
+    const legacy = () => kuwoQuery(url.searchParams.get('msg')!, Number(url.searchParams.get('n')) || undefined,
+      true, url.searchParams.get('br') === '2' ? 2 : 3);
     const sentLegacy = this.legacyParams;
     let reply = await this.request(sentLegacy ? legacy() : url, signal);
     const unpack = () => {
@@ -234,7 +248,7 @@ export class KuwoProvider {
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
-    match?: Choice, first?: FirstDetail, allowRefresh = !match): Promise<URL | undefined> {
+    match?: Choice, first?: FirstDetail, allowRefresh = !match, quality = this.options.quality): Promise<URL | undefined> {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;
@@ -243,7 +257,7 @@ export class KuwoProvider {
       if ('error' in reply) throw reply.error;
       data = reply.data;
     } else {
-      data = await this.lookup(kuwoQuery(keyword, mapping.rank), signal);
+      data = await this.lookup(kuwoQuery(keyword, mapping.rank, false, quality), signal);
     }
     const row = record(data);
     if (!row || signal?.aborted) return;

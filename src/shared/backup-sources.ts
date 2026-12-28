@@ -62,6 +62,9 @@ export class BackupSources {
     this.circuit = new SourceCircuit(now);
     this.kuwo = new KuwoProvider(options.request, options.cache, options.parallelCatalog, options.parallelFirst, {
       canVerifyAudio: !!options.verifyAudio, preferArtist: options.parallelFirst,
+      // The verified desktop reader can handle the high-quality renditions.
+      // Stay on the standard tier for legacy/mobile readers and for recovery.
+      quality: options.parallelFirst && options.verifyAudio ? 2 : 3,
     });
   }
 

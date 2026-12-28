@@ -25,12 +25,12 @@ export function kuwoMediaUrl(input: unknown): URL | undefined {
   } catch { return; }
 }
 
-export function oiQuery(keyword: string, rank?: number, legacy = false): URL {
+export function oiQuery(keyword: string, rank?: number, legacy = false, quality: 2 | 3 = 3): URL {
   const url = new URL('https://oiapi.net/api/Kuwo');
   url.searchParams.set('msg', keyword);
   if (rank !== undefined) {
     url.searchParams.set('n', String(rank));
-    url.searchParams.set('br', '3');
+    url.searchParams.set('br', String(quality));
   }
   url.searchParams.set('page', '1');
   url.searchParams.set(legacy ? 'num' : 'limit', String(KUWO_PAGE_SIZE));

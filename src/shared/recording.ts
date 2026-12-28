@@ -170,6 +170,7 @@ export function verifyRecording(song: Song, detail: unknown, expected: Candidate
 export interface AudioCandidate {
   match: Candidate;
   credit: string;
+  albumAdvisory: boolean;
 }
 
 function equivalentCredit(a: string, b: string, sameAlbum: boolean): boolean {
@@ -233,6 +234,7 @@ function audioRow(song: Song, input: unknown) {
   return {
     entry: { ...row, song: song.title, singer: song.artist, album: base },
     credit: JSON.stringify([text(row.song), singer, text(album)]),
+    albumAdvisory: base !== album,
   };
 }
 
@@ -246,7 +248,7 @@ export function audioCandidate(song: Song, rows: readonly unknown[]): AudioCandi
     const match = candidate(song, row.entry, index);
     if (!match) continue;
     if (result && (result.match.rid !== match.rid || result.credit !== row.credit)) return;
-    result ??= { match, credit: row.credit };
+    result ??= { match, credit: row.credit, albumAdvisory: row.albumAdvisory };
   }
   return result;
 }
