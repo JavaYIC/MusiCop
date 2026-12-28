@@ -176,12 +176,17 @@ export class KuwoProvider {
           url = await this.detail(song, mapping, signal, report, choice, first,
             !pass && !warm && details === 1, quality);
         } catch (error) {
-          // A missing rank may be re-located on the other page, once. Access
-          // limits, service errors, previews and failed verification never retry.
+          // A missing tier is not necessarily a missing recording. Spend
+          // the second detail slot on the same verified rank before changing
+          // keywords. Never repeat a denial, transport error or failed proof.
           if (pass || details !== 1 || warm || !this.searchArtist || !this.parallelFirst ||
-              !(error instanceof KuwoQueryMiss)) throw error;
-          retry = choice;
-          break;
+              signal?.aborted || !(error instanceof KuwoQueryMiss)) throw error;
+          if (quality !== 2) {
+            retry = choice;
+            break;
+          }
+          details++;
+          url = await this.detail(song, mapping, signal, report, choice, undefined, false, 3);
         }
         if (signal?.aborted) return;
         if (!url) continue;

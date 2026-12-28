@@ -134,6 +134,31 @@ test('a conditional rank retry still requires a unique identical credit and inde
   }
 });
 
+test('a missing high tier spends one standard detail on the same verified rank only', async () => {
+  for (const mode of ['same', 'wrong-id', 'preview', 'limit', 'down', 'absent', 'abort']) {
+    const calls = [], stop = new AbortController();
+    const catalog = new KuwoProvider(async url => {
+      const br = url.searchParams.get('br');
+      calls.push([url.searchParams.get('msg'), rank(url), br]);
+      if (!br) return ok([row]);
+      if (br === '2') {
+        if (mode === 'abort') stop.abort();
+        return { status: mode === 'limit' ? 429 : mode === 'down' ? 503 : 200, data: { code: -2 } };
+      }
+      if (mode === 'absent') return { status: 200, data: { code: -2 } };
+      return ok({ ...detail, id: mode === 'wrong-id' ? 789 : 456, preview: mode === 'preview' });
+    }, undefined, true, true, { preferArtist: true, quality: 2 });
+    const result = catalog.resolve(song, stop.signal);
+    const blocked = mode === 'limit' || mode === 'down';
+    if (blocked || mode === 'absent') await assert.rejects(result, { status: mode === 'limit' ? 429 : 503 });
+    else assert.equal((await result)?.href, mode === 'same' ? detail.url : undefined);
+    const key = song.title + ' ' + song.artist;
+    const expected = [[key, 0, null], [key, 1, '2']];
+    if (!blocked && mode !== 'abort') expected.push([key, 1, '3']);
+    assert.deepEqual(calls, expected);
+  }
+});
+
 test('one gone link permits only a different URL for the identical revalidated recording', async () => {
   for (const mode of ['fresh', 'rank', 'same-url', 'changed-id', 'preview', 'blocked', 'short-media',
     'invalid-media', 'rate-limit', 'gone-again', 'conditional', 'cancel']) {
