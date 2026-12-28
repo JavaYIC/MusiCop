@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { findPublicRelease } = require('../.test-build/shared/other-release.js');
+const { catalogHighBytes, findPublicRelease, matchPublicRelease, matchesReleaseMedia } = require('../.test-build/shared/other-release.js');
 
 const song = { id: '11', source: 'netease', title: 'Blue', artist: 'Band', album: 'Soundtrack', durationMs: 211453 };
 const original = {
@@ -8,6 +8,37 @@ const original = {
   h: { br: 320000, size: 8458120, vd: -4500 }, l: { br: 128000, size: 3383248, vd: -4600 },
 };
 const other = { ...original, id: 12, al: { name: 'Another Soundtrack' }, fee: 8, privilege: { pl: 128000 } };
+
+test('a uniform catalogue bitrate offset requires four identical sizes and gains and an exact public file', () => {
+  const m = { br: 192000, size: 5074872, vd: -4550 };
+  const sq = { br: 919616, size: 18593441, vd: -41198 };
+  const a = { ...original, m, sq };
+  const shift = delta => ({ ...other, h: { ...a.h, br: 320000 + delta },
+    m: { ...m, br: 192000 + delta }, l: { ...a.l, br: 128000 + delta }, sq });
+  for (const delta of [1, 2, 3]) {
+    const b = shift(delta), match = matchPublicRelease(song, [a, b]);
+    assert.equal(match.id, '12');
+    assert.equal(catalogHighBytes(b), a.h.size);
+    const file = { br: b.l.br, time: song.durationMs, size: b.l.size, type: 'mp3' };
+    assert.equal(matchesReleaseMedia(match, file, song.durationMs), true);
+    for (const change of [{ time: song.durationMs + 1 }, { type: 'm4a' }, { br: 128000 }, { size: b.l.size + 1 }]) {
+      assert.equal(matchesReleaseMedia(match, { ...file, ...change }, song.durationMs), false);
+    }
+    for (const level of ['l', 'm', 'h', 'sq']) {
+      assert.equal(findPublicRelease(song, [a, { ...b, [level]: undefined }]), undefined);
+      for (const field of ['size', 'br', 'vd']) {
+        const edited = { ...b[level], [field]: b[level][field] + 1 };
+        assert.equal(findPublicRelease(song, [a, { ...b, [level]: edited }]), undefined);
+      }
+    }
+    assert.equal(findPublicRelease(song, [a, { ...b, privilege: { pl: 0 } }]), undefined);
+    assert.equal(catalogHighBytes({ ...b, m: undefined }), undefined);
+  }
+  for (const delta of [4, -1, 0.5]) {
+    assert.equal(findPublicRelease(song, [a, shift(delta)]), undefined);
+    assert.equal(catalogHighBytes(shift(delta)), undefined);
+  }
+});
 
 test('lossless gain drift requires three identical MP3 descriptors and the same lossless file size', () => {
   const m = { br: 192000, size: 5074872, vd: -4550 };

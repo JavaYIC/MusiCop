@@ -10,7 +10,7 @@ import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
-import { matchPublicRelease, matchesReleaseMedia, type PublicRelease } from '../shared/other-release.js';
+import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
 import { hasEdition } from '../shared/recording.js';
 
@@ -113,8 +113,7 @@ function song(value: unknown): CatalogSong | undefined {
   if (!id || !title) return undefined;
   const album = record(entry.al ?? entry.album);
   const isrc = normalizeIsrc(entry.isrc ?? entry.ISRC);
-  const high = record(entry.h);
-  const reference = high.br === 320000 ? number(high.size) : 0;
+  const reference = catalogHighBytes(entry);
   return {
     id,
     title,
@@ -122,7 +121,7 @@ function song(value: unknown): CatalogSong | undefined {
     artist: array(entry.ar ?? entry.artists).map(artist => string(record(artist).name)).filter(Boolean).join(' / '),
     album: string(album.name),
     ...(isrc ? { isrc } : {}),
-    ...(reference && Number.isSafeInteger(reference) ? { [mp3Bytes]: reference } : {}),
+    ...(reference ? { [mp3Bytes]: reference } : {}),
     cover: cdnUrl(album.picUrl),
     durationMs: number(entry.dt ?? entry.duration),
     source: 'netease',

@@ -38,9 +38,45 @@ function sameEncodings(source: Row, other: Row): boolean {
   return matched.size >= 2;
 }
 
+const nominal = { h: 320000, m: 192000, l: 128000 } as const;
+
+// Some complete catalogues report 320002/192002/128002 (or +1/+3).
+// Never round one field on its own or accept a missing bitrate.
+function mp3Offset(track: Row): number | undefined {
+  const high = objectRow(track.h)?.br;
+  if (typeof high !== 'number' || !Number.isSafeInteger(high)) return;
+  const offset = high - nominal.h;
+  if (offset < 0 || offset > 3 || objectRow(track.m)?.br !== nominal.m + offset ||
+      objectRow(track.l)?.br !== nominal.l + offset) return;
+  return offset;
+}
+
+export function catalogHighBytes(track: Row): number | undefined {
+  const high = objectRow(track.h);
+  if (!high || (high.br !== nominal.h && mp3Offset(track) === undefined) ||
+      typeof high.size !== 'number' || !Number.isSafeInteger(high.size) || high.size <= 0) return;
+  return high.size;
+}
+
+// A shift is admissible only against a nominal reference, with all four
+// sizes and gains equal. Never combine this with the gain exception.
+function shiftedBitrates(source: Row, other: Row): boolean {
+  const left = mp3Offset(source), right = mp3Offset(other);
+  if (left === undefined || right === undefined || left === right || (left !== 0 && right !== 0)) return false;
+  for (const level of formats) {
+    const a = objectRow(source[level]), b = objectRow(other[level]);
+    if (!a || !b || a.size !== b.size || a.vd !== b.vd ||
+        !Number.isSafeInteger(a.size) || Number(a.size) <= 0 ||
+        !Number.isSafeInteger(a.vd) || a.vd === 0) return false;
+    if (level === 'sq' && (a.br !== b.br || !Number.isSafeInteger(a.br) || Number(a.br) <= nominal.h)) return false;
+  }
+  return true;
+}
+
 export interface PublicRelease {
   id: string;
   standardBytes?: number;
+  verifiedBitrate?: number;
 }
 
 // Trust only the provider's own catalogue, including an exact source row in the
@@ -68,8 +104,11 @@ export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | 
     const other = normalizeIsrc(row.isrc ?? row.ISRC);
     const target = isrc ?? normalizeIsrc(track.isrc);
     if (other && target && other !== target) continue;
-    if (!sameEncodings(original, row)) continue;
     const low = objectRow(row.l);
+    if (!sameEncodings(original, row)) {
+      if (!shiftedBitrates(original, row) || !low) continue;
+      return { id: String(row.id), standardBytes: Number(low.size), verifiedBitrate: Number(low.br) };
+    }
     const standardBytes = low?.br === 128000 && typeof low.size === 'number' &&
       Number.isSafeInteger(low.size) && low.size > 0 ? low.size : undefined;
     return { id: String(row.id), standardBytes };
@@ -89,6 +128,9 @@ export function matchesReleaseMedia(release: PublicRelease, item: Row, durationM
       typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 ||
       typeof br !== 'number' || !Number.isSafeInteger(br) || br <= 0 ||
       Math.abs(size * 8000 / br - durationMs) > 3000) return false;
+  if (release.verifiedBitrate !== undefined) {
+    return item.type === 'mp3' && time === durationMs && size === release.standardBytes && br === release.verifiedBitrate;
+  }
   if (time === durationMs) return true;
   return time > durationMs && time - durationMs <= Math.ceil(2 * 1152 * 1000 / 44100) &&
     br === 128000 && size === release.standardBytes && item.type === 'mp3';
