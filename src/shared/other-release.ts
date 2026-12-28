@@ -79,17 +79,37 @@ export interface PublicRelease {
   verifiedBitrate?: number;
 }
 
+// A deluxe package may contain an unchanged original track. Never strip a
+// track edition, or a second qualifier such as "Live" from the album.
+export function searchableRelease(track: Song): boolean {
+  if (hasEdition(track.title)) return false;
+  if (!hasEdition(track.album)) return true;
+  const base = text(track.album).replace(/\s+\(deluxe(?: version| edition)?\)$/u, '');
+  return !!base && !hasEdition(base);
+}
+
+function completeReference(row: Row): boolean {
+  return formats.every(level => {
+    const file = objectRow(row[level]);
+    return !!file && Number.isSafeInteger(file.vd) && file.vd !== 0 &&
+      Number.isSafeInteger(file.size) && Number(file.size) > 0 && Number.isSafeInteger(file.br) &&
+      (level === 'sq' ? Number(file.br) > nominal.h : file.br === nominal[level]);
+  });
+}
+
 // Trust only the provider's own catalogue, including an exact source row in the
 // same response. Only independently public listings are eligible for a fresh check.
 export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | undefined {
   if (track.source !== 'netease' || !Array.isArray(rows) || !track.durationMs || !text(track.title) ||
-      !text(track.album) || hasEdition(track.title) || hasEdition(track.album)) return;
+      !text(track.album) || !searchableRelease(track)) return;
   const list = rows.slice(0, 40).map(objectRow).filter((r): r is Row => !!r);
   const original = list.find(r => validId(r.id) && String(r.id) === track.id);
   if (!original || original.dt !== track.durationMs || text(original.name) !== text(track.title) ||
       text(objectRow(original.al)?.name) !== text(track.album)) return;
   const ids = artists(original);
   if (!ids) return;
+  const deluxe = hasEdition(track.album);
+  if (deluxe && !completeReference(original)) return;
   const names = (original.ar as unknown[]).map(a => text(objectRow(a)?.name)).join(' / ');
   if (!names || names !== text(track.artist)) return;
   const isrc = normalizeIsrc(original.isrc ?? original.ISRC);
@@ -105,6 +125,12 @@ export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | 
     const target = isrc ?? normalizeIsrc(track.isrc);
     if (other && target && other !== target) continue;
     const low = objectRow(row.l);
+    // Require all three MP3 fingerprints and the lossless file to agree.
+    // The returned stream must also match the standard file byte for byte in size.
+    if (deluxe) {
+      if (!low || !completeReference(row) || !sameEncodings(original, row)) continue;
+      return { id: String(row.id), standardBytes: Number(low.size), verifiedBitrate: nominal.l };
+    }
     if (!sameEncodings(original, row)) {
       if (!shiftedBitrates(original, row) || !low) continue;
       return { id: String(row.id), standardBytes: Number(low.size), verifiedBitrate: Number(low.br) };

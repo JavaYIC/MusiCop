@@ -9,6 +9,29 @@ const original = {
 };
 const other = { ...original, id: 12, al: { name: 'Another Soundtrack' }, fee: 8, privilege: { pl: 128000 } };
 
+test('a deluxe package needs all four encodings and precise publicly playable standard media', () => {
+  const m = { br: 192000, size: 5074872, vd: -4550 };
+  const sq = { br: 919616, size: 18593441, vd: -41198 };
+  const b = { ...other, m, sq };
+  for (const album of ['Album (Deluxe)', 'Album (Deluxe Version)', 'Album (Deluxe Edition)']) {
+    const a = { ...original, m, sq, al: { name: album } };
+    const match = (change, src = a) => matchPublicRelease({ ...song, album: src.al.name }, [src, { ...b, ...change }]);
+    const release = match({});
+    assert.equal(release.id, '12');
+    const media = { type: 'mp3', time: song.durationMs, size: b.l.size, br: 128000 };
+    assert.equal(matchesReleaseMedia(release, media, song.durationMs), true);
+    for (const change of [{ time: song.durationMs + 1 }, { size: b.l.size - 1 }, { br: 127999 }]) {
+      assert.equal(matchesReleaseMedia(release, { ...media, ...change }, song.durationMs), false);
+    }
+    for (const change of [{ fee: 1 }, { privilege: { pl: 0 } }, { sq: undefined }, { m: undefined },
+      { m: { ...m, size: m.size + 1 } }, { sq: { ...sq, size: sq.size + 10 } }, { al: { name: 'Album (Live)' } }]) {
+      assert.equal(match(change), undefined);
+    }
+    assert.equal(match({}, { ...a, al: { name: 'Live ' + album } }), undefined);
+    assert.equal(match({}, { ...a, h: undefined }), undefined);
+  }
+});
+
 test('a uniform catalogue bitrate offset requires four identical sizes and gains and an exact public file', () => {
   const m = { br: 192000, size: 5074872, vd: -4550 };
   const sq = { br: 919616, size: 18593441, vd: -41198 };

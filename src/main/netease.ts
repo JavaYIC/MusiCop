@@ -10,9 +10,8 @@ import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
-import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, type PublicRelease } from '../shared/other-release.js';
+import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
-import { hasEdition } from '../shared/recording.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -311,7 +310,7 @@ export class NeteaseProvider {
 
   async publicReleaseInfo(track: Song, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
     const keywords = (track.title + ' ' + track.artist).trim();
-    if (signal.aborted || !keywords || keywords.length > 120 || hasEdition(track.title) || hasEdition(track.album)) return;
+    if (signal.aborted || !keywords || keywords.length > 120 || !searchableRelease(track)) return;
     const complete = this.releaseCircuit.begin('catalogue', signal);
     if (!complete) return;
     try {
