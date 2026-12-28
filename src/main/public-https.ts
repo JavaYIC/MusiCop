@@ -74,7 +74,9 @@ function isBackupQuery(url: URL): boolean {
 const pools = new Map<string, { address: string; agent: https.Agent }>();
 
 function backupAgent(url: URL, address: string): https.Agent | false {
-  if (!isBackupQuery(url)) return false;
+  // Direct catalogue and detail requests use different fixed hosts. Only
+  // their canonical public queries may reuse a socket, never the media URL.
+  if (!isBackupQuery(url) && !isKuwoRequest(url)) return false;
   const pool = pools.get(url.hostname);
   if (pool?.address === address) return pool.agent;
   const agent = new https.Agent({ keepAlive: true, maxFreeSockets: 2, timeout: 30_000 });

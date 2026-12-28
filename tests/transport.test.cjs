@@ -9,6 +9,7 @@ const { RemoteAudio } = require('../.test-build/main/remote-audio.js');
 const { orderedTracks } = require('../.test-build/shared/playlist-tracks.js');
 const { demoSongs } = require('../.test-build/shared/demo.js');
 const { gdQuery } = require('../.test-build/shared/gd.js');
+const { searchCatalog, requestRecording } = require('../.test-build/shared/kuwo-direct.js');
 const { EventEmitter } = require('node:events');
 
 const media = { url: 'https://media.example.org/sample.wav', providerName: 'Demo', downloadAllowed: true };
@@ -50,9 +51,33 @@ test('only verified backup queries pool sockets, with fresh address checks on ea
   assert.equal(calls[2].address, ips[0]);
   assert.equal(calls[3].agent, false);
   assert.equal(calls[4].agent, false);
+
+  const read = async (url, options) => {
+    await network.readPublicJson(url, options);
+    return calls.at(-1).agent;
+  };
+  const search = await read(searchCatalog('first'), options);
+  const detail = await read(requestRecording('42'), options);
+  assert.equal(search?.options?.keepAlive, true);
+  assert.equal(detail?.options?.keepAlive, true);
+  assert.notEqual(search, detail);
+  assert.notEqual(search, calls[2].agent);
+  assert.equal(await read(searchCatalog('second'), options), search);
+  assert.equal(await read(requestRecording('43'), options), detail);
+  assert.equal(await read(searchCatalog('third')), false);
+  const changed = requestRecording('45');
+  changed.searchParams.set('other', '1');
+  assert.equal(await read(changed, options), false);
+  assert.equal(await read(new URL('https://kw-er.kuwo.cn/song.mp3'), options), false);
+  ips = ['93.184.216.36'];
+  assert.notEqual(await read(searchCatalog('first'), options), search);
+  assert.notEqual(await read(requestRecording('42'), options), detail);
+  const sent = calls.length;
   ips.push('127.0.0.1');
   await assert.rejects(network.readPublicJson(gdQuery('2'), options), /受限制/);
-  assert.equal(calls.length, 5);
+  await assert.rejects(read(searchCatalog('third'), options), /受限制/);
+  await assert.rejects(read(requestRecording('46'), options), /受限制/);
+  assert.equal(calls.length, sent);
 });
 
 test('audio grants hide remote URLs and enforce range, lifetime and download privileges', async t => {
