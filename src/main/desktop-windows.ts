@@ -11,12 +11,12 @@ const offsetChannel = 'desktop-lyrics:offset';
 const closeChannel = 'desktop-lyrics:close';
 const presets = {
   classic: { width: 276, height: 276 },
-  strip: { width: 414, height: 94 },
-  cover: { width: 301, height: 349 },
-  wide: { width: 510, height: 266 },
+  strip: { width: 380, height: 88 },
+  cover: { width: 320, height: 380 },
+  wide: { width: 560, height: 236 },
 };
 const normalMinimum = { width: 820, height: 560 };
-const coverMinimum = { width: 240, height: 284 };
+const adaptiveMinimum = { width: 280, height: 78 };
 const lyricsSize = { width: 560, height: 134 };
 const blankLyrics: DesktopLyricsState = { title: '', line: '', translation: '', offsetMs: 0, theme: 'dark', accent: '' };
 
@@ -27,7 +27,7 @@ type Size = Pick<Rectangle, 'width' | 'height'>;
 interface WindowPreferences {
   normal?: Rectangle;
   mini?: Position;
-  coverSize?: Size;
+  adaptive?: Size & { preset: Exclude<MiniMode, 'classic'> };
   lyrics?: Position;
 }
 
@@ -59,10 +59,16 @@ function rectangle(value: unknown): Rectangle | undefined {
 
 function readPreferences(file: string): WindowPreferences {
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as WindowPreferences | null;
+    const data = JSON.parse(readFileSync(file, 'utf8')) as (WindowPreferences & { coverSize?: Size }) | null;
+    const legacy = sizeOf(data?.coverSize, { width: 240, height: 284 });
+    const size = sizeOf(data?.adaptive, adaptiveMinimum);
+    const preset = data?.adaptive?.preset;
+    const adaptive: WindowPreferences['adaptive'] = size && (preset === 'strip' || preset === 'cover' || preset === 'wide')
+      ? { ...size, preset }
+      : legacy && { ...legacy, width: Math.max(legacy.width, adaptiveMinimum.width), preset: 'cover' };
     return {
       normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics),
-      coverSize: sizeOf(data?.coverSize, coverMinimum),
+      adaptive,
     };
   } catch {
     return {};
@@ -89,7 +95,7 @@ export class DesktopWindows {
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
   private miniTray?: Tray;
-  private coverDrag?: { resize: boolean; start: Position; bounds: Rectangle };
+  private miniDrag?: { resize: boolean; start: Position; bounds: Rectangle };
   private latest = blankLyrics;
   private writeTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -124,12 +130,12 @@ export class DesktopWindows {
 
   command(command: DesktopCommand): void {
     if (this.disposed || this.primary.isDestroyed()) return;
-    if (command !== 'cover-drag' && command !== 'cover-release') this.coverDrag = undefined;
+    if (command !== 'cover-drag' && command !== 'cover-release') this.miniDrag = undefined;
     switch (command) {
       case 'cover-move':
       case 'cover-resize':
-        if (this.mode === 'cover' && this.primary.isVisible()) {
-          this.coverDrag = {
+        if (this.mode && this.mode !== 'classic' && this.primary.isVisible()) {
+          this.miniDrag = {
             resize: command === 'cover-resize',
             start: screen.getCursorScreenPoint(),
             bounds: this.primary.getBounds(),
@@ -138,8 +144,8 @@ export class DesktopWindows {
         break;
       case 'cover-drag':
       case 'cover-release':
-        this.updateCoverDrag();
-        if (command === 'cover-release') this.coverDrag = undefined;
+        this.updateMiniDrag();
+        if (command === 'cover-release') this.miniDrag = undefined;
         break;
       case 'minimize':
         this.primary.minimize();
@@ -150,7 +156,7 @@ export class DesktopWindows {
         else this.primary.maximize();
         break;
       case 'close':
-        if (this.mode === 'cover') this.hideCover();
+        if (this.mode && this.mode !== 'classic') this.hideAdaptiveMini();
         else this.primary.close();
         break;
       case 'normal':
@@ -221,7 +227,7 @@ export class DesktopWindows {
     this.miniTray = undefined;
   };
 
-  private hideCover(): void {
+  private hideAdaptiveMini(): void {
     const win = this.primary;
     if (this.miniTray) return;
     if (process.platform !== 'win32') return win.minimize();
@@ -253,16 +259,16 @@ export class DesktopWindows {
 
   // Read coordinates in the main process, in the same units as the window.
   // Anchoring every frame to the original rectangle avoids accumulating DPI rounding errors.
-  private updateCoverDrag(): void {
-    if (!this.coverDrag || this.mode !== 'cover' || !this.primary.isVisible()) return;
-    const { start, bounds, resize } = this.coverDrag;
+  private updateMiniDrag(): void {
+    if (!this.miniDrag || !this.mode || this.mode === 'classic' || !this.primary.isVisible()) return;
+    const { start, bounds, resize } = this.miniDrag;
     const point = screen.getCursorScreenPoint();
     const dx = point.x - start.x;
     const dy = point.y - start.y;
     if (resize) {
       const area = screen.getDisplayMatching(bounds).workArea;
-      const width = Math.max(coverMinimum.width, Math.min(bounds.width + dx, area.x + area.width - bounds.x));
-      const height = Math.max(coverMinimum.height, Math.min(bounds.height + dy, area.y + area.height - bounds.y));
+      const width = Math.max(adaptiveMinimum.width, Math.min(bounds.width + dx, area.x + area.width - bounds.x));
+      const height = Math.max(adaptiveMinimum.height, Math.min(bounds.height + dy, area.y + area.height - bounds.y));
       this.primary.setSize(width, height);
     } else {
       this.primary.setBounds(visibleBounds({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }));
@@ -270,7 +276,7 @@ export class DesktopWindows {
   }
 
   private showMini(mode: MiniMode): void {
-    if (mode === this.mode) return;
+    if (mode === 'classic' && mode === this.mode) return;
     const win = this.primary;
     if (win.isFullScreen()) {
       this.pendingMini = mode;
@@ -283,7 +289,11 @@ export class DesktopWindows {
       if (this.resumeMaximized) win.unmaximize();
     }
     const { workArea } = screen.getDisplayMatching(win.getNormalBounds());
-    const size = mode === 'cover' ? this.preferences.coverSize ?? presets.cover : presets[mode];
+    // Reopening restores the last size. A layout button always requests a fresh preset,
+    // even if resizing has moved the window away from that preset's layout.
+    const saved = this.preferences.adaptive;
+    const size = !this.mode && saved?.preset === mode
+      ? { width: saved.width, height: saved.height } : presets[mode];
     const origin = this.preferences.mini ?? {
       x: workArea.x + workArea.width - size.width - 24,
       y: workArea.y + 24,
@@ -292,11 +302,11 @@ export class DesktopWindows {
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
     const bounds = visibleBounds({ ...origin, ...size });
-    const minimum = mode === 'cover' ? coverMinimum : bounds;
+    const minimum = mode === 'classic' ? bounds : adaptiveMinimum;
     win.setMinimumSize(Math.min(bounds.width, minimum.width), Math.min(bounds.height, minimum.height));
     win.setBounds(bounds);
     win.setMaximizable(false);
-    if (mode !== 'cover') win.setResizable(false);
+    if (mode === 'classic') win.setResizable(false);
     win.setAlwaysOnTop(true);
     this.publishWindowState();
     this.scheduleSave();
@@ -399,7 +409,8 @@ export class DesktopWindows {
         if (!this.primary.isMinimized()) {
           const bounds = this.primary.getBounds();
           this.preferences.mini = position(bounds);
-          if (this.mode === 'cover') this.preferences.coverSize = sizeOf(bounds, coverMinimum);
+          const size = sizeOf(bounds, adaptiveMinimum);
+          if (this.mode !== 'classic' && size) this.preferences.adaptive = { ...size, preset: this.mode };
         }
       } else {
         this.preferences.normal = rectangle(this.primary.getNormalBounds()) ?? this.preferences.normal;

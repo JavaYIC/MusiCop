@@ -275,6 +275,19 @@ function fireWindow(command: DesktopCommand): void {
   });
 }
 
+// The setting chooses the opening preset. Resize freely without rewriting it on every frame.
+function syncMiniLayout(): void {
+  const { windowMode } = root.dataset;
+  if (windowMode !== 'strip' && windowMode !== 'cover' && windowMode !== 'wide') {
+    delete root.dataset.miniLayout;
+    return;
+  }
+  const split = innerWidth >= 480 && innerHeight >= 168 && innerWidth >= innerHeight * 1.18;
+  const layout = split ? 'wide' : innerHeight >= 212 ? 'cover' : 'strip';
+  if (root.dataset.miniLayout !== layout) root.dataset.miniLayout = layout;
+}
+window.addEventListener('resize', syncMiniLayout);
+
 function openMini(): void {
   const { miniStyle, miniVariant } = appearances.value;
   fireWindow(miniStyle === 'classic' ? 'classic' : miniVariant);
@@ -898,7 +911,7 @@ get('main-add-playlist').addEventListener('click', () => {
   if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
 });
 get('show-now').addEventListener('click', () => {
-  if (root.dataset.windowMode === 'cover') restoreMini();
+  if (root.dataset.miniLayout) restoreMini();
   else toggleNow(true);
 });
 get('close-now').addEventListener('click', () => {
@@ -909,10 +922,10 @@ get('window-mini').addEventListener('click', openMini);
 get('now-mini').addEventListener('click', openMini);
 // Native drag regions stop DOM hover events. Capture the pointer instead so
 // moving over the header keeps the same controls visible as moving over the art.
-function bindCoverDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize'): void {
+function bindMiniDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize'): void {
   let frame = 0;
   handle.addEventListener('pointerdown', event => {
-    if (root.dataset.windowMode !== 'cover' || event.button !== 0 || !event.isPrimary ||
+    if (!root.dataset.miniLayout || event.button !== 0 || !event.isPrimary ||
         (event.target instanceof Element && event.target.closest('.mini-header-actions'))) return;
     event.preventDefault();
     handle.setPointerCapture(event.pointerId);
@@ -932,11 +945,11 @@ function bindCoverDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resiz
     fireWindow('cover-release');
   });
 }
-bindCoverDrag(document.querySelector<HTMLElement>('.mini-header')!, 'cover-move');
-bindCoverDrag(get('mini-resize'), 'cover-resize');
+bindMiniDrag(document.querySelector<HTMLElement>('.mini-header')!, 'cover-move');
+bindMiniDrag(get('mini-resize'), 'cover-resize');
 get('mini-layout').addEventListener('click', () => {
-  const forms = ['strip', 'cover', 'wide'] as const;
-  const miniVariant = forms[(forms.indexOf(appearances.value.miniVariant) + 1) % forms.length];
+  const layout = root.dataset.miniLayout;
+  const miniVariant = layout === 'strip' ? 'cover' : layout === 'cover' ? 'wide' : 'strip';
   appearances.update({ miniStyle: 'adaptive', miniVariant });
   fireWindow(miniVariant);
 });
@@ -992,7 +1005,7 @@ document.addEventListener('keydown', event => {
     searchInput.select();
   }
   if (event.key === 'Escape' && !modal) {
-    if (root.dataset.windowMode === 'cover') restoreMini();
+    if (root.dataset.miniLayout) restoreMini();
     else if (searchHistory.open) searchHistory.close();
     else if (root.dataset.presentation === 'now' && !nowPage.escape()) get('close-now').click();
   }
@@ -1017,9 +1030,10 @@ api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) =>
   lyricsVisible = visible;
   publishTimeline();
   root.dataset.windowMode = mode;
+  syncMiniLayout();
   for (const attribute of ['aria-label', 'title'] as const) {
-    localizeAttribute(get('show-now'), attribute, mode === 'cover' ? 'ui.restoreWindow' : 'ui.openNow');
-    localizeAttribute(get('mini-close'), attribute, mode === 'cover' ? 'ui.hideMini' : 'ui.closeMini');
+    localizeAttribute(get('show-now'), attribute, root.dataset.miniLayout ? 'ui.restoreWindow' : 'ui.openNow');
+    localizeAttribute(get('mini-close'), attribute, root.dataset.miniLayout ? 'ui.hideMini' : 'ui.closeMini');
   }
   root.dataset.stageFullscreen = String(!!fullscreen);
   nowPage.setPage(mode === 'normal' && root.dataset.presentation === 'now');

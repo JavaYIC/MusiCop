@@ -1,6 +1,6 @@
 /* Share the main audio element and controls. Only the cover tile gets shaded. */
 #mini-resize { display: none; }
-:root[data-window-mode="cover"]:not([data-platform="ios"]) {
+:root[data-mini-layout]:not([data-platform="ios"]) {
   --mini-bg: var(--my-surface, #232626);
   --mini-text: #f6f7f7;
   --mini-muted: #b5baba;
@@ -15,9 +15,6 @@
   }
   & .app-shell .player {
     isolation: isolate;
-    grid-template: "cover cover" minmax(0, 1fr) "track favorite" 41px / minmax(0, 1fr) 37px;
-    gap: 6px 10px;
-    padding: 27px 10px 10px;
     border-radius: 12px;
     background: var(--mini-bg);
     box-shadow: inset 0 0 0 1px var(--mini-outline);
@@ -66,6 +63,135 @@
   }
   & #mini-layout { --glyph: url('@tabler/icons/outline/layout-dashboard.svg?inline'); }
   & #mini-restore { --glyph: url('@tabler/icons/outline/arrow-up-right.svg?inline'); }
+  & .mini-cover:has(img:not([hidden])) .cover-line,
+  & .cover-expand, & #refresh-stream, & #download-track { display: none; }
+  & .player-song-info {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 2px 4px;
+    line-height: 1.2;
+  }
+  & #player-title { font-size: 16px; font-weight: 660; }
+  & #player-artist { font-size: 11px; margin: 0; }
+  & #seek::-webkit-slider-runnable-track { height: 3px; }
+  & .queue-dialog {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 10px;
+    border-radius: 12px;
+    background: var(--mini-bg);
+    color: var(--mini-text);
+  }
+  & .queue-dialog .dialog-header { flex-direction: row-reverse; justify-content: end; gap: 6px; }
+  & .queue-dialog h2 { font-size: 15px; }
+  & #close-queue { --glyph: url('@tabler/icons/outline/arrow-left.svg?inline'); }
+  & .player:is(:hover, :has(:focus-visible, input:active)) .mini-header { translate: 0 0; opacity: 1; }
+}
+
+/* Both horizontal layouts leave the transport visible when the pointer exits. */
+:root:is([data-mini-layout="strip"], [data-mini-layout="wide"]):not([data-platform="ios"]) {
+  & .player .mini-cover { width: 100%; border-radius: 9px; }
+  & .mini-cover img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+  & .player-song-info { padding: 0; }
+  & .player-options { gap: 3px; color: var(--mini-muted); }
+  & .transport { gap: 4px; justify-self: end; }
+  & .player :is(.transport, .player-options) .icon-button, & #main-favorite {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    width: 20px;
+    height: 18px;
+    --icon-size: 14px;
+  }
+  & .player .transport .icon-button { width: 23px; height: 30px; --icon-size: 15px; }
+  & .player #play-toggle {
+    width: 31px;
+    height: 31px;
+    flex-basis: 31px;
+    border-radius: 10px;
+    background: var(--mini-accent);
+    color: var(--my-onPrimary, var(--accent-text));
+    --icon-size: 20px;
+  }
+  & .player #play-toggle:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--mini-accent) 90%, var(--mini-text));
+  }
+  & .player .timeline #seek {
+    height: 16px;
+    --progress-track: color-mix(in srgb, var(--mini-text) 20%, transparent);
+    --progress-fill: var(--mini-accent);
+  }
+  & .volume-control { display: flex; }
+}
+
+:root[data-mini-layout="strip"]:not([data-platform="ios"]) {
+  & .app-shell .player {
+    grid-template:
+      "cover track transport transport transport" 40px
+      "cover timeline timeline favorite options" 18px / 60px minmax(0, 1fr) auto 20px max-content;
+    align-content: center;
+    gap: 2px 8px;
+    padding: 0 8px 0 9px;
+  }
+  & .player .mini-header {
+    height: 19px;
+    background: linear-gradient(color-mix(in srgb, var(--mini-bg) 95%, var(--mini-text)), transparent);
+    backdrop-filter: blur(4px);
+    border-radius: 12px 12px 0 0;
+  }
+  & .player .mini-cover { height: 60px; }
+  & .player #player-title { font-size: 14px; }
+  & .player .timeline { display: flex; min-width: 0; }
+  & #duration, & #current-time { display: none; }
+  & .player .volume-popover {
+    inset: 50% 100% auto auto;
+    translate: 0 -50%;
+    width: 100px;
+    height: 23px;
+  }
+  & .player input.volume-slider { writing-mode: horizontal-tb; direction: ltr; width: 84px; height: 16px; }
+  & .queue-dialog[open] { display: flex; flex-direction: column; padding: 3px 6px; overflow: hidden; }
+  & .queue-dialog .dialog-header { margin: 0; flex: 0 0 25px; }
+  & .queue-dialog h2 { font-size: 12px; }
+  & .queue-dialog .icon-button { min-height: 0; height: 24px; }
+  & #queue-results {
+    --art-size: 24px;
+    --cell-gap: 4px;
+    --row-inset: 3px;
+    overflow: auto;
+    min-height: 0;
+  }
+  & .track-select { padding-block: 0; min-height: 30px; }
+  & .track-title, & .track-subtitle { font-size: 11px; line-height: 1.2; margin: 0; }
+}
+
+:root[data-mini-layout="wide"]:not([data-platform="ios"]) {
+  & .app-shell .player {
+    grid-template:
+      "cover track track track" minmax(36px, 1fr)
+      "cover transport favorite options" 44px
+      "cover timeline timeline timeline" 23px / min(38%, 100dvh - 32px) minmax(0, 1fr) auto auto;
+    gap: 4px 14px;
+    padding: 22px 14px 10px;
+  }
+  & .player .mini-header { height: 22px; }
+  & .player #player-title { font-size: clamp(14px, 6vh, 21px); }
+  & .player #player-artist { font-size: 12px; }
+  & .player .transport { justify-self: start; }
+  & .player .transport .icon-button { width: 29px; height: 35px; }
+  & .player #play-toggle { width: 38px; height: 36px; flex-basis: 38px; border-radius: 12px; }
+  & .player .volume-popover { height: min(105px, 100dvh - 105px); }
+  & input.volume-slider { height: calc(100% - 16px); }
+}
+
+:root[data-mini-layout="cover"]:not([data-platform="ios"]) {
+  & .app-shell .player {
+    grid-template: "cover cover" minmax(0, 1fr) "track favorite" 41px / minmax(0, 1fr) 37px;
+    gap: 6px 10px;
+    padding: 27px 10px 10px;
+  }
   & .player .mini-cover {
     container-type: size;
     width: 100%;
@@ -85,16 +211,6 @@
     border-radius: 11px;
     -webkit-user-drag: none;
   }
-  & .mini-cover:has(img:not([hidden])) .cover-line,
-  & .cover-expand, & #refresh-stream, & #download-track { display: none; }
-  & .player-song-info {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-    padding: 2px 4px;
-    line-height: 1.2;
-  }
-  & #player-title { font-size: 16px; font-weight: 660; }
-  & #player-artist { font-size: 11px; margin: 0; }
   & #main-favorite {
     --icon-size: 20px;
     width: 34px;
@@ -119,7 +235,6 @@
     background: linear-gradient(180deg, rgb(5 5 7 / 53%), rgb(5 5 7 / 80%) 50%, rgb(5 5 7 / 92%));
   }
   & .player:is(:hover, :has(:focus-visible, input:active)) {
-    & .mini-header { translate: 0 0; opacity: 1; }
     &::after { opacity: 1; }
     & :is(.transport, .timeline, .volume-control, .queue-button) { opacity: 1; pointer-events: auto; }
   }
@@ -148,6 +263,10 @@
   & .volume-control { translate: -72px 0; }
   & .volume-popover { height: clamp(74px, 50dvh - 67px, 105px); }
   & input.volume-slider { height: calc(100% - 16px); }
+  @media (max-height: 283px) {
+    & .player .volume-popover { width: 98px; height: 26px; }
+    & .player input.volume-slider { writing-mode: horizontal-tb; direction: ltr; width: 82px; height: 16px; }
+  }
   & .queue-button { translate: 72px 0; }
   & .player .timeline {
     align-self: end;
@@ -164,18 +283,4 @@
     --progress-track: #ffffff45;
     --progress-fill: var(--overlay-accent);
   }
-  & #seek::-webkit-slider-runnable-track { height: 3px; }
-  & .queue-dialog {
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    padding: 10px;
-    border-radius: 12px;
-    background: var(--mini-bg);
-    color: var(--mini-text);
-  }
-  & .queue-dialog .dialog-header { flex-direction: row-reverse; justify-content: end; gap: 6px; }
-  & .queue-dialog h2 { font-size: 15px; }
-  & #close-queue { --glyph: url('@tabler/icons/outline/arrow-left.svg?inline'); }
 }

@@ -518,13 +518,13 @@ try {
 
   const mini = async variant => {
     assert.equal(await attr('html', 'data-window-mode'), variant);
-    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 414, cover: 301, wide: 510 }[variant]);
+    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 380, cover: 320, wide: 560 }[variant]);
     await page.hover('.player');
     await inspect(variant);
   };
   await click('#window-mini');
   await mini('cover');
-  assert.deepEqual(await page.locator('#show-now').evaluate(el => [el.offsetWidth, el.offsetHeight]), [281, 265]);
+  assert.deepEqual(await page.locator('#show-now').evaluate(el => [el.offsetWidth, el.offsetHeight]), [300, 296]);
   await page.mouse.move(-10, -10);
   await page.waitForFunction(() => ['.mini-header', '.transport', '.timeline']
     .every(selector => getComputedStyle(document.querySelector(selector)).opacity === '0'));
@@ -549,7 +549,26 @@ try {
   assert.equal(await attr('html', 'data-presentation'), 'library');
   await click('#window-mini');
   await page.waitForFunction(() => innerWidth === 396 && innerHeight === 423);
-  await coverWindow.evaluate(win => win.setSize(301, 349));
+  assert.deepEqual(await coverWindow.evaluate(win => win.getMinimumSize()), [280, 78]);
+  for (const [width, height, layout] of [
+    [480, 168, 'wide'], [480, 167, 'strip'], [479, 212, 'cover'],
+    [590, 500, 'wide'], [589, 500, 'cover'], [280, 211, 'strip'], [280, 78, 'strip'],
+  ]) {
+    await coverWindow.evaluate((win, size) => win.setSize(...size), [width, height]);
+    await page.waitForFunction(([w, h, expected]) => innerWidth === w && innerHeight === h &&
+      document.documentElement.dataset.miniLayout === expected, [width, height, layout]);
+    await inspect(layout);
+  }
+  await page.mouse.move(90, 40);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.mini-header')).opacity === '1');
+  assert.deepEqual(await page.locator('#show-now').evaluate(el => [el.offsetWidth, el.offsetHeight]), [60, 60]);
+  for (const id of ['play-toggle', 'previous-track', 'next-track', 'main-favorite', 'seek', 'mute', 'show-queue']) {
+    assert.ok(await page.locator('#' + id).evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.width && r.height && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), id);
+  }
+  await click('#mini-layout');
   await mini('cover');
   await click('#mini-restore');
   await page.waitForFunction(() => innerWidth >= 820);
@@ -573,6 +592,8 @@ try {
   }
   await click('#show-now');
   await page.waitForFunction(() => innerWidth >= 820);
+  assert.equal(await attr('html', 'data-presentation'), 'library');
+  await click('#show-now');
   assert.equal(await attr('html', 'data-presentation'), 'now');
   await click('#now-mini');
   await mini('wide');
