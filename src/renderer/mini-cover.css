@@ -135,12 +135,31 @@
     gap: 2px 8px;
     padding: 0 8px 0 9px;
   }
-  & .player .mini-header {
-    height: 19px;
-    background: linear-gradient(color-mix(in srgb, var(--mini-bg) 95%, var(--mini-text)), transparent);
-    backdrop-filter: blur(4px);
+  & .player .mini-header { height: 19px; }
+  /* Fade the blur with its tint. Keep the drag target and buttons on the sharp layer above. */
+  & .player::before {
+    --glass-base: color-mix(in srgb, var(--mini-bg) 88%, var(--mini-accent));
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 2;
+    height: 22px;
+    pointer-events: none;
     border-radius: 12px 12px 0 0;
+    backdrop-filter: blur(4px) saturate(110%);
+    background:
+      linear-gradient(
+        color-mix(in srgb, var(--mini-text) 17%, transparent),
+        color-mix(in srgb, var(--mini-text) 9%, transparent) 52%,
+        transparent
+      ),
+      color-mix(in srgb, var(--glass-base) 60%, transparent);
+    mask-image: linear-gradient(#000 53%, rgb(0 0 0 / 73%) 70%, transparent);
+    box-shadow: inset 0 1px 0 var(--mini-outline);
+    opacity: 0;
+    transition: opacity 160ms ease-out;
   }
+  & .player:is(:hover, :has(:focus-visible, input:active))::before { opacity: 1; }
   & .player .mini-cover { height: 60px; }
   & .player #player-title { font-size: 14px; }
   & .player .timeline { display: flex; min-width: 0; }

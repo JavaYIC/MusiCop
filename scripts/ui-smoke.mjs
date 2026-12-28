@@ -559,8 +559,24 @@ try {
       document.documentElement.dataset.miniLayout === expected, [width, height, layout]);
     await inspect(layout);
   }
-  await page.mouse.move(90, 40);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.mini-header')).opacity === '1');
+  await page.mouse.move(-10, -10);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.player'), '::before').opacity === '0');
+  await page.mouse.move(120, 10);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.mini-header')).opacity === '1' &&
+    getComputedStyle(document.querySelector('.player'), '::before').opacity === '1');
+  const glass = await page.evaluate(() => {
+    const layer = getComputedStyle(document.querySelector('.player'), '::before');
+    const header = getComputedStyle(document.querySelector('.mini-header'));
+    return {
+      mask: layer.maskImage, filter: layer.backdropFilter, interactive: layer.pointerEvents,
+      headerMask: header.maskImage, headerFilter: header.backdropFilter,
+    };
+  });
+  assert.match(glass.mask, /linear-gradient.*53%.*70%/);
+  assert.match(glass.filter, /blur\(4px\)/);
+  assert.equal(glass.interactive, 'none');
+  assert.equal(glass.headerMask, 'none');
+  assert.equal(glass.headerFilter, 'none');
   assert.deepEqual(await page.locator('#show-now').evaluate(el => [el.offsetWidth, el.offsetHeight]), [60, 60]);
   for (const id of ['play-toggle', 'previous-track', 'next-track', 'main-favorite', 'seek', 'mute', 'show-queue']) {
     assert.ok(await page.locator('#' + id).evaluate(el => {
