@@ -44,7 +44,8 @@
     --rail-ink: color-mix(in srgb, var(--text) 84%, var(--muted));
     --rail-hover: color-mix(in srgb, var(--text) 6%, transparent);
     --rail-gap: 12px;
-    padding: 8px 13px 12px;
+    --rail-inset: clamp(5px, (var(--sidebar-size) - 182px) / 2, 13px);
+    padding: 8px var(--rail-inset) 12px;
     font-family: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
     scrollbar-width: thin;
 
@@ -63,7 +64,7 @@
       align-items: center;
       height: 28px;
       margin: 0;
-      padding-inline: 11px 6px;
+      padding-inline: calc(24px - var(--rail-inset)) 6px;
       font-weight: 610;
       line-height: 18px;
       letter-spacing: .04em;
@@ -84,6 +85,11 @@
     #new-playlist:hover { color: var(--accent); background: var(--rail-hover); }
 
     .nav-button {
+      /* Center the 182 × 36 pill in a row with at least 40px of pitch. */
+      aspect-ratio: 182 / 36;
+      min-height: 0;
+      margin-block: max(0px, 20px - 100% * 18 / 182);
+      padding: 0 calc(24px - var(--rail-inset));
       gap: var(--rail-gap);
       border-radius: 8px;
       color: var(--rail-ink);
@@ -130,8 +136,8 @@
     }
     @media (max-width: 960px) {
       --rail-gap: 8px;
-      padding-inline: 8px;
-      .nav-button { padding-inline: 9px; font-size: 13.5px; }
+      .nav-label { padding-inline-start: 14px; }
+      .nav-button { padding-inline: 12px; font-size: 13.5px; }
       .sidebar-list-button::after { font-size: 11px; }
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -147,7 +153,10 @@
       }
     }
   }
-  &.my-capsule .sidebar { padding-inline: 9px; }
+  &.my-capsule .sidebar {
+    --rail-inset: 5px;
+    padding-inline: var(--rail-inset);
+  }
   &.my-capsule .sidebar .nav-button { border-radius: 999px; }
 }
 
@@ -156,8 +165,9 @@
 :root:not([data-platform="ios"]) .my-mini-side::after {
   content: "";
   position: absolute;
-  inset: 8px 4px auto;
-  height: 7px;
+  inset: 11.5px 2px auto;
+  transform: translateY(-50%);
+  aspect-ratio: 182 / 36;
   border-radius: 999px;
   background: color-mix(in srgb, var(--tile-primary) 12%, transparent);
 }

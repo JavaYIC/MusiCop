@@ -92,8 +92,9 @@ try {
         addSize: bounds('#new-playlist').width,
         radius: getComputedStyle(active).borderRadius,
         inset: bounds('#nav-search').left - bounds('.sidebar').left,
-        navTop: bounds('#nav-search').top,
-        rowHeight: bounds('#nav-search').height,
+        navCenter: bounds('#nav-search').top + bounds('#nav-search').height / 2,
+        rowWidth: active.getBoundingClientRect().width,
+        rowHeight: active.getBoundingClientRect().height,
       };
     });
     assert.ok(layout.spread <= 1 && layout.brandMatches && layout.sideMatches, JSON.stringify(layout));
@@ -102,13 +103,15 @@ try {
     assert.equal(layout.iconSize, '21px');
     assert.equal(layout.addSize, 26);
     assert.ok(parseFloat(layout.radius) >= layout.rowHeight / 2, 'Selected navigation has fully rounded ends');
-    assert.equal(layout.inset, width <= 960 ? 8 : 13);
-    assert.equal(layout.rowHeight, 40);
+    assert.ok(layout.inset >= 5 && layout.inset <= 13, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.rowHeight - layout.rowWidth * 36 / 182) < .05, JSON.stringify(layout));
     assert.ok(layout.ordered && Math.abs(layout.seekTop) < 4, JSON.stringify(layout));
     assert.ok(Math.abs(layout.middle[2] - width / 2) < 1);
     assert.equal(layout.timeline, width > 1000);
     if (width === 1039) {
-      assert.equal(layout.navTop, 72);
+      assert.equal(layout.navCenter, 92);
+      assert.equal(layout.rowWidth, 182);
+      assert.equal(layout.rowHeight, 36);
       assert.equal(layout.y, 32);
       console.log('Title and sidebar:', JSON.stringify(layout));
     }

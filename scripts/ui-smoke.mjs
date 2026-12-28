@@ -287,8 +287,12 @@ try {
   assert.ok(await focused(local.first()), 'Focus stays on the moved playlist across consecutive shortcuts');
   await page.locator('#sidebar-local-playlists').getByText('本机歌单').click();
   const selectedPlaylist = page.locator('.sidebar .sidebar-list-button[aria-current="page"]');
-  const isPill = button => parseFloat(getComputedStyle(button).borderRadius) >= button.offsetHeight / 2;
-  assert.ok(await selectedPlaylist.evaluate(isPill), 'Current local playlist has fully rounded ends');
+  const isPill = button => {
+    const { width, height } = button.getBoundingClientRect();
+    return width > 0 && Math.abs(height - width * 36 / 182) < .05 &&
+      parseFloat(getComputedStyle(button).borderRadius) >= height / 2;
+  };
+  assert.ok(await selectedPlaylist.evaluate(isPill), 'Current local playlist has the selected pill shape');
   const decide = async accept => {
     await click('#action-body .action-danger');
     await page.locator('#action-confirmation').waitFor();
@@ -331,7 +335,7 @@ try {
   const pinned = page.locator('#sidebar-pinned-playlists button');
   assert.equal(await pinned.getAttribute('data-count'), '211');
   await resize(820, 560);
-  assert.ok(await pinned.evaluate(isPill), 'Current pinned playlist has fully rounded ends');
+  assert.ok(await pinned.evaluate(isPill), 'Current pinned playlist keeps the pill shape on a narrow sidebar');
   assert.ok(await pinned.evaluate(button => {
     const name = button.lastElementChild;
     const count = getComputedStyle(button, '::after');
