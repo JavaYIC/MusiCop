@@ -171,6 +171,29 @@ export interface AudioCandidate {
   match: Candidate;
   credit: string;
   albumAdvisory: boolean;
+  translatedArtist?: string;
+}
+
+// Only ask for a translation when the original title and release are exact,
+// a different script is present, and the page gives one unambiguous recording.
+export function translatedCandidate(song: Song, rows: readonly unknown[]): AudioCandidate | undefined {
+  const names = song.artist.split(' / ');
+  if (names.length > 2) return;
+  let result: AudioCandidate | undefined;
+  for (const raw of rows) {
+    const row = objectRow(raw);
+    if (!row || typeof row.singer !== 'string' || text(row.song) !== text(song.title) ||
+        text(row.album) !== text(song.album) || Math.abs(Number(row.time) * 1000 - song.durationMs) > 1000) continue;
+    const translated = row.singer.split(/[&、/]/u).map(s => s.trim());
+    if (translated.length !== names.length || translated.some(n => !n || n.length > 80) ||
+        !translated.some((n, i) => /\p{Script=Hangul}/u.test(n) && !/\p{Script=Hangul}/u.test(names[i]))) continue;
+    const translatedArtist = translated.join(' / ');
+    const candidate = audioCandidate({ ...song, artist: translatedArtist }, rows);
+    if (!candidate || rows[candidate.match.index] !== raw && row.rid !== candidate.match.rid ||
+        result && result.credit !== candidate.credit) return;
+    result = { ...candidate, translatedArtist };
+  }
+  return result;
 }
 
 function equivalentCredit(a: string, b: string, sameAlbum: boolean): boolean {
@@ -262,6 +285,7 @@ export function audioCandidate(song: Song, rows: readonly unknown[]): AudioCandi
 }
 
 export function confirmAudioRow(song: Song, detail: unknown, candidate: AudioCandidate): boolean {
+  if (candidate.translatedArtist) song = { ...song, artist: candidate.translatedArtist };
   const row = audioRow(song, detail);
   return !!row && row.credit === candidate.credit && verifyRecording(song, row.entry, candidate.match);
 }

@@ -22,6 +22,7 @@ interface Sample { id: string; time: number; cost: number }
 interface Options {
   parallelCatalog?: boolean;
   parallelFirst?: boolean;
+  confirmCredit?(song: Song, names: string[], signal: AbortSignal): Promise<boolean>;
   inspect?(url: URL, durationMs: number, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL | 'gone'>;
   verifyAudio?(url: URL, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL | 'gone'>;
   lx?: {
@@ -62,6 +63,7 @@ export class BackupSources {
     this.circuit = new SourceCircuit(now);
     this.kuwo = new KuwoProvider(options.request, options.cache, options.parallelCatalog, options.parallelFirst, {
       canVerifyAudio: !!options.verifyAudio, preferArtist: options.parallelFirst,
+      confirmCredit: options.confirmCredit,
       // The verified desktop reader can handle the high-quality renditions.
       // Stay on the standard tier for legacy/mobile readers and for recovery.
       quality: options.parallelFirst && options.verifyAudio ? 2 : 3,

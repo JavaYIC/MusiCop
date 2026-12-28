@@ -106,6 +106,7 @@ function connectWindow(
   const backups = new BackupSources({
     parallelCatalog: true,
     parallelFirst: true,
+    confirmCredit: (song, names, signal) => netease.confirmCredit(song, names, signal),
     inspect: (url, ms, signal, song) => kuwoMediaUrl(url.href)?.href === url.href
       ? remoteAudio.prepareKuwo(song, url, signal, true)
       : probeMedia(url, ms, signal),

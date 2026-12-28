@@ -152,6 +152,43 @@ test('a verified desktop stream is mandatory for conditional hits and no rank is
   assert.equal(writes, 0);
 });
 
+test('only the official artist ID and exact public translation can authorize a conditional credit', async () => {
+  for (const mode of ['ok', 'untrusted', 'wrong-id', 'other', 'bad-detail', 'preview', 'ambiguous', 'invalid-media', 'abort']) {
+    const calls = [], stop = new AbortController();
+    const api = new NeteaseProvider(join(tmpdir(), randomUUID(), 'missing'), () => ({
+      async song_detail() {
+        return { status: 200, body: { code: 200, songs: [{ id: 11, name: 'Song', ar: [{ id: 22, name: 'Band' }],
+          al: { name: '4' }, dt: 200600 }] } };
+      },
+      async artists(params) {
+        calls.push(params);
+        if (mode === 'abort') stop.abort();
+        return { status: 200, body: { code: 200, artist: { id: mode === 'wrong-id' ? 23 : 22,
+          name: 'Band', trans: mode === 'other' ? '가수' : '밴드' } } };
+      },
+    }));
+    const hit = { ...row, singer: '밴드', album: '4', preview: mode === 'preview' };
+    let checks = 0;
+    const chain = new BackupSources({
+      parallelFirst: true, parallelCatalog: true, fish: async () => undefined,
+      confirmCredit: (track, names, signal) => api.confirmCredit(track, names, signal),
+      inspect: async () => { throw Error('not an ordinary hit'); },
+      verifyAudio: async () => { checks++; return mode === 'invalid-media' ? 'invalid-media' : new URL('app://player/ok'); },
+      async request(url) {
+        if (url.hostname !== 'oiapi.net') return { status: 200, data: {} };
+        const list = mode === 'ambiguous' ? [hit, { ...hit, rid: 'MUSIC_56' }] : [hit];
+        return { status: 200, data: { code: 1, data: url.searchParams.has('n') ?
+          { ...detail, ...hit, singer: mode === 'bad-detail' ? '가수' : hit.singer } : list } };
+      },
+    });
+    const track = await api.song('11');
+    const result = await chain.resolve(mode === 'untrusted' ? structuredClone(track) : track, [], stop.signal);
+    assert.equal(result?.url, mode === 'ok' ? 'app://player/ok' : undefined, mode);
+    assert.equal(checks, ['ok', 'invalid-media'].includes(mode) ? 1 : 0);
+    assert.deepEqual(calls, ['untrusted', 'ambiguous', 'preview'].includes(mode) ? [] : [{ randomCNIP: false, id: '22' }]);
+  }
+});
+
 test('the independent MP3 byte count survives trusted metadata copies only', async () => {
   const api = new NeteaseProvider(join(tmpdir(), randomUUID(), 'missing'), () => ({
     async song_detail({ ids }) {

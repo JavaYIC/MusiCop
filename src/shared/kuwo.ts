@@ -1,7 +1,7 @@
 import type { ReportIssue } from './source-diagnostics.js';
 import type { Song } from './contracts.js';
 import type { FishReply } from './fish.js';
-import { confirmAudioRow, audioCandidate, type AudioCandidate } from './recording.js';
+import { confirmAudioRow, audioCandidate, translatedCandidate, type AudioCandidate } from './recording.js';
 
 import { KUWO_PAGE_SIZE as PAGE_SIZE, objectRow as record, recordingId as matchingId, rankedRecordings, verifyRecording, type RecordingMatch, searchable,
   artistQuery, kuwoMediaUrl, oiQuery as kuwoQuery, oiData } from './kuwo-catalog.js';
@@ -39,6 +39,7 @@ function recording(choice: Choice) {
 }
 
 interface SearchOptions {
+  confirmCredit?(song: Song, names: string[], signal: AbortSignal): Promise<boolean>;
   canVerifyAudio?: boolean;
   preferArtist?: boolean;
   quality?: 2 | 3;
@@ -151,6 +152,13 @@ export class KuwoProvider {
       if (!Array.isArray(list)) return;
       const rows = list.slice(0, PAGE_SIZE);
       const choices = this.choices(song, rows, byArtist, retry);
+      if (!choices.length && !pass && !warm && signal && this.options.canVerifyAudio && this.options.confirmCredit) {
+        const candidate = translatedCandidate(song, rows);
+        if (candidate?.translatedArtist && await this.options.confirmCredit(song, candidate.translatedArtist.split(' / '), signal)) {
+          choices.push(candidate);
+        }
+        if (signal.aborted) return;
+      }
       if (first && !choices.slice(0, 2).some(choice => recording(choice).index === 0)) {
         first.cancel();
         first = undefined;
@@ -213,7 +221,9 @@ export class KuwoProvider {
 
   private choices(song: Song, rows: unknown[], byArtist: boolean, retry?: Choice): Choice[] {
     const matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
-    const conditional = !matches.length && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
+    const conditional = !matches.length && this.options.canVerifyAudio
+      ? retry && 'match' in retry && retry.translatedArtist ? translatedCandidate(song, rows) : audioCandidate(song, rows)
+      : undefined;
     if (!retry) return conditional ? [conditional] : matches;
 
     // A second keyword can change the ordering, never the recording. Both

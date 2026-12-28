@@ -99,7 +99,8 @@ function cdnUrl(value: unknown): string | undefined {
 // A reference from the provider only. Object spread preserves the symbol in
 // our metadata cache, while JSON and renderer IPC cannot supply or persist it.
 const mp3Bytes = Symbol('catalogue MP3 bytes');
-type CatalogSong = Song & { [mp3Bytes]?: number };
+const artistIds = Symbol('catalogue artist IDs');
+type CatalogSong = Song & { [mp3Bytes]?: number; [artistIds]?: string[] };
 
 export function catalogMp3Bytes(track: CatalogSong): number | undefined {
   return track[mp3Bytes];
@@ -113,11 +114,14 @@ function song(value: unknown): CatalogSong | undefined {
   const album = record(entry.al ?? entry.album);
   const isrc = normalizeIsrc(entry.isrc ?? entry.ISRC);
   const reference = catalogHighBytes(entry);
+  const artists = array(entry.ar ?? entry.artists).map(record);
+  const ids = artists.map(a => neteaseId(a.id));
   return {
     id,
     title,
     ...alternateTitle(entry),
-    artist: array(entry.ar ?? entry.artists).map(artist => string(record(artist).name)).filter(Boolean).join(' / '),
+    artist: artists.map(a => string(a.name)).filter(Boolean).join(' / '),
+    ...(ids.length && ids.length <= 2 && ids.every(Boolean) && artists.every(a => string(a.name)) ? { [artistIds]: ids } : {}),
     album: string(album.name),
     ...(isrc ? { isrc } : {}),
     ...(reference ? { [mp3Bytes]: reference } : {}),
@@ -219,6 +223,7 @@ async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [2
 export class NeteaseProvider {
   private readonly releases = new Map<string, { match?: PublicRelease; expires: number }>();
   private readonly releaseCircuit = new SourceCircuit<'catalogue'>();
+  private readonly creditCircuit = new SourceCircuit<'artist'>();
   onSessionChange?: () => void;
   // Replace the whole cache on session changes so late responses cannot refill it.
   private metadata = new TrackMetadata();
@@ -301,6 +306,34 @@ export class NeteaseProvider {
       const { body } = await request(() => this.client().song_detail({ ...requestOptions, ids: track }));
       return array(record(body).songs).map(song).find((item) => item?.id === track);
     });
+  }
+
+  // A competing catalogue cannot supply the ID or authorize an alias itself.
+  // Verify each translated name against the public record of the original ID.
+  async confirmCredit(track: CatalogSong, proposed: string[], parent: AbortSignal): Promise<boolean> {
+    const ids = track[artistIds], names = track.artist.split(' / ');
+    if (!ids || !ids.length || ids.length > 2 || ids.length !== names.length || names.length !== proposed.length ||
+        !proposed.every(n => n.trim() && n.length <= 80) || parent.aborted) return false;
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(650)]);
+    for (const [index, id] of ids.entries()) {
+      if (names[index] === proposed[index]) continue;
+      const done = this.creditCircuit.begin('artist', signal);
+      if (!done) return false;
+      try {
+        const cancelled = new Promise<undefined>(resolve => {
+          signal.addEventListener('abort', () => resolve(undefined), { once: true });
+        });
+        const response = await Promise.race([request(() => this.client().artists({ ...requestOptions, id })), cancelled]);
+        done();
+        if (!response || signal.aborted) return false;
+        const a = record(record(response.body).artist);
+        if (neteaseId(a.id) !== id || a.name !== names[index] || a.trans !== proposed[index]) return false;
+      } catch (error) {
+        done(error instanceof NeteaseError ? error.statusCode ?? 0 : 0);
+        return false;
+      }
+    }
+    return !signal.aborted;
   }
 
   // No session credentials or media links are saved for other catalogue releases.
