@@ -248,13 +248,17 @@ interface DesktopPlugins {
   setPluginEnabled(id: string, enabled: boolean): Promise<boolean>;
 }
 
-interface DesktopSearch {
+interface DesktopDiscovery {
   searchHint(): Promise<SearchHint | undefined>;
+  homeDaily(): Promise<Song[]>;
+  homePlaylists(): Promise<Playlist[]>;
+  homeNewSongs(): Promise<Song[]>;
+  homeFM(): Promise<Song[]>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopSearch {}
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery {}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopSearch> {
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery> {
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

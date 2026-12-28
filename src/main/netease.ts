@@ -19,6 +19,8 @@ const PAGE_SIZE = 100;
 const METADATA_LIMIT = 1_000;
 const METADATA_TTL_MS = 5 * 60_000;
 const requestOptions = { randomCNIP: false };
+const homeLimits = { daily: 40, playlists: 24, newSongs: 20, fm: 10 };
+type HomeSection = keyof typeof homeLimits;
 
 type ApiResponse = NeteaseApi.Response<unknown>;
 type JsonObject = Record<string, unknown>;
@@ -227,6 +229,8 @@ export class NeteaseProvider {
   onSessionChange?: () => void;
   // Replace the whole cache on session changes so late responses cannot refill it.
   private metadata = new TrackMetadata();
+  private readonly homeRequests = new Map<HomeSection, Promise<ApiResponse>>();
+  private readonly homeCircuit = new SourceCircuit<HomeSection>();
   private cookie?: string;
   private profile?: Account;
   private accountRequest?: Promise<Account | null>;
@@ -259,6 +263,72 @@ export class NeteaseProvider {
     const display = clean(data.showKeyword);
     return { query, display: display && display.length <= 100 ? display : query };
   }
+
+  // A slow or rate-limited recommendation must not block other sections or playback.
+  private async homeData(section: HomeSection): Promise<JsonObject> {
+    const session = this.metadata;
+    await this.restored;
+    const cookie = this.cookie;
+    if ((section === 'daily' || section === 'fm') && (!cookie || !await this.account())) return {};
+    if (session !== this.metadata) return {};
+    let job = this.homeRequests.get(section);
+    if (!job) {
+      const done = this.homeCircuit.begin(section, new AbortController().signal);
+      if (!done) return {};
+      job = request(() => {
+        const options = cookie ? { ...requestOptions, cookie } : { ...requestOptions };
+        switch (section) {
+          case 'daily': return this.client().recommend_songs(options);
+          case 'fm': return this.client().personal_fm(options);
+          case 'playlists': return this.client().personalized({ ...options, limit: homeLimits.playlists });
+          case 'newSongs': return this.client().personalized_newsong({ ...requestOptions, limit: homeLimits.newSongs });
+        }
+      });
+      this.homeRequests.set(section, job);
+      job.then(() => done(), error => done(error instanceof NeteaseError ? error.statusCode ?? 0 : 0))
+        .finally(() => { if (this.homeRequests.get(section) === job) this.homeRequests.delete(section); });
+    }
+    const { body } = await job;
+    return session === this.metadata ? record(body) : {};
+  }
+
+  async homePlaylists(): Promise<Playlist[]> {
+    const session = this.metadata;
+    const { result } = await this.homeData('playlists');
+    if (session !== this.metadata) return [];
+    const lists = new Map<string, Playlist>();
+    for (const value of array(result)) {
+      const row = record(value);
+      const item = playlist({ ...row, coverImgUrl: row.picUrl ?? row.coverImgUrl });
+      if (item && item.name.trim() && !lists.has(item.id)) lists.set(item.id, item);
+      if (lists.size === homeLimits.playlists) break;
+    }
+    return [...lists.values()];
+  }
+
+  private async homeSongs(section: Exclude<HomeSection, 'playlists'>): Promise<Song[]> {
+    const metadata = this.metadata;
+    const data = await this.homeData(section);
+    if (metadata !== this.metadata) return [];
+    const rows = section === 'daily' ? record(data.data).dailySongs
+      : section === 'newSongs' ? data.result : data.data;
+    const tracks = new Map<string, Song>();
+    for (const row of array(rows)) {
+      const entry = record(row);
+      const track = song(section === 'newSongs' ? entry.song : entry);
+      if (!track?.title.trim() || !track.artist.trim() || tracks.has(track.id)) continue;
+      track.cover ??= cdnUrl(entry.picUrl);
+      tracks.set(track.id, track);
+      if (tracks.size === homeLimits[section]) break;
+    }
+    const items = [...tracks.values()];
+    metadata.remember(items);
+    return items;
+  }
+
+  homeDaily(): Promise<Song[]> { return this.homeSongs('daily'); }
+  homeNewSongs(): Promise<Song[]> { return this.homeSongs('newSongs'); }
+  homeFM(): Promise<Song[]> { return this.homeSongs('fm'); }
 
   async search(query: string): Promise<Song[]> {
     if (typeof query !== 'string') throw new NeteaseError('请输入歌曲或歌手。');
@@ -468,6 +538,7 @@ export class NeteaseProvider {
       throw new NeteaseError('网易云没有确认登录，请重新扫码。');
     }
     if (!await this.persistSession(pending.confirmedCookie, pending)) return { status: 'expired' };
+    this.homeRequests.clear();
     this.metadata = new TrackMetadata();
     this.releases.clear();
     this.cookie = pending.confirmedCookie;
@@ -546,6 +617,7 @@ export class NeteaseProvider {
     } catch {
       throw new NeteaseError('无法删除本地登录信息，请检查应用数据目录后重试。');
     }
+    this.homeRequests.clear();
     this.metadata = new TrackMetadata();
     this.releases.clear();
     this.cookie = undefined;

@@ -237,6 +237,10 @@ function connectWindow(
   }
 
   handle('searchHint', () => netease.searchHint());
+  handle('homeDaily', () => netease.homeDaily());
+  handle('homePlaylists', () => netease.homePlaylists());
+  handle('homeNewSongs', () => netease.homeNewSongs());
+  handle('homeFM', () => netease.homeFM());
   handle('search', async (input) => {
     const query = validateText(input, 100);
     const key = query.toLowerCase();
