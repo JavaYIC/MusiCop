@@ -121,8 +121,8 @@
     }
     .nav-button:is(.active, [aria-current="page"]) {
       border-radius: 999px;
-      background: var(--my-primary, var(--accent));
-      color: var(--my-on-primary, var(--accent-text));
+      background: color-mix(in srgb, var(--my-primary, var(--accent)) 12%, transparent);
+      color: color-mix(in srgb, var(--my-ink, var(--rail-ink)) 92%, var(--my-contrast, var(--text)));
       font-weight: 670;
 
       .nav-icon, &::after { color: inherit; }
@@ -159,5 +159,5 @@
   inset: 8px 4px auto;
   height: 7px;
   border-radius: 999px;
-  background: var(--tile-primary);
+  background: color-mix(in srgb, var(--tile-primary) 12%, transparent);
 }

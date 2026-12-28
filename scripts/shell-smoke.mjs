@@ -85,8 +85,8 @@ try {
         width: innerWidth, spread: Math.max(...centers) - Math.min(...centers), y: centers[0],
         brandMatches: getComputedStyle($('.brand-name')).color === color('#play-toggle'),
         sideMatches: color('.sidebar') === color('.app-shell'),
-        activeMatches: getComputedStyle(active).backgroundColor === color('#play-toggle') &&
-          getComputedStyle(active).color === getComputedStyle($('#play-toggle')).color,
+        activeMatches: getComputedStyle(active).backgroundColor !== color('#play-toggle') &&
+          getComputedStyle(active).color === getComputedStyle(active.querySelector('.nav-icon'), '::before').backgroundColor,
         icons: icons.every(icon => icon.maskImage !== 'none') && new Set(icons.map(icon => icon.maskImage)).size,
         iconSize: getComputedStyle($('#nav-search .nav-icon'), '::before').width,
         addSize: bounds('#new-playlist').width,

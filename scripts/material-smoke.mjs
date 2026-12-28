@@ -129,6 +129,9 @@ async function verifyPreviews() {
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     const palette = getComputedStyle(document.querySelector('#material-palette'), '::before');
     if (palette.maskImage === 'none' || !parseFloat(palette.width)) failures.push('toolbar icon');
+    const reference = document.createElement('span');
+    reference.style.cssText = 'position:absolute;visibility:hidden;color:color-mix(in srgb, var(--my-ink) 92%, var(--my-contrast))';
+    document.body.append(reference);
     for (const button of dialog.querySelectorAll('button[data-scheme]')) {
       button.click();
       await new Promise(resolve => requestAnimationFrame(resolve));
@@ -139,12 +142,14 @@ async function verifyPreviews() {
       const play = getComputedStyle(document.querySelector('#play-toggle'));
       const active = document.querySelector('.sidebar [aria-current="page"]');
       const row = getComputedStyle(active);
+      reference.style.backgroundColor = 'color-mix(in srgb, ' + play.backgroundColor + ' 12%, transparent)';
+      const expected = getComputedStyle(reference);
       const previewStyle = getComputedStyle(preview);
       if (button.getAttribute('aria-pressed') !== 'true' || document.documentElement.dataset.scheme !== id ||
           shell.backgroundColor !== previewStyle.backgroundColor ||
           sidebar.backgroundColor !== previewStyle.backgroundColor ||
           sidebar.backgroundColor !== getComputedStyle(preview.querySelector('.my-mini-side')).backgroundColor ||
-          row.backgroundColor !== play.backgroundColor || row.color !== play.color ||
+          row.backgroundColor !== expected.backgroundColor || row.color !== expected.color ||
           getComputedStyle(active.querySelector('.nav-icon'), '::before').backgroundColor !== row.color ||
           getComputedStyle(preview.querySelector('.my-mini-side'), '::after').backgroundColor !== row.backgroundColor ||
           getComputedStyle(document.querySelector('.brand-name')).color !== play.backgroundColor ||
@@ -154,6 +159,7 @@ async function verifyPreviews() {
         failures.push(id);
       }
     }
+    reference.remove();
     return failures;
   });
   assert.deepEqual(results, [], 'Preview mismatch: ' + results.join(', '));
