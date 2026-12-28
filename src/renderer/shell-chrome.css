@@ -120,6 +120,7 @@
       letter-spacing: normal;
     }
     .nav-button:is(.active, [aria-current="page"]) {
+      border-radius: 999px;
       background: var(--my-primary, var(--accent));
       color: var(--my-on-primary, var(--accent-text));
       font-weight: 670;
@@ -147,7 +148,7 @@
     }
   }
   &.my-capsule .sidebar { padding-inline: 9px; }
-  &.my-capsule .sidebar .nav-button { border-radius: 20px; }
+  &.my-capsule .sidebar .nav-button { border-radius: 999px; }
 }
 
 /* The rail in a theme thumbnail uses the same role as the live sidebar. */
@@ -157,6 +158,6 @@
   position: absolute;
   inset: 8px 4px auto;
   height: 7px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--tile-primary);
 }

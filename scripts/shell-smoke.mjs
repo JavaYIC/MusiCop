@@ -101,7 +101,7 @@ try {
     assert.equal(layout.icons, 6);
     assert.equal(layout.iconSize, '21px');
     assert.equal(layout.addSize, 26);
-    assert.equal(layout.radius, '8px');
+    assert.ok(parseFloat(layout.radius) >= layout.rowHeight / 2, 'Selected navigation has fully rounded ends');
     assert.equal(layout.inset, width <= 960 ? 8 : 13);
     assert.equal(layout.rowHeight, 40);
     assert.ok(layout.ordered && Math.abs(layout.seekTop) < 4, JSON.stringify(layout));

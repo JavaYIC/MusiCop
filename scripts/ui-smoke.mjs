@@ -286,6 +286,9 @@ try {
   assert.deepEqual(await counts(), ['1', '0']);
   assert.ok(await focused(local.first()), 'Focus stays on the moved playlist across consecutive shortcuts');
   await page.locator('#sidebar-local-playlists').getByText('本机歌单').click();
+  const selectedPlaylist = page.locator('.sidebar .sidebar-list-button[aria-current="page"]');
+  const isPill = button => parseFloat(getComputedStyle(button).borderRadius) >= button.offsetHeight / 2;
+  assert.ok(await selectedPlaylist.evaluate(isPill), 'Current local playlist has fully rounded ends');
   const decide = async accept => {
     await click('#action-body .action-danger');
     await page.locator('#action-confirmation').waitFor();
@@ -328,6 +331,7 @@ try {
   const pinned = page.locator('#sidebar-pinned-playlists button');
   assert.equal(await pinned.getAttribute('data-count'), '211');
   await resize(820, 560);
+  assert.ok(await pinned.evaluate(isPill), 'Current pinned playlist has fully rounded ends');
   assert.ok(await pinned.evaluate(button => {
     const name = button.lastElementChild;
     const count = getComputedStyle(button, '::after');
