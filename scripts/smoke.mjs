@@ -116,6 +116,10 @@ try {
       window.music.playlistTracks('unknown', '1'), window.music.stream('demo', 'missing'),
       window.music.lyrics('unknown', '1'), window.music.download('not-a-grant'),
       window.music.stream('netease', '1', ['fish']), window.music.stream('netease', '1', ['kuwo', 'kuwo']),
+      window.music.stream('netease', '1', 'official'), window.music.stream('netease', '1', 'alternate'),
+      window.music.stream('netease', '1', 'public-release'), window.music.stream('demo', 'morning', 'official'),
+      window.music.stream('netease', '1', 'unknown'),
+      window.music.stream('netease', '1', [], 'no'), window.music.stream('demo', 'morning', [], true),
       window.music.desktopCommand('unknown'),
       window.music.saveLibrary(null), window.music.saveLibrary({ lists: [] }), window.music.saveAppearance({}),
     ];

@@ -10,6 +10,7 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
   const fixture = await app.evaluateHandle(({ app, dialog }, { selection, destination }) => {
     const requireApp = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     const { NeteaseProvider, NeteasePlaybackError } = requireApp('./dist/main/netease.js');
+    const { BackupSources } = requireApp('./dist/shared/backup-sources.js');
     const https = requireApp('./dist/main/public-https.js');
     const { Readable } = process.getBuiltinModule('stream');
     const path = process.getBuiltinModule('path');
@@ -19,8 +20,9 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
       open: dialog.showOpenDialog, save: dialog.showSaveDialog, confirm: dialog.showMessageBox,
       json: https.readPublicJson, audio: https.openPublicHttps,
       song: NeteaseProvider.prototype.song, stream: NeteaseProvider.prototype.stream,
+      search: NeteaseProvider.prototype.search, resolve: BackupSources.prototype.resolve,
     };
-    const test = { accept: true, prompts: [], saves: 0, queries: [], mode: 'play' };
+    const test = { accept: true, prompts: [], saves: 0, queries: [], backups: [], mode: 'play' };
     const started = Promise.withResolvers();
     const continueSave = Promise.withResolvers();
     const closePrompt = Promise.withResolvers();
@@ -36,15 +38,23 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     dialog.showSaveDialog = async () => { test.saves++; return { canceled: false, filePath: destination }; };
     NeteaseProvider.prototype.song = async id => ({
       source: 'netease', id, title: '晨间来信', artist: 'MusiCop', album: 'QA',
-      durationMs: test.mode === 'wrong' ? 30000 : 24000,
+      durationMs: 24000,
     });
+    NeteaseProvider.prototype.search = async () => [await NeteaseProvider.prototype.song('10001')];
+    BackupSources.prototype.resolve = async ({ id }) => {
+      test.backups.push([id, test.mode]);
+      if (test.mode === 'wrong') return {
+        url: 'https://media.example.org/fallback.wav',
+        media: { providerName: 'Fixture backup', backupSource: 'gd', backupAttempts: ['gd'], durationMs: 24000 },
+      };
+    };
     NeteaseProvider.prototype.stream = async () => {
       throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', 'Fixture');
     };
     https.readPublicJson = async url => {
       if (url.origin !== 'https://api.example.org') throw new Error('Unexpected provider');
       test.queries.push(url.pathname + url.search);
-      return { status: 200, data: { url: 'https://media.example.org/test.wav', durationMs: test.mode === 'wrong' ? 30000 : 24000,
+      return { status: 200, data: { url: 'https://media.example.org/test.wav', durationMs: 24000,
         attribution: 'MusiCop', downloadAllowed: test.mode !== 'play', licenseUrl: 'https://media.example.org/license' } };
     };
     https.openPublicHttps = async (url, { range }) => {
@@ -53,11 +63,18 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
         started.resolve(true);
         await continueSave.promise;
       }
+      let data = wav;
+      if (test.mode === 'wrong' || test.mode === 'exhausted') {
+        const size = 11 * wav.readUInt32LE(28);
+        data = Buffer.from(wav.subarray(0, 44 + size));
+        data.writeUInt32LE(size + 36, 4);
+        data.writeUInt32LE(size, 40);
+      }
       const start = Number(range?.match(/^bytes=(\d+)-/)?.[1] || '0');
-      const end = Math.min(Number(range?.match(/-(\d+)$/)?.[1] ?? wav.length - 1), wav.length - 1);
-      const response = Readable.from([wav.subarray(start, end + 1)]);
+      const end = Math.min(Number(range?.match(/-(\d+)$/)?.[1] ?? data.length - 1), data.length - 1);
+      const response = Readable.from([data.subarray(start, end + 1)]);
       response.headers = { 'content-type': 'audio/wav', 'content-length': String(end - start + 1), 'accept-ranges': 'bytes' };
-      if (range) response.headers['content-range'] = 'bytes ' + start + '-' + end + '/' + wav.length;
+      if (range) response.headers['content-range'] = 'bytes ' + start + '-' + end + '/' + data.length;
       response.statusCode = range ? 206 : 200;
       return response;
     };
@@ -65,7 +82,8 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
       continueSave.resolve();
       Object.assign(dialog, { showOpenDialog: original.open, showSaveDialog: original.save, showMessageBox: original.confirm });
       Object.assign(https, { readPublicJson: original.json, openPublicHttps: original.audio });
-      Object.assign(NeteaseProvider.prototype, { song: original.song, stream: original.stream });
+      Object.assign(NeteaseProvider.prototype, { song: original.song, stream: original.stream, search: original.search });
+      BackupSources.prototype.resolve = original.resolve;
     } };
   }, { selection, destination });
   const click = selector => page.locator(selector).first().click();
@@ -78,6 +96,8 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     await page.waitForFunction(() => document.querySelector('#audio').paused);
   };
   const download = page.locator('#download-track');
+  const backupUrl = 'https://media.example.org/fallback.wav';
+  await page.route(backupUrl, route => route.fulfill({ path: path.join(project, 'dist/media/morning.wav'), contentType: 'audio/wav' }));
   try {
     await click('#nav-plugins');
     await click('#install-plugin');
@@ -90,8 +110,21 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     await play();
     assert.ok(await download.isHidden());
     await fixture.evaluate(({ test }) => { test.mode = 'wrong'; });
+    await page.locator('#audio').evaluate(audio => {
+      window.resolverStarts = [];
+      audio.addEventListener('playing', () => window.resolverStarts.push(audio.duration));
+    });
     await click('#search-results [data-song-id="10001"] .track-select');
-    await page.locator('#library-playback-status-text').filter({ hasText: '时长' }).waitFor();
+    await page.waitForFunction(url => {
+      const audio = document.querySelector('#audio');
+      return audio.currentSrc === url && !audio.paused && audio.currentTime > .05;
+    }, backupUrl);
+    assert.deepEqual(await page.evaluate(() => window.resolverStarts), [24]);
+    assert.ok(await download.isHidden());
+    await fixture.evaluate(({ test }) => { test.mode = 'exhausted'; });
+    await click('#search-results [data-song-id="10001"] .track-select');
+    await page.locator('#library-playback-login').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.resolverStarts), [24]);
     assert.ok(await download.isHidden());
     await fixture.evaluate(({ test }) => { test.mode = 'save'; });
     await click('#library-playback-retry');
@@ -139,13 +172,15 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
     const result = await fixture.evaluate(({ test }) => test);
     assert.equal(result.saves, 1);
     assert.deepEqual(result.prompts, Array(3).fill([0, 0, true]));
-    assert.deepEqual(result.queries, Array(4).fill('/resolve?id=10001'));
+    assert.deepEqual(result.queries, Array(5).fill('/resolve?id=10001'));
+    assert.deepEqual(result.backups, [['10001', 'wrong'], ['10001', 'exhausted']]);
     await click('#nav-search');
     await click('#search-results [data-song-id="shore"] .track-select');
     await page.waitForFunction(() => document.querySelector('#audio').currentTime > .05);
     await click('#play-toggle');
     console.log('Resolver consent, playback-only, duration mismatch, keep downloading on close, WAV save, replacement and removal passed');
   } finally {
+    await page.unroute(backupUrl);
     await fixture.evaluate(handle => handle.restore());
     await fixture.dispose();
   }

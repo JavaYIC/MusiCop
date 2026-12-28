@@ -126,6 +126,21 @@ test('no speculation for missing URLs, other songs, changed sessions or old prev
   }
 });
 
+test('a refused repeat cannot grant speculative media or leave stale preview evidence', async () => {
+  const { planner, events, state } = fixture();
+  state.official = async () => preview;
+  await planner.play('11');
+  events.length = 0;
+  state.official = async () => { throw Error('denied'); };
+  await assert.rejects(planner.play('11'), /denied/);
+  assert.ok(!events.includes('grant'));
+  await assert.rejects(planner.play('11', ['gd']), /Invalid/);
+  events.length = 0;
+  state.official = async () => direct;
+  await planner.play('11');
+  assert.deepEqual(events, ['check 11', 'grant']);
+});
+
 test('switching accounts discards a pending repeat, its authorization and previous continuations', async () => {
   const { planner, events, state, backups } = fixture();
   state.official = async () => preview;
@@ -186,6 +201,119 @@ for (const stage of ['first', 'retry', 'repeat']) {
     }
   });
 }
+
+test('an old selection without duration requires matching public metadata before its first grant', async () => {
+  for (const patch of [{}, { durationMs: 0 }, { durationMs: NaN }, { id: '22' }, { source: 'plugin' }]) {
+    const events = [];
+    const planner = new PlaybackPlanner({
+      async official() { return direct; },
+      async song(id) { return { id, source: 'netease', durationMs: 241000, ...patch }; },
+      grant(url) { events.push('grant'); return url; },
+      backups: { start: assert.fail },
+    });
+    const result = await planner.play('11', [], true);
+    const valid = !Object.keys(patch).length;
+    assert.equal(result.ok, valid);
+    assert.equal(events.includes('grant'), valid);
+    if (valid) assert.equal(result.media.durationMs, 241000);
+    else await assert.rejects(planner.play('11', 'official'), /Invalid/);
+  }
+});
+
+test('rejected primary media continues from metadata without repeating rights checks or assuming a preview', async () => {
+  const events = [];
+  const metadata = Promise.withResolvers();
+  const planner = new PlaybackPlanner({
+    parallelMetadata: true,
+    async official() { events.push('official'); return direct; },
+    song() { events.push('metadata'); return metadata.promise; },
+    async alternate(track, signal, progress) {
+      const id = ['one', 'two'].find(id => !progress.tried.has(id));
+      assert.equal(signal.aborted, false);
+      assert.equal(track.id, '11');
+      if (!id) return;
+      events.push(id);
+      progress.tried.add(id);
+      return { ok: true, url: 'app://player/stream/' + id, media: { pluginId: id, providerName: id } };
+    },
+    async publicRelease() { events.push('unexpected release'); },
+    backups: { async start(_, failure) { events.push('backups'); return failure; } },
+  });
+  assert.deepEqual(await planner.play('11'), direct);
+  await assert.rejects(planner.play('11', 'alternate'), /Invalid/);
+  await assert.rejects(planner.play('12', 'official'), /Invalid/);
+  await assert.rejects(planner.play('11', ['gd']), /Invalid/);
+  const first = planner.play('11', 'official');
+  await flush();
+  assert.deepEqual(events, ['official', 'metadata']);
+  metadata.resolve({ source: 'netease', id: '11', durationMs: 180000 });
+  assert.equal((await first).media.alternate, true);
+  await assert.rejects(planner.play('11', 'official'), /Invalid/);
+  assert.equal((await planner.play('11', 'alternate')).media.pluginId, 'two');
+  const failure = await planner.play('11', 'alternate');
+  assert.equal(failure.code, 'FULL_STREAM_UNAVAILABLE');
+  await assert.rejects(planner.play('11', 'alternate'), /Invalid/);
+  assert.deepEqual(events, ['official', 'metadata', 'one', 'two', 'backups']);
+});
+
+test('a failed registered resolver continues with the original guest prompt and the same verified track', async () => {
+  const events = [];
+  const track = { source: 'netease', id: '11', durationMs: 180000 };
+  const planner = new PlaybackPlanner({
+    async official() { events.push('official'); return preview; },
+    async song() { events.push('song'); return track; },
+    async alternate(_, __, progress) {
+      if (progress.tried.size) throw new Error('second resolver unavailable');
+      progress.tried.add('first');
+      return { ok: true, url: 'app://player/stream/first', media: { providerName: 'first' } };
+    },
+    async publicRelease() { events.push('release'); },
+    backups: { async start(song, failure) { events.push('backup'); assert.equal(song, track); return failure; } },
+  });
+  assert.ok((await planner.play(track.id)).media.alternate);
+  const denied = await planner.play(track.id, 'alternate');
+  assert.equal(denied.code, preview.code);
+  assert.deepEqual(events, ['official', 'song', 'backup', 'release']);
+});
+
+test('new selections and session changes discard direct and backup continuations', async () => {
+  for (const reset of [false, true]) {
+    const { planner, state } = fixture();
+    await planner.play('11');
+    if (reset) planner.resetSession();
+    else await planner.play('22');
+    await assert.rejects(planner.play('11', 'official'), /Invalid/);
+    state.official = async () => missing;
+    const backup = await planner.play('11');
+    if (reset) planner.resetSession();
+    else await planner.play('22');
+    await assert.rejects(planner.play('11', backup.media.backupAttempts), /Invalid/);
+  }
+});
+
+test('a stale resolver can neither return its registered media nor continue into backups', async () => {
+  for (const reset of [false, true]) {
+    const gate = Promise.withResolvers();
+    let signal, queries = 0;
+    const planner = new PlaybackPlanner({
+      async official() { return direct; },
+      async song(id) { return { source: 'netease', id, durationMs: 180000 }; },
+      async alternate(_, current) { signal = current; return gate.promise; },
+      backups: { resetSession() {}, async start() { queries++; return missing; } },
+    });
+    await planner.play('11');
+    const abandoned = planner.play('11', 'official');
+    await flush();
+    assert.equal(signal.aborted, false);
+    if (reset) planner.resetSession();
+    else await planner.play('22');
+    assert.equal(signal.aborted, true);
+    gate.resolve({ ok: true, url: 'app://player/stream/old', media: { providerName: 'old' } });
+    await assert.rejects(abandoned, reset ? /登录状态/ : /切换歌曲/);
+    await assert.rejects(planner.play('11', 'alternate'), /Invalid/);
+    assert.equal(queries, 0);
+  }
+});
 
 test('a superseded lookup settling cannot detach the next selection from cancellation', async () => {
   const { planner, state } = fixture();

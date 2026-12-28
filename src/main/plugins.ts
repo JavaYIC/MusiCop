@@ -3,6 +3,7 @@ import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PluginInfo, ResolvedAudio, Song } from '../shared/contracts.js';
 import { publicHttpsUrl, readPublicJson } from './public-https.js';
+import type { ResolverProgress } from '../shared/playback-planner.js';
 
 export class PluginError extends Error {}
 
@@ -182,10 +183,11 @@ async function resolveTrack(
   id: string,
   expectedDuration: number,
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<ResolvedAudio | undefined> {
   const requestUrl = new URL(plugin.endpoint);
   requestUrl.searchParams.set('id', id);
-  const result = await readPublicJson(requestUrl, { timeoutMs, maxBytes: maxResolverBytes });
+  const result = await readPublicJson(requestUrl, { timeoutMs, maxBytes: maxResolverBytes, signal });
   if (result.status !== 200) return undefined;
 
   const fields = ['url', 'durationMs', 'downloadAllowed', 'attribution', 'licenseUrl'];
@@ -329,7 +331,7 @@ export class PluginCatalog {
     return catalog.tracks.find(({ track }) => track.id === id);
   }
 
-  async resolve(id: string, expectedDuration: number): Promise<ResolvedAudio | undefined> {
+  async resolve(id: string, expectedDuration: number, signal: AbortSignal, progress: ResolverProgress): Promise<ResolvedAudio | undefined> {
     if (typeof id !== 'string' || !neteaseIdPattern.test(id) || !Number.isFinite(expectedDuration) || expectedDuration <= 0) {
       return undefined;
     }
@@ -338,14 +340,16 @@ export class PluginCatalog {
     const resolvers = [...plugins.values()]
       .filter((plugin): plugin is Resolver => 'endpoint' in plugin)
       .sort((first, second) => first.info.id.localeCompare(second.info.id));
-    const deadline = performance.now() + resolutionBudgetMs;
     for (const resolver of resolvers) {
-      if (plugins.get(resolver.info.id) !== resolver) continue;
-      const timeLeft = Math.floor(deadline - performance.now());
-      if (timeLeft <= 0) break;
-      const resolved = await resolveTrack(resolver, id, expectedDuration, Math.min(timeLeft, resolverTimeoutMs))
+      if (plugins.get(resolver.info.id) !== resolver || progress.tried.has(resolver.info.id)) continue;
+      const timeLeft = Math.floor(resolutionBudgetMs - progress.spentMs);
+      if (signal.aborted || timeLeft <= 0) break;
+      progress.tried.add(resolver.info.id);
+      const started = performance.now();
+      const resolved = await resolveTrack(resolver, id, expectedDuration, Math.min(timeLeft, resolverTimeoutMs), signal)
         .catch(() => undefined);
-      if (resolved && plugins.get(resolver.info.id) === resolver) return resolved;
+      progress.spentMs += performance.now() - started;
+      if (resolved && !signal.aborted && plugins.get(resolver.info.id) === resolver) return resolved;
     }
     return undefined;
   }

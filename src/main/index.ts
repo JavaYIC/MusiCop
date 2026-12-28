@@ -12,7 +12,7 @@ import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/de
 import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
 import { resolveFishAudio } from './fish.js';
-import { BackupSources, validAttempts } from '../shared/backup-sources.js';
+import { BackupSources, validStreamRetry } from '../shared/backup-sources.js';
 import { readPublicJson } from './public-https.js';
 import { mappingStore } from './mapping-store.js';
 import { IncompetechProvider } from './incompetech.js';
@@ -150,10 +150,12 @@ function connectWindow(
         releaseSongId: release.id, durationMs: track.durationMs,
       } };
     },
-    async alternate(track) {
-      const alternate = await incompetech.resolve(track).catch(() => undefined)
-        ?? await catalog.resolve(track.id, track.durationMs).catch(() => undefined);
-      return alternate && remoteAudio.register(track, alternate);
+    async alternate(track, signal, progress) {
+      const open = progress.tried.size === 0 ? await incompetech.resolve(track).catch(() => undefined) : undefined;
+      if (signal.aborted) return;
+      if (open) progress.tried.add('builtin:incompetech');
+      const alternate = open ?? await catalog.resolve(track.id, track.durationMs, signal, progress);
+      if (alternate && !signal.aborted) return remoteAudio.register(track, alternate);
     },
     grant: url => /^app:\/\/player\/stream\/[a-f0-9-]{36}$/.test(url) ? url : player.allowMedia(url),
   });
@@ -276,15 +278,16 @@ function connectWindow(
     planner.prepareNext(id);
   });
 
-  handle('stream', async (source, id, failedSources = []) => {
+  handle('stream', async (source, id, failedSources = [], needDuration = false) => {
     const key = validateId(id);
-    if ((failedSources !== 'public-release' && !validAttempts(failedSources)) || (failedSources.length && source !== 'netease')) {
+    if (typeof needDuration !== 'boolean' || !validStreamRetry(failedSources) ||
+        ((needDuration || failedSources.length) && source !== 'netease')) {
       throw new UserError('输入内容无效。');
     }
     remoteAudio.discardPrepared();
     if (source !== 'netease') planner.cancel();
     switch (source) {
-      case 'netease': return planner.play(key, failedSources);
+      case 'netease': return planner.play(key, failedSources, needDuration);
       case 'demo': return { ok: true, url: 'app://player/' + demoAudioPath(key) };
       case 'plugin': {
         const track = await catalog.find(key);

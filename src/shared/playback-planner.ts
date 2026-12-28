@@ -1,13 +1,28 @@
 import type { BackupSources } from './backup-sources.js';
-import type { BackupSource, Song, StreamResult } from './contracts.js';
+import type { Song, StreamResult, StreamRetry } from './contracts.js';
+import { playbackMessages } from './playback.js';
 
 type Failure = Extract<StreamResult, { ok: false }>;
 type Official = Extract<StreamResult, { ok: true }> | (Failure & { preview?: boolean; temporary?: boolean });
+export interface ResolverProgress { tried: Set<string>; spentMs: number }
+
+// Only the current selection may continue, and only from the stage that
+// actually supplied its media. No address or caller-supplied metadata is kept.
+interface Fallback {
+  id: string;
+  metadata?: Song | Promise<Song | undefined>;
+  failure: Failure;
+  preview?: boolean;
+  progress?: ResolverProgress;
+}
+type Continuation = (Fallback & { kind: 'official' | 'alternate' }) |
+  { id: string; kind: 'public-release'; track: Song; failure: Failure } | { id: string; kind: 'backup' };
+
 interface Options {
   parallelMetadata?: boolean;
   official(id: string): Promise<Official>;
   song(id: string): Promise<Song | undefined>;
-  alternate?(song: Song): Promise<StreamResult | undefined>;
+  alternate?(song: Song, signal: AbortSignal, progress: ResolverProgress): Promise<StreamResult | undefined>;
   publicRelease?(song: Song, signal: AbortSignal): Promise<Extract<StreamResult, { ok: true }> | undefined>;
   grant?(url: string): string;
   backups: BackupSources;
@@ -23,7 +38,7 @@ export class PlaybackPlanner {
   private next?: { id: string; expires: number; result: Promise<Official | undefined>; timer: ReturnType<typeof setTimeout> };
   private readonly previews = new Map<string, { song: Song; expires: number }>();
   private active?: AbortController;
-  private releaseRetry?: { song: Song; failure: Failure };
+  private continuation?: Continuation;
   private session = 0;
 
   constructor(private readonly options: Options, private readonly now = Date.now) {}
@@ -46,7 +61,7 @@ export class PlaybackPlanner {
 
   cancel(): void {
     this.clearNext();
-    this.releaseRetry = undefined;
+    this.continuation = undefined;
     this.active?.abort();
     this.active = undefined;
   }
@@ -83,9 +98,18 @@ export class PlaybackPlanner {
     }
   }
 
-  async play(id: string, failed: BackupSource[] | 'public-release' = []): Promise<StreamResult> {
+  private async verifiedTrack({ id, metadata }: Fallback): Promise<Song | undefined> {
+    const track = await (metadata ?? this.options.song(id).catch(() => undefined));
+    if (track?.id === id && track.source === 'netease' &&
+        Number.isFinite(track.durationMs) && track.durationMs > 0) return track;
+  }
+
+  async play(id: string, failed: StreamRetry = [], needDuration = false): Promise<StreamResult> {
     const slot = this.next?.id === id && this.next.expires > this.now() ? this.next.result : undefined;
-    const retry = this.releaseRetry;
+    const retry = this.continuation;
+    if (failed.length && (retry?.id !== id || retry.kind !== (Array.isArray(failed) ? 'backup' : failed))) {
+      throw new Error(failed === 'public-release' ? 'Invalid release retry' : 'Invalid stream retry');
+    }
     this.cancel();
     const session = this.session;
     // All probes for one selection share a lifetime, including a retry after
@@ -98,26 +122,60 @@ export class PlaybackPlanner {
       if (signal.aborted) throw new Error('已切换歌曲。');
     };
     const { backups } = this.options;
-    try {
-      if (failed === 'public-release') {
-        if (!retry || retry.song.id !== id) throw new Error('Invalid release retry');
-        const result = await backups.start(retry.song, retry.failure, signal);
+    const finish = (result: StreamResult) => {
+      assertCurrent();
+      const granted = this.grant(result);
+      if (granted.ok && granted.media?.backupSource) this.continuation = { id, kind: 'backup' };
+      return granted;
+    };
+    const fallback = async (state: Fallback, prepared?: ReturnType<BackupSources['resolve']>) => {
+      const { failure, preview } = state;
+      const track = await this.verifiedTrack(state);
+      assertCurrent();
+      if (!track) return failure;
+
+      if (this.options.alternate) {
+        const progress = state.progress ?? { tried: new Set<string>(), spentMs: 0 };
+        const alternate = await this.options.alternate(track, signal, progress).catch(() => undefined);
         assertCurrent();
-        return this.grant(result);
+        if (alternate?.ok && alternate.media && alternate.url) {
+          this.continuation = { id, kind: 'alternate', metadata: track, failure, preview, progress };
+          return { ...alternate, media: { ...alternate.media, alternate: true as const } };
+        }
       }
-      if (failed.length) {
-        const result = await backups.retry(id, failed, signal);
-        assertCurrent();
-        return this.grant(result);
+      if (preview) {
+        this.previews.set(id, { song: { ...track }, expires: this.now() + previewMs });
+        if (this.previews.size > 100) this.previews.delete(this.previews.keys().next().value!);
+      }
+      const sources = backups.start(track, failure, signal, prepared);
+      // A second public listing is eligible only after a confirmed preview.
+      // A miss on either path must not discard a slower valid result.
+      const release = preview && this.options.publicRelease ? this.checkRelease(track, signal) : undefined;
+      const first = await (release ? Promise.race([release, sources]) : sources);
+      const backup = !first ? await sources : first.ok ? first : (await release ?? first);
+      const result = finish(backup);
+      if (result.ok && result.media?.publicRelease) {
+        this.continuation = { id, kind: 'public-release', track, failure };
+      }
+      return result;
+    };
+    try {
+      if (Array.isArray(failed) && failed.length) return finish(await backups.retry(id, failed, signal));
+      if (typeof failed === 'string' && retry && retry.kind !== 'backup') {
+        if (retry.kind === 'public-release') {
+          return finish(await backups.start(retry.track, retry.failure, signal));
+        }
+        return await fallback(retry);
       }
 
       const prior = this.previews.get(id);
+      this.previews.delete(id);
       const repeat = !slot && prior && prior.expires > this.now() ? prior.song : undefined;
       // Only a recent, explicit preview on this recording permits a parallel
       // lookup. Neither a lookup failure nor a missing URL is evidence of one.
       const official = slot ?? this.options.official(id);
-      // Only the selected track can warm public metadata. Never prefetch
-      // third-party URLs or wait for metadata when the primary stream works.
+      // A normal primary hit never waits for metadata. Only old or incomplete
+      // selections need to fetch the reference duration before a media grant.
       const metadata = !repeat && !slot && this.options.parallelMetadata
         ? this.options.song(id).catch(() => undefined) : undefined;
       const speculative = repeat
@@ -126,28 +184,23 @@ export class PlaybackPlanner {
       assertCurrent();
       const result = direct ?? await this.options.official(id);
       assertCurrent();
-      this.previews.delete(id);
-      if (result.ok) return this.grant(result);
-      const failure: Failure = { ok: false, code: result.code, message: result.message };
-      const track = repeat ?? await (metadata ?? this.options.song(id).catch(() => undefined));
-      assertCurrent();
-      if (!track || track.id !== id || track.source !== 'netease') return failure;
-      const alternate = await this.options.alternate?.(track);
-      assertCurrent();
-      if (alternate) return alternate;
-      if (result.preview) {
-        this.previews.set(id, { song: { ...track }, expires: this.now() + previewMs });
-        if (this.previews.size > 100) this.previews.delete(this.previews.keys().next().value!);
+      if (result.ok) {
+        const state: Fallback = { id, metadata: repeat ?? metadata,
+          failure: { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: playbackMessages.unavailable } };
+        let media = result;
+        if (needDuration) {
+          const track = await this.verifiedTrack(state);
+          assertCurrent();
+          if (!track) return state.failure;
+          state.metadata = track;
+          media = { ...result, media: { providerName: '网易云音乐', ...result.media, durationMs: track.durationMs } };
+        }
+        const granted = this.grant(media);
+        this.continuation = { ...state, kind: 'official' };
+        return granted;
       }
-      const sources = backups.start(track, failure, signal, speculative);
-      // A second public listing is eligible only after a confirmed preview.
-      // A miss on either path must not discard a slower valid result.
-      const release = result.preview && this.options.publicRelease ? this.checkRelease(track, signal) : undefined;
-      const first = await (release ? Promise.race([release, sources]) : sources);
-      const backup = !first ? await sources : first.ok ? first : (await release ?? first);
-      assertCurrent();
-      if (backup.ok && backup.media?.publicRelease) this.releaseRetry = { song: track, failure };
-      return this.grant(backup);
+      const failure: Failure = { ok: false, code: result.code, message: result.message };
+      return await fallback({ id, metadata: repeat ?? metadata, failure, preview: result.preview }, speculative);
     } finally {
       if (this.active === controller) this.active = undefined;
       controller.abort();

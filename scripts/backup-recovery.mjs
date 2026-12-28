@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 export async function verifyBackupRecovery(app, page) {
   const fixture = await app.evaluateHandle(({ app }) => {
     const requireApp = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
-    const { NeteaseProvider, NeteasePlaybackError } = requireApp('./dist/main/netease.js');
+    const { NeteaseProvider, NeteasePlaybackError, NeteaseError } = requireApp('./dist/main/netease.js');
     const { BackupSources } = requireApp('./dist/shared/backup-sources.js');
     const { PlaybackPlanner } = requireApp('./dist/shared/playback-planner.js');
     const { PlayerSession } = requireApp('./dist/main/player-window.js');
@@ -13,14 +13,15 @@ export async function verifyBackupRecovery(app, page) {
     const { search, song, stream, lyrics } = provider;
     const { resolve } = BackupSources.prototype;
     const { allowMedia } = PlayerSession.prototype;
-    const songs = ['91001', '91002', '91003', '91004', '91005', '91006', '91007', '91008'].map(id => ({
+    const songs = Array.from({ length: 14 }, (_, i) => String(91001 + i)).map(id => ({
       source: 'netease', id, title: 'Fixture ' + id, artist: 'MusiCop', album: 'QA', durationMs: 24000,
     }));
-    provider.search = async () => songs;
+    provider.search = async () => songs.map(song => song.id === '91009' ? { ...song, durationMs: 0 } : song);
     provider.song = async id => songs.find(song => song.id === id);
     provider.lyrics = async () => ({ primary: '[00:00]Fixture', translated: '' });
     const wav = 'app://player/demo/morning.wav';
     const missing = 'app://player/demo/missing.wav';
+    const short = 'https://fixture.invalid/short.wav';
     const { prepareNext } = PlaybackPlanner.prototype;
     const preparations = [];
     const official = [];
@@ -29,13 +30,23 @@ export async function verifyBackupRecovery(app, page) {
       return prepareNext.call(this, id);
     };
     provider.stream = async id => {
+      if (id >= '91009') {
+        official.push(id);
+        if (id === '91009') return short;
+        if (id === '91010') return missing;
+        if (id === '91011') throw new NeteaseError('网络故障', 503, true);
+        if (id === '91012') throw new NeteaseError('网易云拒绝了本次请求。', 403);
+        if (id === '91013') throw new NeteaseError('网易云请求过于频繁，请稍后再试。', 429);
+        return wav;
+      }
       if (id === '91007' || id === '91008') {
         official.push(id);
         return wav;
       }
       throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', 'Fixture');
     };
-    PlayerSession.prototype.allowMedia = url => {
+    PlayerSession.prototype.allowMedia = function (url) {
+      if (url === short) return allowMedia.call(this, url);
       if (url !== wav && url !== missing) throw new Error('Unexpected test media');
       return url;
     };
@@ -44,6 +55,9 @@ export async function verifyBackupRecovery(app, page) {
     for (const id of ['91002', '91003']) gates[id] = { waiting: Promise.withResolvers(), release: Promise.withResolvers() };
     BackupSources.prototype.resolve = async ({ id }, failed = []) => {
       calls.push([id, ...failed]);
+      if (id >= '91009') return failed.length ? undefined : {
+        url: wav, media: { providerName: 'Recovered', backupSource: 'gd', backupAttempts: ['gd'], durationMs: 24000 },
+      };
       if (calls.length > 13) throw new Error('Unexpected recovery loop');
       if (failed.length === 3) return undefined;
       const order = ['fish', 'kuwo', 'gd'];
@@ -142,9 +156,59 @@ export async function verifyBackupRecovery(app, page) {
     ]);
     console.log('Offline backup recovery, duration, bad media, pause, resume, guest login and stale response checks passed');
     await verifyNextPreparation(page, fixture, select);
+    await verifyPrimaryRecovery(page, fixture, select);
   } finally {
     await fixture.evaluate(handle => handle.restore());
     await fixture.dispose();
+  }
+}
+
+async function verifyPrimaryRecovery(page, fixture, select) {
+  await fixture.evaluate(({ calls, official }) => { calls.length = official.length = 0; });
+  const audio = page.locator('#audio');
+  // A valid WAV with the wrong duration, served locally without app credentials.
+  const wav = Buffer.alloc(44 + 11 * 8000, 128);
+  wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32);
+  wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  const short = 'https://fixture.invalid/short.wav';
+  await page.route(short, route => route.fulfill({ contentType: 'audio/wav', body: wav }));
+  await audio.evaluate(media => {
+    window.primaryStarts = [];
+    media.addEventListener('playing', () => window.primaryStarts.push(media.duration));
+  });
+  try {
+    for (const id of ['91009', '91010', '91011']) {
+      await select(id);
+      await page.waitForFunction(id => {
+        const media = document.querySelector('#audio');
+        return document.querySelector('#now-title').textContent === 'Fixture ' + id &&
+          document.querySelector('#now-source').textContent.includes('Recovered') && !media.paused && media.currentTime > .05;
+      }, id);
+    }
+    assert.deepEqual(await page.evaluate(() => window.primaryStarts), [24, 24, 24]);
+    for (const [id, message] of [['91012', '拒绝'], ['91013', '过于频繁']]) {
+      await select(id);
+      await page.locator('#library-playback-status-text').filter({ hasText: message }).waitFor();
+      assert.equal(await audio.getAttribute('src'), null);
+    }
+    await select('91014');
+    await page.waitForFunction(() => document.querySelector('#audio').currentTime > 1);
+    const [before, after] = await audio.evaluate(media => new Promise(resolve => {
+      const before = media.currentTime;
+      const timer = setTimeout(() => resolve([before, -1]), 5000);
+      media.addEventListener('playing', () => { clearTimeout(timer); resolve([before, media.currentTime]); }, { once: true });
+      Object.defineProperty(media, 'ended', { value: true, configurable: true });
+      try { media.dispatchEvent(new Event('ended')); } finally { delete media.ended; }
+    }));
+    assert.ok(Math.abs(before - after) < .25);
+    await page.locator('#play-toggle').click();
+    assert.deepEqual(await fixture.evaluate(({ calls }) => calls), [['91009'], ['91010'], ['91011'], ['91014']]);
+    assert.deepEqual(await fixture.evaluate(({ official }) => official), ['91009', '91010', '91011', '91012', '91013', '91014']);
+    console.log('Primary 11s clip, broken URL, outage and early end recovered. Refusal and rate limit stopped.');
+  } finally {
+    await page.unroute(short);
   }
 }
 

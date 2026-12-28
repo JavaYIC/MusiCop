@@ -185,12 +185,15 @@ export interface ResolvedAudio {
 
 export const backupPriority = ['gd', 'fish', 'kuwo', 'kuwoDirect'] as const;
 export type BackupSource = typeof backupPriority[number] | 'lx';
+export type StreamRetry = BackupSource[] | 'official' | 'alternate' | 'public-release';
 
 export interface StreamMediaInfo {
   providerName: string;
   /** Verified catalogue item that supplies audio when different from the queue item. */
   releaseSongId?: string;
   publicRelease?: true;
+  /** Registered open catalogue or dynamic resolver for a NetEase selection. */
+  alternate?: true;
   backupSource?: BackupSource;
   backupAttempts?: BackupSource[];
   backupRemaining?: boolean;
@@ -216,7 +219,8 @@ export interface MusicApi {
   lyrics(source: SongSource, id: string): Promise<Lyrics>;
   songComments(id: string): Promise<SongComment[]>;
   openStageLink(kind: import('./now-playing.js').StageLink, cover?: string): Promise<void>;
-  stream(source: SongSource, id: string, failedSources?: BackupSource[] | 'public-release'): Promise<StreamResult>;
+  /** Request authoritative duration only for selections missing it, e.g. an old queue. */
+  stream(source: SongSource, id: string, failedSources?: StreamRetry, needDuration?: boolean): Promise<StreamResult>;
   /** Best effort for the next NetEase track. An empty ID cancels the current preparation. */
   prepareNext(id: string): Promise<void>;
   download(token: string): Promise<'saved' | 'cancelled'>;

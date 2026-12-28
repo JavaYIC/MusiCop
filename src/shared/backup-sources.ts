@@ -37,6 +37,10 @@ export function validAttempts(value: unknown): value is BackupSource[] {
     new Set(value).size === value.length && [...value].every(item => withLx.includes(item));
 }
 
+export function validStreamRetry(value: unknown): boolean {
+  return value === 'official' || value === 'alternate' || value === 'public-release' || validAttempts(value);
+}
+
 // Health is session-local. An unavailable catalog can still be the last
 // working choice for a particular song, so demote it instead of disabling it.
 export class BackupSources {

@@ -7,7 +7,7 @@ import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/de
 import { MobileNetease } from './netease.js';
 import type { NeteaseRequest, NeteaseSession } from './netease.js';
 import { jsonBody, publicMediaRequest, resolveMobileFish } from './media.js';
-import { BackupSources, validAttempts } from '../shared/backup-sources.js';
+import { BackupSources, validStreamRetry } from '../shared/backup-sources.js';
 import type { PublicMediaRequest } from './media.js';
 import { MobileUiState } from './ui-state.js';
 
@@ -59,12 +59,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     async official(id) {
       const signedIn = Boolean(await netease.account().catch(() => null));
       const direct = await netease.stream(id, signedIn);
-      if (direct?.url) {
-        const track = await netease.song(id).catch(() => undefined);
-        return { ok: true, url: direct.url.href, media: {
-          providerName: '网易云音乐', durationMs: track?.durationMs || undefined,
-        } };
-      }
+      if (direct?.url) return { ok: true, url: direct.url.href, media: { providerName: '网易云音乐' } };
       if (direct?.preview && !signedIn) {
         return { ok: false, code: 'LOGIN_REQUIRED_FOR_FULL_STREAM', message: playbackMessages.guestPreview, preview: true };
       }
@@ -96,14 +91,15 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
       throw new Error('iOS 版暂不支持桌面音源插件。');
     },
     async prepareNext(id) { planner.prepareNext(id); },
-    async stream(source, id, failedSources = []): Promise<StreamResult> {
-      if (!validAttempts(failedSources)) throw new Error('输入内容无效。');
+    async stream(source, id, failedSources = [], needDuration = false): Promise<StreamResult> {
+      if (typeof needDuration !== 'boolean' || !validStreamRetry(failedSources) ||
+          ((needDuration || failedSources.length) && source !== 'netease')) throw new Error('输入内容无效。');
       if (source !== 'netease') planner.cancel();
       if (source === 'demo') return { ok: true, url: './' + demoAudioPath(id) };
       if (source !== 'netease' || !/^\d{1,20}$/.test(id)) {
         return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '这首歌在 iOS 版暂无可用音源。' };
       }
-      return planner.play(id, failedSources);
+      return planner.play(id, failedSources, needDuration);
     },
     async download() { return 'cancelled'; },
     qrStart: () => netease.qrStart(),

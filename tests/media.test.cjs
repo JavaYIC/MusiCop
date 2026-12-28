@@ -147,6 +147,40 @@ test('playlist pagination continues beyond page eight and stops on a repeated pa
   assert.equal(pages, 10);
 });
 
+test('dynamic resolver recovery skips tried plugins, shares the budget and stops on cancellation', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'musicop-resolvers-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const catalog = new PluginCatalog(path.join(folder, 'installed'));
+  const manifest = path.join(folder, 'manifest.json');
+  for (const id of ['first', 'second', 'third']) {
+    await writeFile(manifest, JSON.stringify({ apiVersion: 1, type: 'resolver', version: '1.0.0', id, name: id,
+      endpoint: 'https://example.org/' + id, mediaOrigins: ['https://media.example.org'] }));
+    await catalog.install(manifest, async () => true);
+  }
+  const queries = [];
+  const controller = new AbortController();
+  t.mock.method(require('../.test-build/main/public-https.js'), 'readPublicJson', async (url, opts) => {
+    queries.push(url.pathname);
+    assert.equal(opts.signal, controller.signal);
+    assert.equal(url.searchParams.get('id'), '11');
+    assert.ok(opts.timeoutMs <= 2300);
+    if (url.pathname === '/third') controller.abort();
+    return { status: 200, data: { url: 'https://media.example.org/q.mp3', durationMs: 180000, downloadAllowed: false } };
+  });
+  const state = { tried: new Set(), spentMs: 0 };
+  const resolve = () => catalog.resolve('11', 180000, controller.signal, state);
+  assert.equal((await resolve()).providerId, 'first');
+  assert.equal((await resolve()).providerId, 'second');
+  state.spentMs = 6000;
+  assert.equal(await resolve(), undefined);
+  assert.deepEqual(queries, ['/first', '/second']);
+  state.spentMs = 5700;
+  assert.equal(await resolve(), undefined);
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(await resolve(), undefined);
+  assert.deepEqual(queries, ['/first', '/second', '/third']);
+});
+
 test('resolver disclosure and same-ID replacement are confirmed before writing', async t => {
   const folder = await mkdtemp(path.join(tmpdir(), 'musicop-consent-'));
   t.after(() => rm(folder, { recursive: true, force: true }));

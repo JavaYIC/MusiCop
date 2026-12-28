@@ -7,7 +7,7 @@ import type { SourceNote } from '../shared/source-diagnostics.js';
 import { bindSourceDialog } from './source-dialog.js';
 import { demoSongs } from '../shared/demo.js';
 import { libraryLimits, queueWindowStart } from '../shared/ui-state.js';
-import type { PlaybackItem, PlaybackMode, PlaybackSelection } from '../shared/contracts.js';
+import type { PlaybackItem, PlaybackMode, PlaybackSelection, StreamRetry } from '../shared/contracts.js';
 
 interface QueueEntry extends LibraryEntry, PlaybackItem {}
 
@@ -61,7 +61,7 @@ export class Player {
   private lyricPreview?: { entry: QueueEntry; request: ReturnType<MusicApi['lyrics']> };
   private loginVersion = 0;
   private playbackBlock: PlaybackBlock | undefined;
-  private currentMedia: { source?: SongSource; providerName?: string; pluginId?: string; backupSource?: BackupSource; publicRelease?: true } = {};
+  private currentMedia: { source?: SongSource } & Partial<StreamMediaInfo> = {};
   private readonly attemptedSources = new Set<BackupSource>();
   private resumeAt?: number;
   private downloadToken: string | undefined;
@@ -227,12 +227,11 @@ export class Player {
   }
 
   private get canRecoverMedia(): boolean {
-    return !!(this.currentMedia.backupSource || this.currentMedia.publicRelease);
+    return this.currentMedia.source === 'netease';
   }
 
   private failMedia(key: MessageKey): void {
     const song = this.current;
-    const release = this.currentMedia.publicRelease;
     if (!this.canRecoverMedia || song?.source !== 'netease') {
       this.stopWithError(key);
       return;
@@ -240,10 +239,13 @@ export class Player {
 
     // The final failure also goes back to the resolver to invalidate a bad
     // mapping and restore the original playback or sign-in prompt.
+    const media = this.currentMedia;
+    const failed: StreamRetry = media.backupSource ? [...this.attemptedSources]
+      : media.publicRelease ? 'public-release' : media.alternate ? 'alternate' : 'official';
     this.resumeAt = this.elapsed;
     this.prepareStream();
     this.syncControls();
-    void this.requestStream(song, release);
+    void this.requestStream(song, failed);
   }
 
   pluginChanged(id: string): void {
@@ -507,12 +509,12 @@ export class Player {
     });
   }
 
-  private async requestStream(song: Song, releaseFailed = false): Promise<void> {
+  private async requestStream(song: Song, failed?: StreamRetry): Promise<void> {
     const generation = this.generation;
     const loginVersion = this.loginVersion;
-    const failed = releaseFailed ? 'public-release' : this.attemptedSources.size ? [...this.attemptedSources] : undefined;
     try {
-      const result = await this.api.stream(song.source, song.id, failed);
+      const needDuration = song.source === 'netease' && !(Number.isFinite(song.durationMs) && song.durationMs > 0);
+      const result = await this.api.stream(song.source, song.id, failed, needDuration);
       if (generation !== this.generation) return;
       if (!result.ok) {
         this.finishLoading();
@@ -527,14 +529,18 @@ export class Player {
         return;
       }
       const backup = result.media?.backupSource;
-      if (!result.url || (backup && this.attemptedSources.has(backup))) throw new Error(t('player.noSource'));
+      if (!result.url || (backup && this.attemptedSources.has(backup)) ||
+          (needDuration && !(Number.isFinite(result.media?.durationMs) && (result.media?.durationMs ?? 0) > 0))) {
+        throw new Error(t('player.noSource'));
+      }
       for (const source of result.media?.backupAttempts ?? []) this.attemptedSources.add(source);
       if (backup) this.attemptedSources.add(backup);
       this.showPlaybackBlock();
       this.showMedia(song.source, result.media);
-      // Don't spend the full buffering budget on an unresponsive backup URL.
+      // Don't spend the full buffering budget on an unresponsive URL.
       // Once metadata arrives, normal playback and rebuffering keep their grace period.
-      const canSwitch = result.media?.publicRelease || (backup && (result.media?.backupRemaining ?? this.attemptedSources.size < backupPriority.length));
+      const canSwitch = this.canRecoverMedia && (!backup ||
+        (result.media?.backupRemaining ?? this.attemptedSources.size < backupPriority.length));
       this.watchLoading(canSwitch ? 8_000 : 25_000);
       this.audio.src = result.url;
       if (this.expectedDurationMs === undefined && !this.restoredAt) {
@@ -611,8 +617,7 @@ export class Player {
     this.pendingLyricRelease = releaseForTiming(source, media);
     this.lyricsPanel.setRecordingOffset(0);
     get('now-media').hidden = source === undefined;
-    this.currentMedia = { source, providerName: media?.providerName, pluginId: media?.pluginId,
-      backupSource: media?.backupSource, publicRelease: media?.publicRelease };
+    this.currentMedia = { source, ...media };
     this.renderMediaSource();
     const attribution = get('now-attribution');
     message(attribution, media?.attribution);
@@ -624,8 +629,8 @@ export class Player {
 
     this.downloadToken = media?.downloadToken;
     this.expectedDurationMs = media?.durationMs;
-    if (source && (media?.backupSource || this.resumeAt !== undefined)) {
-      this.expectedDurationMs ??= this.current?.durationMs;
+    if (source === 'netease' && this.current.durationMs > 0) {
+      this.expectedDurationMs ??= this.current.durationMs;
     }
     message(this.downloadStatus);
     this.syncDownloadButton();
@@ -652,9 +657,10 @@ export class Player {
       return;
     }
     const duration = this.audio.duration * 1_000;
-    const tolerance = durationToleranceMs(expected);
     this.pending = false;
-    if (!Number.isFinite(duration) || duration <= 0 || Math.abs(duration - expected) > tolerance) {
+    const selected = song.source === 'netease' ? song.durationMs : 0;
+    if (!Number.isFinite(duration) || duration <= 0 || Math.abs(duration - expected) > durationToleranceMs(expected) ||
+        (selected > 0 && Math.abs(duration - selected) > durationToleranceMs(selected))) {
       this.failMedia('player.durationMismatch');
       return;
     }
