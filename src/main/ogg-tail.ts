@@ -6,7 +6,8 @@ import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
 
 // Chromium reads the final Ogg granule to determine duration. Its open-ended
 // read starts 64 KiB before EOF rounded down to a 32 KiB block boundary.
-const capacity = 96 * 1024;
+const block = 32 * 1024;
+const capacity = 3 * block;
 
 interface Suffix {
   bytes: Buffer;
@@ -115,20 +116,32 @@ export class OggTail {
     const entity = this.entity(head);
     if (!entity) return;
     const { etag, type, total } = entity;
+    const boundary = (Math.floor(total / block) - 2) * block;
+    let used = false;
+    let followUp: number | undefined;
     return async range => {
       const offset = Number(/^bytes=(\d+)-$/.exec(range)?.[1]);
       if (!Number.isSafeInteger(offset) || offset < total - capacity || offset >= total) return;
+      // Chromium may ask for the final partial block separately, interleaved
+      // with a seek back to the start. Reserve each slice before any await.
+      if (used && offset !== followUp) return;
+      used = true;
+      followUp = undefined;
       if (!this.data && !this.scope.signal.aborted) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          await Promise.race([this.ready, new Promise<void>(resolve => { timer = setTimeout(resolve, 48); })]);
+          await Promise.race([this.ready, new Promise<void>(resolve => { timer = setTimeout(resolve, 100); })]);
         } finally {
           clearTimeout(timer);
         }
       }
       const data = this.data;
-      if (!data || data.etag !== etag || data.type !== type || data.total !== total) return;
-      this.data = undefined;
+      if (!data || data.etag !== etag || data.type !== type || data.total !== total) {
+        this.cancel();
+        return;
+      }
+      if (offset === boundary && offset + 2 * block < total) followUp = offset + 2 * block;
+      else this.data = undefined;
       return new Response(Uint8Array.from(data.bytes.subarray(offset - (total - capacity))), {
         status: 206,
         headers: {

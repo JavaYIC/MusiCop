@@ -210,16 +210,11 @@ export class RemoteAudio {
       const signal = entry.revoked ? AbortSignal.any([request.signal, entry.revoked.signal]) : request.signal;
       signal.throwIfAborted();
       if (range && range !== 'bytes=0-' && this.suffix?.key === 'app://player/stream/' + token) {
-        const suffix = this.suffix;
-        this.suffix = undefined;
-        clearTimeout(suffix.timer);
-        try {
-          const reply = await suffix.take(range);
-          signal.throwIfAborted();
-          if (reply) return reply;
-        } finally {
-          suffix.tail.cancel();
-        }
+        // The suffix owns its two single-use reads. Keep the original expiry
+        // and grant binding even if a regular seek lands between them.
+        const reply = await this.suffix.take(range);
+        signal.throwIfAborted();
+        if (reply) return reply;
       }
       const start = this.prepared;
       let prefix: Buffer[] | undefined;

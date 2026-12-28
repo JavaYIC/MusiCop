@@ -129,6 +129,34 @@ test('an in-flight matching suffix can finish without duplicating the HTTP read'
   assert.equal(calls.length, 2);
 });
 
+test('Chromium can read the final partial block once after the initial Ogg seek', async t => {
+  const { get, calls } = await fixture(t);
+  const last = start + 65536;
+  for (const offset of [start, 32768, last]) {
+    const reply = await get(offset);
+    assert.equal(reply.headers.get('content-range'), 'bytes ' + offset + '-224999/225000');
+    assert.deepEqual(Buffer.from(await reply.arrayBuffer()), data.subarray(offset));
+  }
+  assert.deepEqual(calls.slice(2), ['bytes=32768-']);
+  await (await get(last)).arrayBuffer();
+  assert.equal(calls.at(-1), 'bytes=196608-');
+});
+
+test('a concurrent duplicate, unrelated offset or discarded suffix cannot reuse the block', async t => {
+  const pending = Promise.withResolvers();
+  const { get, calls, service } = await fixture(t, { pending });
+  const first = get(start);
+  const duplicate = get(start);
+  pending.resolve();
+  for (const reply of await Promise.all([first, duplicate])) {
+    assert.deepEqual(Buffer.from(await reply.arrayBuffer()), data.subarray(start));
+  }
+  await (await get(start + 1024)).arrayBuffer();
+  service.discardPrepared();
+  await (await get(start + 65536)).arrayBuffer();
+  assert.deepEqual(calls.slice(2), ['bytes=131072-', 'bytes=132096-', 'bytes=196608-']);
+});
+
 for (const [what, options] of Object.entries({
   changed: { headers: { etag: '"another"' } }, weak: { headers: { etag: 'W/"entity"' } },
   length: { headers: { 'content-length': '120' } }, badRange: { headers: { 'content-range': 'bytes 1-5/6' } },
