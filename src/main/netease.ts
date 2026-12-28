@@ -10,7 +10,7 @@ import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
-import { findPublicRelease } from '../shared/other-release.js';
+import { matchPublicRelease, matchesReleaseMedia, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
 import { hasEdition } from '../shared/recording.js';
 
@@ -207,7 +207,7 @@ async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [2
 }
 
 export class NeteaseProvider {
-  private readonly releases = new Map<string, { id?: string; expires: number }>();
+  private readonly releases = new Map<string, { match?: PublicRelease; expires: number }>();
   private readonly releaseCircuit = new SourceCircuit<'catalogue'>();
   onSessionChange?: () => void;
   // Replace the whole cache on session changes so late responses cannot refill it.
@@ -316,27 +316,24 @@ export class NeteaseProvider {
   private async lookupRelease(track: Song, keywords: string, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
     const key = JSON.stringify([track.id, track.title, track.artist, track.album, track.durationMs, track.isrc]);
     const cached = this.releases.get(key);
-    let id = cached?.id;
+    let match = cached?.match;
     if (!cached || cached.expires <= Date.now()) {
       const { body } = await request(() => this.client().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
       if (signal.aborted) return;
-      id = findPublicRelease(track, record(record(body).result).songs);
+      match = matchPublicRelease(track, record(record(body).result).songs);
       if (this.releases.size >= 100) this.releases.delete(this.releases.keys().next().value!);
-      this.releases.set(key, { id, expires: Date.now() + 300_000 });
+      this.releases.set(key, { match, expires: Date.now() + 300_000 });
     }
-    if (!id || signal.aborted) return;
+    if (!match || signal.aborted) return;
+    const { id } = match;
     const { body } = await request(() => this.client().song_url({ ...requestOptions, id, br: 128000 }));
-    const item = record(array(record(body).data)[0]);
-    if (item.code === 403 || item.code === 429) throw requestError({ status: item.code });
-    if (signal.aborted || neteaseId(item.id) !== id || item.code !== 200 || item.freeTrialInfo || item.preview ||
-        item.time !== track.durationMs || !number(item.size) || !number(item.br) ||
-        Math.abs(number(item.size) * 8000 / number(item.br) - track.durationMs) > 3000) return;
-    const url = cdnUrl(item.url);
-    if (!url) return;
-    const media = new URL(url);
+    const data = array(record(body).data);
+    const { denied, url: media } = officialStream(id, data);
+    if (denied) throw requestError({ status: denied.code });
+    if (signal.aborted || !media || !matchesReleaseMedia(match, record(data[0]), track.durationMs)) return;
     if (!/^(?:m|iot)\d{1,3}\.music\.126\.net$/.test(media.hostname) ||
         !/\.mp3$/i.test(media.pathname) || media.hash || /%(?:2f|5c|00|0a|0d)/i.test(media.pathname)) return;
-    return { id, url };
+    return { id, url: media.href };
   }
 
   async stream(id: string): Promise<string> {

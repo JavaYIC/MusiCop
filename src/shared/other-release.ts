@@ -12,14 +12,25 @@ function artists(row: Row): string {
   return ids.every(validId) ? ids.join(',') : '';
 }
 
-// Duration and title alone cannot disambiguate compilations, live takes or remasters.
-// Require independent audio descriptors at multiple bitrates and reject any conflict.
+// Accept a small lossless gain discrepancy only after matching all three MP3
+// encodings. Byte counts and bitrates have to match at every shared level.
+function compatibleGain(a: Row, b: Row, matched: Set<number>): boolean {
+  if (![128000, 192000, 320000].every(br => matched.has(br)) ||
+      !Number.isSafeInteger(a.size) || Number(a.size) <= 0 || !Number.isSafeInteger(a.br) || Number(a.br) <= 320000 ||
+      typeof a.vd !== 'number' || typeof b.vd !== 'number' || !Number.isSafeInteger(a.vd) || !Number.isSafeInteger(b.vd)) return false;
+  return Math.abs(a.vd - b.vd) <= Math.min(Math.abs(a.vd), Math.abs(b.vd)) * 0.01;
+}
+
 function sameEncodings(source: Row, other: Row): boolean {
   const matched = new Set<number>();
   for (const level of formats) {
     const a = objectRow(source[level]), b = objectRow(other[level]);
     if (!a || !b) continue;
-    if (a.br !== b.br || a.size !== b.size || a.vd !== b.vd) return false;
+    if (a.br !== b.br || a.size !== b.size) return false;
+    if (a.vd !== b.vd) {
+      if (level !== 'sq' || !compatibleGain(a, b, matched)) return false;
+      continue;
+    }
     if (typeof a.br === 'number' && a.br >= 64000 && Number.isSafeInteger(a.br) &&
         typeof a.size === 'number' && a.size > 0 && Number.isSafeInteger(a.size) &&
         Number.isSafeInteger(a.vd) && a.vd !== 0) matched.add(a.br);
@@ -27,9 +38,14 @@ function sameEncodings(source: Row, other: Row): boolean {
   return matched.size >= 2;
 }
 
+export interface PublicRelease {
+  id: string;
+  standardBytes?: number;
+}
+
 // Trust only the provider's own catalogue, including an exact source row in the
 // same response. Only independently public listings are eligible for a fresh check.
-export function findPublicRelease(track: Song, rows: unknown): string | undefined {
+export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | undefined {
   if (track.source !== 'netease' || !Array.isArray(rows) || !track.durationMs || !text(track.title) ||
       !text(track.album) || hasEdition(track.title) || hasEdition(track.album)) return;
   const list = rows.slice(0, 40).map(objectRow).filter((r): r is Row => !!r);
@@ -52,6 +68,28 @@ export function findPublicRelease(track: Song, rows: unknown): string | undefine
     const other = normalizeIsrc(row.isrc ?? row.ISRC);
     const target = isrc ?? normalizeIsrc(track.isrc);
     if (other && target && other !== target) continue;
-    if (sameEncodings(original, row)) return String(row.id);
+    if (!sameEncodings(original, row)) continue;
+    const low = objectRow(row.l);
+    const standardBytes = low?.br === 128000 && typeof low.size === 'number' &&
+      Number.isSafeInteger(low.size) && low.size > 0 ? low.size : undefined;
+    return { id: String(row.id), standardBytes };
   }
+}
+
+export function findPublicRelease(track: Song, rows: unknown): string | undefined {
+  return matchPublicRelease(track, rows)?.id;
+}
+
+// Catalogue time is the recording length. A 44.1 kHz MP3 may include up to
+// two additional frames of encoder delay and padding. Accept that difference
+// only for the very same standard-quality file declared by the public listing.
+export function matchesReleaseMedia(release: PublicRelease, item: Row, durationMs: number): boolean {
+  const { time, size, br } = item;
+  if (typeof time !== 'number' || !Number.isSafeInteger(time) || time <= 0 ||
+      typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 ||
+      typeof br !== 'number' || !Number.isSafeInteger(br) || br <= 0 ||
+      Math.abs(size * 8000 / br - durationMs) > 3000) return false;
+  if (time === durationMs) return true;
+  return time > durationMs && time - durationMs <= Math.ceil(2 * 1152 * 1000 / 44100) &&
+    br === 128000 && size === release.standardBytes && item.type === 'mp3';
 }

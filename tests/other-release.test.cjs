@@ -9,6 +9,18 @@ const original = {
 };
 const other = { ...original, id: 12, al: { name: 'Another Soundtrack' }, fee: 8, privilege: { pl: 128000 } };
 
+test('lossless gain drift requires three identical MP3 descriptors and the same lossless file size', () => {
+  const m = { br: 192000, size: 5074872, vd: -4550 };
+  const sq = { br: 919616, size: 18593441, vd: -41198 };
+  const a = { ...original, m, sq }, b = { ...other, m, sq: { ...sq, vd: -41239 } };
+  assert.equal(findPublicRelease(song, [a, b]), '12');
+  for (const change of [
+    { m: undefined }, { m: { ...m, vd: m.vd + 1 } }, { h: { ...a.h, size: a.h.size + 1 } },
+    { sq: { ...b.sq, vd: -43000 } }, { sq: { ...b.sq, vd: 0 } }, { sq: { ...b.sq, vd: '-41239' } },
+    { sq: { ...b.sq, size: sq.size - 1 } }, { sq: { ...b.sq, br: 999000 } }, { fee: 1 },
+  ]) assert.equal(findPublicRelease(song, [a, { ...b, ...change }]), undefined);
+});
+
 test('a separate public catalogue listing must share the original recording descriptors', () => {
   assert.equal(findPublicRelease(song, [other, original]), '12');
   assert.equal(findPublicRelease(song, [original, other]), '12');

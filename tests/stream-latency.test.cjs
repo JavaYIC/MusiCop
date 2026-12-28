@@ -91,6 +91,23 @@ test('other release caches the listing only and rejects changed rights, trials a
   assert.equal(state.grants, 10);
 });
 
+test('MP3 padding on a public listing requires its exact encoding and never admits trials or unrelated files', async () => {
+  const { api, state } = provider();
+  const signal = new AbortController().signal;
+  const padded = { time: track.durationMs + 27, type: 'mp3' };
+  state.entry = padded;
+  assert.equal(await api.publicRelease(track, signal), release.url);
+  for (const change of [
+    { time: track.durationMs - 1 }, { time: track.durationMs + 54 }, { time: String(padded.time) },
+    { size: 2880001 }, { type: 'flac' }, { type: undefined }, { br: 128001 }, { id: 16 },
+    { preview: true }, { freeTrialInfo: {} }, { code: 404 },
+  ]) {
+    state.entry = { ...padded, ...change };
+    assert.equal(await api.publicRelease(track, signal), undefined);
+  }
+  assert.equal(state.searches, 1);
+});
+
 test('an abandoned catalogue lookup never starts the URL request', async () => {
   const { api, state } = provider();
   const control = new AbortController();
