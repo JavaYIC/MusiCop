@@ -97,13 +97,24 @@ function cdnUrl(value: unknown): string | undefined {
   }
 }
 
-function song(value: unknown): Song | undefined {
+// A reference from the provider only. Object spread preserves the symbol in
+// our metadata cache, while JSON and renderer IPC cannot supply or persist it.
+const mp3Bytes = Symbol('catalogue MP3 bytes');
+type CatalogSong = Song & { [mp3Bytes]?: number };
+
+export function catalogMp3Bytes(track: CatalogSong): number | undefined {
+  return track[mp3Bytes];
+}
+
+function song(value: unknown): CatalogSong | undefined {
   const entry = record(value);
   const id = neteaseId(entry.id);
   const title = string(entry.name);
   if (!id || !title) return undefined;
   const album = record(entry.al ?? entry.album);
   const isrc = normalizeIsrc(entry.isrc ?? entry.ISRC);
+  const high = record(entry.h);
+  const reference = high.br === 320000 ? number(high.size) : 0;
   return {
     id,
     title,
@@ -111,6 +122,7 @@ function song(value: unknown): Song | undefined {
     artist: array(entry.ar ?? entry.artists).map(artist => string(record(artist).name)).filter(Boolean).join(' / '),
     album: string(album.name),
     ...(isrc ? { isrc } : {}),
+    ...(reference && Number.isSafeInteger(reference) ? { [mp3Bytes]: reference } : {}),
     cover: cdnUrl(album.picUrl),
     durationMs: number(entry.dt ?? entry.duration),
     source: 'netease',

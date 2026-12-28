@@ -16,7 +16,7 @@ import { BackupSources, validStreamRetry } from '../shared/backup-sources.js';
 import { readPublicJson } from './public-https.js';
 import { mappingStore } from './mapping-store.js';
 import { IncompetechProvider } from './incompetech.js';
-import { NeteaseError, NeteasePlaybackError, NeteaseProvider } from './netease.js';
+import { catalogMp3Bytes, NeteaseError, NeteasePlaybackError, NeteaseProvider } from './netease.js';
 import { PlayerSession, playerUrl } from './player-window.js';
 import { LxPlugins } from './lx-plugins.js';
 import { LxSandbox } from './lx-runtime.js';
@@ -109,6 +109,11 @@ function connectWindow(
     inspect: (url, ms, signal, song) => kuwoMediaUrl(url.href)?.href === url.href
       ? remoteAudio.prepareKuwo(song, url, signal, true)
       : probeMedia(url, ms, signal),
+    async verifyMp3(url, signal, song) {
+      const expected = catalogMp3Bytes(song);
+      if (!expected || !/\.mp3$/i.test(url.pathname)) return 'invalid-media';
+      return remoteAudio.prepareKuwo(song, url, signal, false, expected);
+    },
     lx: {
       available: () => lx.available(),
       async resolve(song, signal, report) {

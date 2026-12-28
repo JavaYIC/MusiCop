@@ -7,9 +7,36 @@ import { openPublicHttps } from './public-https.js';
 export type MediaProbeResult = import('../shared/source-diagnostics.js').MediaVerdict;
 const prefixBytes = 8192;
 
+// A narrowly scoped second check for ambiguous album metadata. Require a
+// complete MPEG-1 Layer III CBR header with byte and frame counts, followed by
+// a LAME gapless tag. Never infer duration from the nominal bitrate alone.
+function matchesCatalogMp3(frame: Buffer, bodyBytes: number, referenceBytes: number, expectedMs: number): boolean {
+  if (frame.length < 4 || frame[0] !== 255 || (frame[1] & 0xfe) !== 0xfa || frame[2] >> 4 !== 14) return false;
+  const rate = [44100, 48000, 32000][(frame[2] >> 2) & 3];
+  const side = frame[3] >> 6 === 3 ? 17 : 32;
+  const info = 4 + (frame[1] & 1 ? 0 : 2) + side;
+  // Flags 15 include frame count, byte count, 100-byte TOC and quality.
+  const lame = info + 120;
+  if (!rate || frame.length < lame + 24 || frame.toString('latin1', info, info + 4) !== 'Info' ||
+      frame.readUInt32BE(info + 4) !== 15 || frame.toString('latin1', lame, lame + 4) !== 'LAME') return false;
+  const frames = frame.readUInt32BE(info + 8);
+  const bytes = frame.readUInt32BE(info + 12);
+  // The container may include a trailing ID3v1 tag. The independent catalogue
+  // size must fit the same payload with at most one small tag of overhead.
+  if (!frames || !bytes || (bodyBytes !== bytes && bodyBytes !== bytes + 128) ||
+      !Number.isSafeInteger(referenceBytes) || referenceBytes < bytes || referenceBytes > bytes + 128) return false;
+  const trim = frame.readUIntBE(lame + 21, 3);
+  const delay = trim >> 12, padding = trim & 4095;
+  if (!delay || delay > 1152 || padding > 2304) return false;
+  // The byte count includes the Info frame itself. Allow for frame padding.
+  const cbrBytes = (frames + 1) * 1152 * (320000 / 8) / rate;
+  const contentMs = (frames * 1152 - delay - padding) * 1000 / rate;
+  return Math.abs(contentMs - expectedMs) <= 5 && Math.abs(bytes - cbrBytes) <= 2;
+}
+
 // A successful probe is only a prerequisite for playback. The audio element
 // still validates the actual duration and handles truncated transfers.
-function inspect(data: Buffer, total: number | undefined, expectedMs: number): MediaProbeResult {
+function inspect(data: Buffer, total: number | undefined, expectedMs: number, referenceMp3Bytes?: number): MediaProbeResult {
   const at = (offset: number, text: string) => data.toString('latin1', offset, offset + text.length) === text;
   const duration = (ms: number): MediaProbeResult => {
     if (!ms || !expectedMs) return 'ok';
@@ -18,6 +45,7 @@ function inspect(data: Buffer, total: number | undefined, expectedMs: number): M
     return ms > expectedMs + tolerance ? 'invalid-media' : 'ok';
   };
   if (data.length < 12) return 'invalid-media';
+  if (referenceMp3Bytes !== undefined && !at(0, 'ID3')) return 'invalid-media';
   if (at(0, 'fLaC')) {
     if (data.length < 42 || (data[4] & 127) !== 0 || data.readUIntBE(5, 3) !== 34) return 'invalid-media';
     const hz = data.readUIntBE(18, 3) >>> 4;
@@ -57,9 +85,13 @@ function inspect(data: Buffer, total: number | undefined, expectedMs: number): M
     offset = 10 + size + (data[3] === 4 && (data[5] & 16) ? 10 : 0);
     if (total !== undefined && offset + 4 > total) return 'invalid-media';
     // Large embedded artwork can fill the entire prefix.
-    if (offset + 4 > data.length) return data.length === prefixBytes ? 'ok' : 'invalid-media';
+    if (offset + 4 > data.length) return referenceMp3Bytes === undefined && data.length === prefixBytes ? 'ok' : 'invalid-media';
   }
   const frame = data.subarray(offset);
+  if (referenceMp3Bytes !== undefined) {
+    return total !== undefined && matchesCatalogMp3(frame, total - offset, referenceMp3Bytes, expectedMs)
+      ? 'ok' : 'invalid-media';
+  }
   if (frame[0] !== 255 || (frame[1] & 0xe0) !== 0xe0) return 'invalid-media';
   if ((frame[1] & 0xf6) === 0xf0) {
     const adtsLength = ((frame[3] & 3) << 11) | (frame[4] << 3) | (frame[5] >> 5);
@@ -87,7 +119,7 @@ function inspect(data: Buffer, total: number | undefined, expectedMs: number): M
 }
 
 async function check(response: IncomingMessage, url: URL, expectedMs: number, consumed?: Buffer[],
-  maxBytes?: number): Promise<MediaProbeResult> {
+  maxBytes?: number, referenceMp3Bytes?: number): Promise<MediaProbeResult> {
   const status = response.statusCode ?? 0;
   if ((status >= 300 && status < 400) || status === 401 || status === 403 || status === 451) return 'blocked';
   if (status === 429) return 'rate-limit';
@@ -123,11 +155,12 @@ async function check(response: IncomingMessage, url: URL, expectedMs: number, co
   if (need !== undefined && used !== Math.min(need, prefixBytes)) {
     return consumed && used < need ? 'network' : 'invalid-media';
   }
-  return inspect(buffer.subarray(0, used), total ?? (status === 200 && used < prefixBytes ? used : undefined), expectedMs);
+  return inspect(buffer.subarray(0, used), total ?? (status === 200 && used < prefixBytes ? used : undefined),
+    expectedMs, referenceMp3Bytes);
 }
 
 export async function probeMedia(url: URL, expectedMs: number, signal: AbortSignal,
-  options: { open?: typeof openPublicHttps; timeoutMs?: number; maxBytes?: number;
+  options: { open?: typeof openPublicHttps; timeoutMs?: number; maxBytes?: number; referenceMp3Bytes?: number;
     onStream?(response: IncomingMessage, consumed: Buffer[]): void } = {}): Promise<MediaProbeResult> {
   if (signal.aborted) return 'cancelled';
   const target = anonymousUrl(url.href);
@@ -146,7 +179,8 @@ export async function probeMedia(url: URL, expectedMs: number, signal: AbortSign
       signal: scope.signal, range: consumed ? 'bytes=0-' : 'bytes=0-' + (prefixBytes - 1), media: true,
     });
     combined.throwIfAborted();
-    const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed, options.maxBytes);
+    const result = await check(addAbortSignal(scope.signal, response), target, expectedMs, consumed,
+      options.maxBytes, options.referenceMp3Bytes);
     combined.throwIfAborted();
     if (result === 'ok' && consumed) {
       if (response.errored || response.aborted || (response.destroyed && !response.readableEnded)) return 'network';

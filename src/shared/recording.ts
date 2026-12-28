@@ -163,3 +163,39 @@ export function verifyRecording(song: Song, detail: unknown, expected: Recording
       (expected.isrc && found.isrc && expected.isrc !== found.isrc)) return false;
   return found.basis === expected.basis || found.basis === 'isrc';
 }
+
+// An album advisory can apply to another track on the release. Neither that
+// label nor a single found only on a filtered page proves identity. Such rows
+// can be sent to the desktop MP3 verifier, never to the normal URL path.
+export interface Mp3Candidate {
+  match: RecordingMatch;
+  album: string;
+}
+
+function mp3Row(song: Song, input: unknown) {
+  const row = objectRow(input);
+  if (!row || text(row.song) !== text(song.title) || artist(row.singer) !== artist(song.artist) ||
+      typeof row.album !== 'string' || hasEdition(song.title) || hasEdition(song.album) ||
+      [row.explicit, row.EXPLICIT].some(flag => flag != null && flag !== false && flag !== 0 && flag !== '0' && flag !== 'false') ||
+      row.preview || row.freeTrialInfo) return;
+  const album = row.album.normalize('NFKC').trim();
+  const base = album.replace(/\s+\(explicit\)$/iu, '');
+  const advisory = base !== album;
+  if (advisory && text(base) !== text(song.album)) return;
+  return { entry: { ...row, album: base }, album: text(album), advisory };
+}
+
+export function mp3Candidate(song: Song, rows: readonly unknown[]): Mp3Candidate | undefined {
+  const normalized = rows.map(row => mp3Row(song, row));
+  const matches = rankedRecordings(song, normalized.map(row => row?.entry));
+  const [match] = matches;
+  if (!match || matches.some(other => other.rid !== match.rid)) return;
+  const row = normalized[match.index]!;
+  if (!row.advisory && match.basis !== 'single') return;
+  return { match, album: row.album };
+}
+
+export function confirmMp3Row(song: Song, detail: unknown, candidate: Mp3Candidate): boolean {
+  const row = mp3Row(song, detail);
+  return !!row && row.album === candidate.album && verifyRecording(song, row.entry, candidate.match);
+}

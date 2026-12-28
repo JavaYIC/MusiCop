@@ -105,7 +105,8 @@ export class RemoteAudio {
 
   // Only the built-in Kuwo reader may pass its already validated stream to
   // the audio element. Keep one unopened stream, scoped to a single grant.
-  async prepareKuwo(song: Song, url: URL, signal: AbortSignal, readTail = false): Promise<MediaProbeResult | URL> {
+  async prepareKuwo(song: Song, url: URL, signal: AbortSignal, readTail = false,
+    referenceMp3Bytes?: number): Promise<MediaProbeResult | URL> {
     if (signal.aborted) return 'cancelled';
     if (kuwoMediaUrl(url.href)?.href !== url.href) return 'blocked';
     const tail = readTail ? OggTail.start(url, maxAudioBytes) : undefined;
@@ -114,6 +115,7 @@ export class RemoteAudio {
     let body: { incoming: IncomingMessage; prefix: Buffer[] } | undefined;
     const result = await probeMedia(url, song.durationMs, signal, {
       maxBytes: maxAudioBytes,
+      referenceMp3Bytes,
       onStream: (incoming, prefix) => { body = { incoming, prefix }; },
     });
     signal.removeEventListener('abort', abort);

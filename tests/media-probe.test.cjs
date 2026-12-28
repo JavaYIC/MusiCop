@@ -29,6 +29,39 @@ async function run(res, expected = 180000) {
   return outcome;
 }
 
+test('ambiguous catalogue audio must prove CBR payload size and gapless timing in the normal prefix', async () => {
+  const bytes = Buffer.alloc(8192);
+  bytes.set([73, 68, 51, 3, 0, 0, 0, 0, 0, 95]);
+  bytes.set([0xff, 0xfb, 0xe0, 0x64], 105);
+  const info = 105 + 36, lame = info + 120;
+  bytes.write('Info', info);
+  bytes.writeUInt32BE(15, info + 4);
+  bytes.writeUInt32BE(7681, info + 8);
+  bytes.writeUInt32BE(8026905, info + 12);
+  bytes.write('LAME', lame);
+  bytes.writeUIntBE((576 << 12) + 1606, lame + 21, 3);
+  const check = (buffer, referenceMp3Bytes = 8026950, total = 8027138, expected = 200600) =>
+    probeMedia(url, expected, signal, { referenceMp3Bytes,
+      open: async () => fixture(buffer, { headers: { 'content-range': 'bytes 0-8191/' + total } }) });
+  assert.equal(await check(bytes), 'ok');
+  assert.equal(await check(bytes, 8026950, 8027010), 'ok');
+  assert.equal(await check(bytes, 8026950, '*'), 'invalid-media');
+  assert.equal(await check(bytes, 8026904), 'invalid-media');
+  assert.equal(await check(bytes, 8027905), 'invalid-media');
+  assert.equal(await check(bytes, 8026950, 8027137), 'invalid-media');
+  assert.equal(await check(bytes, 8026950, 8027138, 200610), 'invalid-media');
+  for (const off of [0, 9, 107, info, info + 7, info + 10, info + 15, lame, lame + 21]) {
+    const changed = Buffer.from(bytes);
+    changed[off] ^= 0x40;
+    assert.equal(await check(changed), 'invalid-media', 'offset ' + off);
+  }
+  for (const magic of ['fLaC', 'OggS', 'ID3']) {
+    const changed = Buffer.alloc(8192);
+    changed.write(magic);
+    assert.equal(await check(changed), 'invalid-media');
+  }
+});
+
 test('media probe accepts anonymous partial audio and uses the whole file size, not the range size', async () => {
   assert.equal(await run(fixture(frame)), 'ok');
   assert.equal(await run(fixture(frame, { type:'video/mp4' })), 'invalid-media');

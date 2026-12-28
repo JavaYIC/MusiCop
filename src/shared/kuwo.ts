@@ -1,6 +1,7 @@
 import type { ReportIssue } from './source-diagnostics.js';
 import type { Song } from './contracts.js';
 import type { FishReply } from './fish.js';
+import { confirmMp3Row, mp3Candidate, type Mp3Candidate } from './recording.js';
 
 import { KUWO_PAGE_SIZE as PAGE_SIZE, objectRow as record, recordingId as matchingId, rankedRecordings, verifyRecording, type RecordingMatch, searchable,
   artistQuery, kuwoMediaUrl, oiQuery as kuwoQuery, oiData } from './kuwo-catalog.js';
@@ -29,6 +30,8 @@ interface FirstDetail {
   cancel(): void;
 }
 
+type Selection = URL | { pendingMp3: URL };
+
 export class KuwoProvider {
   private readonly mappings = new Map<string, Mapping>();
   private loaded?: Promise<void>;
@@ -37,9 +40,9 @@ export class KuwoProvider {
 
   constructor(private readonly request: (url: URL, signal?: AbortSignal) => Promise<FishReply>,
     private readonly cache?: MappingStore, private readonly searchArtist = false,
-    private readonly parallelFirst = false) {}
+    private readonly parallelFirst = false, private readonly canVerifyMp3 = false) {}
 
-  async resolve(song: Song, signal?: AbortSignal, report?: ReportIssue): Promise<URL | undefined> {
+  async resolve(song: Song, signal?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
     if (!searchable(song)) return undefined;
     await (this.loaded ??= this.restore());
     if (signal?.aborted) return undefined;
@@ -58,7 +61,7 @@ export class KuwoProvider {
 
   // Only the title page can authorize use of its speculative first detail.
   // Never contact the media host, record a mapping or report a mismatch here.
-  private async parallelSearch(song: Song, parent?: AbortSignal, report?: ReportIssue): Promise<URL | undefined> {
+  private async parallelSearch(song: Song, parent?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
     const scope = new AbortController();
     const signal = parent ? AbortSignal.any([parent, scope.signal]) : scope.signal;
     const stopped = new Promise<undefined>((resolve, reject) => {
@@ -83,7 +86,7 @@ export class KuwoProvider {
   }
 
   private async select(song: Song, page: Promise<unknown>, signal?: AbortSignal, report?: ReportIssue,
-    warm?: Mapping, first?: FirstDetail): Promise<URL | undefined> {
+    warm?: Mapping, first?: FirstDetail): Promise<Selection | undefined> {
     const data = await page;
     if (signal?.aborted) return undefined;
     const rows = Array.isArray(data) ? data : record(data)?.items;
@@ -99,8 +102,21 @@ export class KuwoProvider {
       if (signal?.aborted) return;
       const candidates = Array.isArray(extra) ? extra : record(extra)?.items;
       // A narrower page cannot establish that a cross-album single is unique.
-      if (Array.isArray(candidates)) matches = rankedRecordings(song, candidates.slice(0, PAGE_SIZE))
-        .filter(match => match.basis !== 'single');
+      if (Array.isArray(candidates)) {
+        const page = candidates.slice(0, PAGE_SIZE);
+        matches = rankedRecordings(song, page).filter(match => match.basis !== 'single');
+        if (!matches.length && this.canVerifyMp3) {
+          const candidate = mp3Candidate(song, page);
+          if (candidate) {
+            const { rid, index } = candidate.match;
+            const mapping: Mapping = { id: song.id, rid, rank: index + 1, byArtist: true, savedAt: Date.now() };
+            const url = await this.detail(song, mapping, signal, report, candidate);
+            // A conditional candidate must always be rechecked, including on replay.
+            if (url && !signal?.aborted) return { pendingMp3: url };
+            return;
+          }
+        }
+      }
     }
     if (!matches.length) report?.('no-match');
     let details = 0;
@@ -143,7 +159,7 @@ export class KuwoProvider {
   }
 
   private async detail(song: Song, mapping: Mapping, signal?: AbortSignal, report?: ReportIssue,
-    match?: RecordingMatch, first?: FirstDetail): Promise<URL | undefined> {
+    match?: RecordingMatch | Mp3Candidate, first?: FirstDetail): Promise<URL | undefined> {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;
@@ -157,7 +173,9 @@ export class KuwoProvider {
     const row = record(data);
     if (!row || signal?.aborted) return;
     if (row.preview || row.freeTrialInfo) { report?.('short-media'); return; }
-    if ((match ? !verifyRecording(song, row, match) : matchingId(song, row) !== mapping.rid) ||
+    const verified = !match ? matchingId(song, row) === mapping.rid :
+      'match' in match ? confirmMp3Row(song, row, match) : verifyRecording(song, row, match);
+    if (!verified ||
         (row.id !== undefined && 'MUSIC_' + row.id !== mapping.rid)) {
       report?.('no-match');
       return;
