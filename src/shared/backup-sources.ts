@@ -60,7 +60,9 @@ export class BackupSources {
 
   constructor(private readonly options: Options, private readonly now = Date.now) {
     this.circuit = new SourceCircuit(now);
-    this.kuwo = new KuwoProvider(options.request, options.cache, options.parallelCatalog, options.parallelFirst, !!options.verifyMp3);
+    this.kuwo = new KuwoProvider(options.request, options.cache, options.parallelCatalog, options.parallelFirst, {
+      canVerifyMp3: !!options.verifyMp3, preferArtist: options.parallelFirst,
+    });
   }
 
   resetSession(): void {

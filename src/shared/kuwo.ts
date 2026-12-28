@@ -26,11 +26,24 @@ interface MappingStore {
 }
 
 interface FirstDetail {
+  byArtist: boolean;
   reply: Promise<{ data: unknown } | { error: unknown }>;
   cancel(): void;
 }
 
 type Selection = URL | { pendingMp3: URL };
+
+interface SearchOptions {
+  canVerifyMp3?: boolean;
+  preferArtist?: boolean;
+}
+
+// Short Latin titles frequently have unrelated namesakes in the first page.
+// Choose which of the two existing queries goes first, without adding a third.
+function ambiguousTitle(song: Song): boolean {
+  const title = song.title.trim();
+  return title.length <= 24 && /^[\p{Script=Latin}\d]+(?:[ '-][\p{Script=Latin}\d]+){0,2}$/u.test(title);
+}
 
 // A previously successful page can have a missing rank or an empty secondary
 // search. Keep the legacy error status for standalone callers, but let the
@@ -47,7 +60,7 @@ export class KuwoProvider {
 
   constructor(private readonly request: (url: URL, signal?: AbortSignal) => Promise<FishReply>,
     private readonly cache?: MappingStore, private readonly searchArtist = false,
-    private readonly parallelFirst = false, private readonly canVerifyMp3 = false) {}
+    private readonly parallelFirst = false, private readonly options: SearchOptions = {}) {}
 
   async resolve(song: Song, signal?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
     if (!searchable(song)) return undefined;
@@ -66,7 +79,7 @@ export class KuwoProvider {
     return this.select(song, this.lookup(kuwoQuery(song.title), signal), signal, report, warm ? cached : undefined);
   }
 
-  // Only the title page can authorize use of its speculative first detail.
+  // Only the corresponding page can authorize use of a speculative first detail.
   // Never contact the media host, record a mapping or report a mismatch here.
   private async parallelSearch(song: Song, parent?: AbortSignal, report?: ReportIssue): Promise<Selection | undefined> {
     const scope = new AbortController();
@@ -74,10 +87,12 @@ export class KuwoProvider {
     const stopped = new Promise<undefined>((resolve, reject) => {
       signal.addEventListener('abort', () => parent?.aborted ? resolve(undefined) : reject(signal.reason), { once: true });
     });
-    const page = this.lookup(kuwoQuery(song.title), signal);
+    const artist = this.searchArtist && this.options.preferArtist && ambiguousTitle(song) ? artistQuery(song) : undefined;
+    const keyword = artist ?? song.title;
+    const page = this.lookup(kuwoQuery(keyword), signal, !!artist);
     const first = new AbortController();
     const detailSignal = AbortSignal.any([signal, first.signal]);
-    const reply = this.lookup(kuwoQuery(song.title, 1), detailSignal).then(data => ({ data }), (error: unknown) => {
+    const reply = this.lookup(kuwoQuery(keyword, 1), detailSignal).then(data => ({ data }), (error: unknown) => {
       // A service block applies even if the guess was wrong. A missing or
       // broken detail (including code -2) only matters if its rank is chosen.
       const status = error instanceof Error && 'status' in error ? Number(error.status) : 0;
@@ -85,7 +100,9 @@ export class KuwoProvider {
       return { error };
     });
     try {
-      const selected = this.select(song, page, signal, report, undefined, { reply, cancel: () => first.abort() });
+      const selected = this.select(song, page, signal, report, undefined, {
+        reply, byArtist: !!artist, cancel: () => first.abort(),
+      });
       return await Promise.race([stopped, selected]);
     } finally {
       scope.abort();
@@ -94,46 +111,49 @@ export class KuwoProvider {
 
   private async select(song: Song, page: Promise<unknown>, signal?: AbortSignal, report?: ReportIssue,
     warm?: Mapping, first?: FirstDetail): Promise<Selection | undefined> {
-    const data = await page;
-    if (signal?.aborted) return undefined;
-    const rows = Array.isArray(data) ? data : record(data)?.items;
-    if (!Array.isArray(rows)) return undefined;
-    let matches = rankedRecordings(song, rows.slice(0, PAGE_SIZE));
-    if (first && !matches.slice(0, 2).some(match => match.index === 0)) {
-      first.cancel();
-      first = undefined;
-    }
-    const keyword = this.searchArtist && !matches.length && rows.length ? artistQuery(song) : undefined;
-    if (keyword) {
-      const extra = await this.lookup(kuwoQuery(keyword), signal, true);
-      if (signal?.aborted) return;
-      const candidates = Array.isArray(extra) ? extra : record(extra)?.items;
-      // A narrower page cannot establish that a cross-album single is unique.
-      if (Array.isArray(candidates)) {
-        const page = candidates.slice(0, PAGE_SIZE);
-        matches = rankedRecordings(song, page).filter(match => match.basis !== 'single');
-        if (!matches.length && this.canVerifyMp3) {
-          const candidate = mp3Candidate(song, page);
-          if (candidate) {
-            const { rid, index } = candidate.match;
-            const mapping: Mapping = { id: song.id, rid, rank: index + 1, byArtist: true, savedAt: Date.now() };
-            const url = await this.detail(song, mapping, signal, report, candidate);
-            // A conditional candidate must always be rechecked, including on replay.
-            if (url && !signal?.aborted) return { pendingMp3: url };
-            return;
-          }
-        }
+    let byArtist = !!first?.byArtist;
+    let matches: RecordingMatch[] = [];
+    for (let pass = 0; pass < 2; pass++) {
+      let data: unknown;
+      try { data = await page; }
+      catch (error) {
+        // A narrow keyword with no data says nothing about a title search.
+        if (pass || !byArtist || !(error instanceof KuwoQueryMiss)) throw error;
+        data = [];
       }
+      if (signal?.aborted) return;
+      const list = Array.isArray(data) ? data : record(data)?.items;
+      if (!Array.isArray(list)) return;
+      const rows = list.slice(0, PAGE_SIZE);
+      matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
+      const candidate = !matches.length && byArtist && this.options.canVerifyMp3 ? mp3Candidate(song, rows) : undefined;
+      if (first && !matches.slice(0, 2).some(match => match.index === 0) && candidate?.match.index !== 0) {
+        first.cancel();
+        first = undefined;
+      }
+      if (candidate) {
+        const { rid, index } = candidate.match;
+        const mapping: Mapping = { id: song.id, rid, rank: index + 1, byArtist: true, savedAt: Date.now() };
+        const url = await this.detail(song, mapping, signal, report, candidate, first);
+        // Conditional hits are never cached, including on replay.
+        if (url && !signal?.aborted) return { pendingMp3: url };
+        return;
+      }
+      if (pass || matches.length || !this.searchArtist || (!rows.length && !byArtist)) break;
+      const other = byArtist ? song.title : artistQuery(song);
+      if (!other) break;
+      byArtist = !byArtist;
+      page = this.lookup(kuwoQuery(other), signal, byArtist);
     }
     if (!matches.length) report?.('no-match');
     let details = 0;
     for (const match of matches) {
       const { rid, index } = match;
       // Avoid duplicate probes after an expired URL or an unchanged stale rank.
-      if (warm && !!warm.byArtist === !!keyword && warm.rank === index + 1 && warm.rid === rid) continue;
+      if (warm && !!warm.byArtist === byArtist && warm.rank === index + 1 && warm.rid === rid) continue;
       if (++details > 2) break;
       const mapping: Mapping = { id: song.id, rid, rank: index + 1, savedAt: Date.now() };
-      if (keyword) mapping.byArtist = true;
+      if (byArtist) mapping.byArtist = true;
       const url = await this.detail(song, mapping, signal, report, match, first);
       if (signal?.aborted) return undefined;
       if (!url) continue;
@@ -176,7 +196,7 @@ export class KuwoProvider {
     const keyword = mapping.byArtist ? artistQuery(song) : song.title;
     if (!keyword) return;
     let data: unknown;
-    if (first && !mapping.byArtist && mapping.rank === 1) {
+    if (first && first.byArtist === !!mapping.byArtist && mapping.rank === 1) {
       const reply = await first.reply;
       if ('error' in reply) throw reply.error;
       data = reply.data;

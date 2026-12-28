@@ -13,6 +13,33 @@ const parallel = (request, cache, artist = false) => new KuwoProvider(request, c
 // Scheduler coverage for desktop resolution after higher-priority providers fail.
 const { BackupSources: DesktopBackups } = require('../.test-build/shared/backup-sources.js');
 
+test('short names bind a speculative detail to the artist query and its verified page', async () => {
+  const track = { ...song, title: 'Hero', artist: 'Band' };
+  const hit = { ...row, song: track.title, singer: track.artist };
+  for (const mode of ['exact', 'missing', 'unrelated', 'blocked', 'late']) {
+    const calls = [];
+    const catalog = new KuwoProvider(async url => {
+      const key = url.searchParams.get('msg'), n = rank(url);
+      calls.push([key, n]);
+      if (key === 'Hero Band') {
+        if (!n && mode === 'blocked') return { status: 403 };
+        if (!n && mode === 'missing') return { status: 200, data: { code: -2 } };
+        if (!n && mode === 'unrelated') return ok([{ ...hit, singer: 'Different' }]);
+        if (!n && mode === 'late') return ok([null, hit]);
+        return ok(n ? { ...hit, id: '456', url: 'https://kw-er.kuwo.cn/artist' + n + '.mp3' } : [hit]);
+      }
+      return ok(n ? { ...hit, id: '456', url: detail.url } : [hit]);
+    }, undefined, true, true, { preferArtist: true });
+    const result = catalog.resolve(track);
+    if (mode === 'blocked') await assert.rejects(result, { status: 403 });
+    else assert.equal((await result).pathname, mode === 'exact' ? '/artist1.mp3' : mode === 'late' ? '/artist2.mp3' : '/a.mp3');
+    assert.deepEqual(calls.slice(0, 2), [['Hero Band', 0], ['Hero Band', 1]]);
+    const remaining = mode === 'missing' || mode === 'unrelated' ? [['Hero', 0], ['Hero', 1]] :
+      mode === 'late' ? [['Hero Band', 2]] : [];
+    assert.deepEqual(calls.slice(2), remaining);
+  }
+});
+
 test('a missing detail or second page does not cool down the working catalogue for another track', async () => {
   for (const mode of ['rank', 'secondary', 'first', 'http', 'limit']) {
     let pages = 0;
