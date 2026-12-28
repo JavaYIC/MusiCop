@@ -161,23 +161,33 @@ try {
   const preview = page.locator('.playlist-preview[role="tooltip"]');
   const highlight = page.locator('.hover-highlight.shown');
   async function checkTracks(id, count = 5) {
-    const rows = preview.locator('.preview-track');
-    await rows.nth(count - 1).locator('.preview-title').waitFor();
+    const rows = preview.locator('.preview-tracks .preview-track');
+    await rows.nth(count - 1).locator('.preview-title').filter({ hasText: `List track ${id} ${count}` }).waitFor();
+    assert.equal(await preview.locator('img, .preview-caption, .preview-name, .preview-count, .preview-mark').count(), 0);
+    assert.deepEqual(await rows.locator('.preview-index').allTextContents(),
+      Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0')));
     assert.deepEqual(await rows.locator('.preview-title').allTextContents(),
       Array.from({ length: count }, (_, i) => `List track ${id} ${i + 1}`));
     assert.deepEqual(await rows.locator('.preview-artist').allTextContents(),
       Array.from({ length: count }, (_, i) => `Artist ${id} / ${i + 1}`));
     assert.ok(await preview.evaluate(el => {
       const box = el.getBoundingClientRect();
-      return [...el.querySelectorAll('.preview-title, .preview-artist')].every(node => {
-        const rect = node.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && rect.top >= box.top && rect.bottom <= box.bottom;
+      const tracks = [...el.querySelectorAll('.preview-track')];
+      return tracks.every((row, i) => {
+        const rect = selector => row.querySelector(selector).getBoundingClientRect();
+        const index = rect('.preview-index');
+        const title = rect('.preview-title');
+        const artist = rect('.preview-artist');
+        const separated = i === 0 || parseFloat(getComputedStyle(row).borderTopWidth) > 0 ||
+          parseFloat(getComputedStyle(tracks[i - 1]).borderBottomWidth) > 0;
+        return separated && index.right <= title.left && title.bottom <= artist.top &&
+          Math.abs(title.left - artist.left) < 1 && [index, title, artist].every(r =>
+            r.width > 0 && r.height > 0 && r.left >= box.left && r.right <= box.right &&
+            r.top >= box.top && r.bottom <= box.bottom);
       });
-    }), 'The visible card must fit all preview titles and artists');
+    }), 'Each separated row must fit its number and two left-aligned lines inside the preview');
   }
   async function checkPreview(card, id) {
-    const name = await card.locator('.coast-open b').textContent();
-    await preview.locator('.preview-name').filter({ hasText: name }).waitFor();
     await highlight.waitFor();
     await checkTracks(id);
     const box = await preview.evaluate(el => {
@@ -206,12 +216,13 @@ try {
   const delay = await page.evaluate(() => performance.measure('coast-preview', 'coast-enter').duration);
   assert.ok(delay >= 150, `Preview opened too soon (${delay}ms)`);
   await checkPreview(first, '61000');
-  assert.match(await preview.innerText(), /8,462 次播放/);
-  assert.equal(await preview.locator('.preview-count').innerText(), '8 首');
+  assert.match(await first.locator('.coast-count').getAttribute('aria-label'), /8,462 次播放/);
+  assert.doesNotMatch(await preview.innerText(), /次播放|8 首|Creator|长歌单名称/);
   // Hold the second response until the pointer has already landed on the last card.
   const second = page.locator(cards).nth(1);
   await second.hover();
-  await preview.locator('.preview-name').filter({ hasText: 'List 2 ' }).waitFor();
+  await preview.locator('.preview-loading').waitFor();
+  assert.equal(await preview.locator('.preview-track').count(), 0);
   const last = page.locator(cards).last();
   await last.hover();
   await checkPreview(last, '61005');
@@ -336,21 +347,20 @@ try {
   const entry = page.locator('.playlist-select').filter({ hasText: 'Catalog fixture' });
   await entry.hover();
   await checkTracks('913', 3);
-  assert.equal(await preview.locator('.preview-name').innerText(), 'Catalog fixture');
-  assert.equal(await preview.locator('.preview-count').innerText(), '3 tracks');
+  assert.doesNotMatch(await preview.innerText(), /Catalog fixture|3 tracks/);
   await entry.click();
   await preview.waitFor({ state: 'hidden' });
   await heading('#playlist-tracks .track-title', 'List track');
   await click('#playlist-pin');
   await page.locator('#sidebar-pinned-playlists button').first().hover();
   await checkTracks('913', 3);
-  assert.equal(await preview.locator('.preview-name').innerText(), 'Catalog fixture');
+  assert.doesNotMatch(await preview.innerText(), /Catalog fixture/);
   await click('#new-playlist');
   await page.locator('#new-list-name').fill('Empty local list');
   await page.locator('#new-list-name').press('Enter');
   const local = page.locator('#sidebar-local-playlists button').first();
   await local.hover();
-  assert.equal(await preview.locator('.preview-count').innerText(), '0 tracks');
+  assert.equal(await preview.locator('.preview-message').innerText(), 'This playlist has no tracks yet.');
   assert.equal(await preview.locator('.preview-track').count(), 0);
   await page.mouse.down();
   await preview.waitFor({ state: 'hidden' });
