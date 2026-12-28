@@ -186,10 +186,20 @@ function equivalentCredit(a: string, b: string, sameAlbum: boolean): boolean {
 }
 
 function conditionalTitle(name: string, target: string, sameAlbum: boolean): boolean {
-  const base = name.replace(/[-–—]《[^《》|]{1,80}》(日剧|韩剧|电视剧|电影|TV动画)(?:第\d+集(?:[-、]第\d+集){0,8})?(主题曲|片头曲|片尾曲|插曲)$/iu, '');
+  const base = name.replace(/[-–—]《[^《》|]{1,80}》(日剧|韩剧|电视剧|电影|TV动画|游戏)(?:第\d+集(?:[-、]第\d+集){0,8})?(主题曲|片头曲|片尾曲|插曲)[1-9]?$/iu, '');
   if (base.replace(/〜/gu, '~') === target.replace(/〜/gu, '~')) return true;
+  if (!sameAlbum) return false;
+  // A translated title may be printed on only one catalogue. Keep the
+  // complete native name, require the same release and independent audio
+  // proof, and never normalize two different parenthetical titles together.
+  const bilingual = (value: string, other: string) => {
+    const label = /^([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{2,50})\(([a-z]{3,48})\)$/u.exec(value);
+    return label?.[1] === other &&
+      !/(?:live|remix|mix|feat|cover|acoustic|instrumental|clean|karaoke|remaster|version|edit|demo|explicit|piano|solo|spedup|slowed|original|radio|english|chinese|korean|japanese)/u.test(label[2]);
+  };
+  if (bilingual(base, target) || bilingual(target, base)) return true;
   // Some Korean releases display the original title before its Latin name.
-  return sameAlbum && /^[\p{Script=Hangul}]{2,50}\([a-z0-9]{3,48}\)$/u.test(name) &&
+  return /^[\p{Script=Hangul}]{2,50}\([a-z0-9]{3,48}\)$/u.test(name) &&
     name.slice(name.indexOf('(') + 1, -1) === target;
 }
 

@@ -11,6 +11,25 @@ const song = { id: '11', source: 'netease', artist: 'Band', title: 'Song', album
 const row = { song: song.title, singer: song.artist, album: '4 (Explicit)', rid: 'MUSIC_34', time: '200' };
 const detail = { ...row, id: 34, url: 'https://kw-er.kuwo.cn/song.mp3' };
 
+test('bilingual labels only reach independent audio verification with full original title and album', () => {
+  const target = { ...song, title: '비밀', album: 'Album', artist: '歌手' };
+  const hit = { ...row, song: '비밀 (Secret)', album: 'Album', singer: '歌手 (Artist)' };
+  assert.deepEqual(rankedRecordings(target, [hit]), []);
+  const candidate = audioCandidate(target, [hit]);
+  assert.ok(candidate);
+  assert.equal(confirmAudioRow(target, { ...hit, id: 34 }, candidate), true);
+  assert.equal(confirmAudioRow(target, { ...hit, song: '비밀 (Another)' }, candidate), false);
+  for (const change of [{ song: '비밀 (Remix)' }, { song: '비밀 (Sped Up)' }, { song: '비밀 (Piano)' },
+    { song: '비밀 (English)' }, { song: '비밀 (Secret 2)' }, { song: '비밀 (Cover)' },
+    { singer: '另一人' }, { album: 'Another' }, { time: 203 }, { preview: true }]) {
+    assert.equal(audioCandidate(target, [{ ...hit, ...change }]), undefined);
+  }
+  const jp = { ...target, title: 'どうしよっかな (Where Do We Go)' };
+  assert.ok(audioCandidate(jp, [{ ...hit, song: 'どうしよっかな' }]));
+  assert.ok(audioCandidate(jp, [{ ...hit, song: jp.title + '-《物語》TV动画片头曲2' }]));
+  assert.equal(audioCandidate(jp, [{ ...hit, song: jp.title + '-《物語》TV动画片头曲2 (Live)' }]), undefined);
+});
+
 test('album-only advisory and filtered single are conditional candidates, never ordinary advisory matches', () => {
   assert.deepEqual(rankedRecordings(song, [row]), []);
   const match = audioCandidate(song, [row]);
