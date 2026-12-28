@@ -7,6 +7,7 @@ import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicA
 import { LyricGeneration } from './lyric-generation.js';
 import { lyricTaskHandler } from './lyric-tasks.js';
 import { PlaybackPlanner } from '../shared/playback-planner.js';
+import { playbackMessages } from '../shared/playback.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
 import { guardWindowClose } from './close-guard.js';
 import { DesktopWindows } from './desktop-windows.js';
@@ -131,6 +132,9 @@ function connectWindow(
     async official(id) {
       try { return { ok: true, url: await netease.stream(id) }; }
       catch (error) {
+        if (error instanceof NeteaseError && error.temporary) {
+          return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: playbackMessages.network, temporary: true };
+        }
         if (!(error instanceof NeteasePlaybackError)) throw error;
         return { ok: false, code: error.code, message: error.message, preview: error.preview };
       }

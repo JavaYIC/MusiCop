@@ -58,7 +58,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     song: id => netease.song(id),
     async official(id) {
       const signedIn = Boolean(await netease.account().catch(() => null));
-      const direct = await netease.stream(id, signedIn).catch(() => undefined);
+      const direct = await netease.stream(id, signedIn);
       if (direct?.url) {
         const track = await netease.song(id).catch(() => undefined);
         return { ok: true, url: direct.url.href, media: {

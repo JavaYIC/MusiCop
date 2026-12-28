@@ -3,6 +3,9 @@ import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import type { Account, Lyrics, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
+import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
+
+class NetworkError extends Error {}
 
 type JsonObject = Record<string, unknown>;
 type Params = Record<string, string>;
@@ -58,19 +61,6 @@ function requiredId(value: string): string {
   const id = neteaseId(value);
   if (!id) throw new Error('网易云项目编号无效。');
   return id;
-}
-
-export function neteaseCdnUrl(value: unknown): URL | undefined {
-  if (typeof value !== 'string' || value.length > 4096) return undefined;
-  try {
-    const url = new URL(value);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || url.hash ||
-      !/^(?:[a-z0-9-]+\.)*music\.126\.net$/i.test(url.hostname)) return undefined;
-    url.protocol = 'https:';
-    return url;
-  } catch {
-    return undefined;
-  }
 }
 
 function nonnegative(value: unknown): number {
@@ -142,8 +132,11 @@ export class MobileNetease {
     let reply: NeteaseReply;
     try {
       reply = await this.session.request({ url: url.href, authenticated, candidateId });
-    } catch {
-      throw new Error('网易云服务暂时无法连接，请稍后重试。');
+    } catch (error) {
+      const denied = neteaseRestriction(record(error).status, record(error).code);
+      if (denied) throw new Error(denied.message);
+      if (record(error).name === 'AbortError') throw new Error('已切换歌曲。');
+      throw new NetworkError('网易云服务暂时无法连接，请稍后重试。');
     }
     if (authenticated && version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
     return { status: reply.status, data: record(reply.data), candidateId: reply.candidateId };
@@ -198,14 +191,21 @@ export class MobileNetease {
     };
   }
 
-  async stream(id: string, signedIn: boolean): Promise<{ url?: URL; preview: boolean }> {
-    const data = await this.json('/api/song/enhance/player/url', {
+  async stream(id: string, signedIn: boolean): Promise<{ url?: URL; preview: boolean } | undefined> {
+    const reply = await this.get('/api/song/enhance/player/url', {
       ids: `[${requiredId(id)}]`, br: '128000',
-    }, signedIn);
-    const row = record(list(data.data)[0]);
-    const preview = Boolean(row.freeTrialInfo);
-    const url = row.code === 200 && !preview ? neteaseCdnUrl(row.url) : undefined;
-    return { url, preview };
+    }, signedIn).catch(error => {
+      if (!(error instanceof NetworkError)) throw error;
+      return undefined;
+    });
+    if (!reply) return;
+    const stream = officialStream(id, list(reply.data.data));
+    const denied = neteaseRestriction(reply.status, reply.data.code) ?? stream.denied;
+    if (denied) throw new Error(denied.message);
+    const code = reply.status === 200 ? reply.data.code : reply.status;
+    if (code === 0 || code === 408 || (typeof code === 'number' && code >= 500 && code < 600)) return;
+    if (code !== 200) throw new Error('网易云音乐未返回可用数据。');
+    return stream;
   }
 
   async qrStart(): Promise<QrSession> {

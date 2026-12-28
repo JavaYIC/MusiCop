@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { NeteaseProvider, NeteasePlaybackError } = require('../.test-build/main/netease.js');
+const { MobileNetease } = require('../.test-build/mobile/netease.js');
 
 const row = id => ({ id, name: 'Song ' + id, ar: [{ name: 'Artist' }], al: { name: 'Album' }, dt: 180000 });
 const ok = body => ({ status: 200, body: { code: 200, ...body } });
@@ -30,7 +31,7 @@ test('desktop search warms metadata but every playback still checks NetEase righ
       checks++;
       assert.equal(id, '11');
       const item = checks === 1 ? { url: 'https://m1.music.126.net/fixture.mp3' } : { freeTrialInfo: {} };
-      return ok({ data: [item] });
+      return ok({ data: [{ id, code: 200, ...item }] });
     },
   });
   const [result] = await provider.search('Song');
@@ -44,6 +45,78 @@ test('desktop search warms metadata but every playback still checks NetEase righ
   await assert.rejects(provider.stream('11'), error =>
     error instanceof NeteasePlaybackError && error.code === 'LOGIN_REQUIRED_FOR_FULL_STREAM');
   assert.equal(checks, 2);
+});
+
+function streamFixture({ status = 200, code = 200, rows }) {
+  const body = { code, data: rows };
+  const { provider } = fixture({ async song_url() { return { status, body }; } });
+  const mobile = new MobileNetease({ async request() { return { status, data: body }; } }, false);
+  return { provider, mobile };
+}
+
+const streamRow = { id: 11, code: 200, url: 'https://m1.music.126.net/test.mp3' };
+
+test('desktop and mobile require a single successful matching track before accepting a CDN address', async () => {
+  for (const id of [11, '11']) {
+    const { provider, mobile } = streamFixture({ rows: [{ ...streamRow, id }] });
+    assert.equal(await provider.stream('11'), streamRow.url);
+    assert.equal((await mobile.stream('11', false)).url.href, streamRow.url);
+  }
+  const bad = [
+    { id: 12 }, { id: '011' }, { id: undefined }, { id: [11] }, { code: undefined },
+    { code: '200' }, { code: 404 }, { code: 500 }, { url: 'https://m1.music.126.net.example.org/test.mp3' },
+    { url: 'https://m1.music.126.net/test.mp3#extra' }, { url: 'https://localhost/test.mp3' },
+  ];
+  for (const rows of [[], [streamRow, streamRow], ...bad.map(patch => [{ ...streamRow, ...patch }])]) {
+    const { provider, mobile } = streamFixture({ rows });
+    await assert.rejects(provider.stream('11'), error =>
+      error instanceof NeteasePlaybackError && error.code === 'FULL_STREAM_UNAVAILABLE' && !error.preview);
+    const result = await mobile.stream('11', false);
+    assert.ok(!result?.url && !result?.preview);
+  }
+});
+
+test('only a matching successful trial row supplies preview evidence, even if it contains a URL', async () => {
+  for (const marker of [{ preview: true }, { freeTrialInfo: { end: 30 } }]) {
+    for (const variant of [{}, { id: 12 }, { code: 500 }]) {
+      const { provider, mobile } = streamFixture({ rows: [{ ...streamRow, ...marker, ...variant }] });
+      const expected = !Object.keys(variant).length;
+      await assert.rejects(provider.stream('11'), error =>
+        error instanceof NeteasePlaybackError && error.preview === expected &&
+        error.code === (expected ? 'LOGIN_REQUIRED_FOR_FULL_STREAM' : 'FULL_STREAM_UNAVAILABLE'));
+      const item = await mobile.stream('11', false);
+      assert.equal(!!item?.preview, expected);
+      assert.ok(!item?.url);
+    }
+  }
+});
+
+test('access and rate restrictions in any response layer take precedence over a usable-looking URL', async () => {
+  for (const code of [301, 401, 402, 403, 429, 451, '403']) {
+    for (const reply of [{ status: code }, { code }, { rows: [{ ...streamRow, code, preview: true }] }]) {
+      const { provider, mobile } = streamFixture({ rows: [streamRow], ...reply });
+      await assert.rejects(provider.stream('11'), error =>
+        !(error instanceof NeteasePlaybackError) && error.statusCode === Number(code) && !error.temporary);
+      await assert.rejects(mobile.stream('11', false), /登录已失效|拒绝|过于频繁/);
+    }
+  }
+});
+
+test('transport failures are temporary, but aborts, client errors and invalid IDs are not', async () => {
+  for (const [failure, expected] of [
+    [new Error('disconnected'), true], [{ status: 503, body: { code: 200 } }, true],
+    [{ status: 408 }, true], [{ status: 400 }, false], [{ status: 403 }, false],
+    [{ name: 'AbortError' }, false], [{ status: 502, body: { code: 429 } }, false],
+  ]) {
+    const { provider } = fixture({ async song_url() { throw failure; } });
+    await assert.rejects(provider.stream('11'), error => error.temporary === expected);
+    await assert.rejects(provider.stream('bad'), error => !error.temporary);
+  }
+  const mobile = new MobileNetease({ async request() { throw new Error('disconnected'); } }, false);
+  assert.equal(await mobile.stream('11', false), undefined);
+  const failed = status => streamFixture({ status, rows: [streamRow] }).mobile.stream('11', false);
+  assert.equal(await failed(503), undefined);
+  await assert.rejects(failed(400), /未返回可用数据/);
 });
 
 test('desktop playlists reuse included rows and only the matching ordered details', async () => {

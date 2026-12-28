@@ -118,7 +118,8 @@ try {
           if (options.authenticated !== signedIn) throw new Error('Account request mismatch');
           window.playbackAttempts = (window.playbackAttempts ?? 0) + 1;
           if (window.networkFailure) throw new Error('Offline');
-          return { status: 200, data: { code: 200, data: [{ code: 200, freeTrialInfo: { end: 30 } }] } };
+          const [id] = JSON.parse(api.searchParams.get('ids'));
+          return { status: 200, data: { code: 200, data: [{ id, code: 200, freeTrialInfo: { end: 30 } }] } };
         }
         if (api.pathname === '/api/cloudsearch/pc') {
           return { status: 200, data: { code: 200, result: { songs: [{ id: 6001, name: 'A very long test title · 测试歌曲',

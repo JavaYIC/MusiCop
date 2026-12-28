@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
 import { playbackMessages } from '../shared/playback.js';
+import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { findPublicRelease } from '../shared/other-release.js';
@@ -32,7 +33,7 @@ interface PendingQr {
 }
 
 export class NeteaseError extends Error {
-  constructor(message: string, readonly statusCode?: number) {
+  constructor(message: string, readonly statusCode?: number, readonly temporary = false) {
     super(message);
   }
 }
@@ -178,18 +179,20 @@ function credential(...values: unknown[]): string | undefined {
 function requestError(value: unknown): NeteaseError {
   if (value instanceof NeteaseError) return value;
   const reply = record(value);
-  const code = number(record(reply.body).code) || number(reply.status);
-  if ([301, 401].includes(code)) return new NeteaseError('网易云登录已失效，请重新扫码。', code);
-  if (code === 403) return new NeteaseError('网易云拒绝了本次请求。', code);
-  if (code === 429) return new NeteaseError('网易云请求过于频繁，请稍后再试。', code);
-  return new NeteaseError('网易云服务暂时无法连接，请稍后重试。', code || undefined);
+  const bodyCode = record(reply.body).code;
+  const denied = neteaseRestriction(reply.status, bodyCode, reply.code);
+  if (denied) return new NeteaseError(denied.message, denied.code);
+  const status = number(reply.status);
+  const code = status >= 400 ? status : number(bodyCode) || status;
+  const temporary = reply.name !== 'AbortError' && (!code || code === 408 || (code >= 500 && code < 600));
+  return new NeteaseError('网易云服务暂时无法连接，请稍后重试。', code || undefined, temporary);
 }
 
 async function request(operation: () => Promise<ApiResponse>, acceptedCodes = [200]): Promise<ApiResponse> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const deadline = new Promise<never>((_resolve, reject) => {
-      timeout = setTimeout(() => reject(new NeteaseError('网易云响应超时，请检查网络后重试。')), API_TIMEOUT_MS);
+      timeout = setTimeout(() => reject(new NeteaseError('网易云响应超时，请检查网络后重试。', 408, true)), API_TIMEOUT_MS);
     });
     const reply = await Promise.race([deadline, operation()]);
     if (reply.status >= 400 || !acceptedCodes.includes(number(record(reply.body).code))) {
@@ -341,20 +344,21 @@ export class NeteaseProvider {
     await this.restored;
     const cookie = this.cookie;
     // The public song_url endpoint works without an extra transport key.
-    const { body } = await request(() => this.client().song_url({ ...requestOptions, id: track, br: 128000, cookie }));
+    const { status, body } = await request(() => this.client().song_url({ ...requestOptions, id: track, br: 128000, cookie }));
     if (cookie !== this.cookie) throw new NeteaseError('登录状态已变更，请重新打开歌曲。');
-    const stream = record(array(record(body).data)[0]);
-    if (stream.freeTrialInfo) {
+    if (status !== 200) throw requestError({ status });
+    const stream = officialStream(track, array(record(body).data));
+    if (stream.denied) throw new NeteaseError(stream.denied.message, stream.denied.code);
+    if (stream.preview) {
       if (!cookie) {
         throw new NeteasePlaybackError('LOGIN_REQUIRED_FOR_FULL_STREAM', playbackMessages.guestPreview, true);
       }
       throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.accountPreview, true);
     }
-    const url = cdnUrl(stream.url);
-    if (!url) {
+    if (!stream.url) {
       throw new NeteasePlaybackError('FULL_STREAM_UNAVAILABLE', playbackMessages.unavailable);
     }
-    return url;
+    return stream.url.href;
   }
 
   async qrStart(): Promise<QrSession> {
