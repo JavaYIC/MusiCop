@@ -1,8 +1,17 @@
+<script lang="ts">
+import { shallowReactive } from 'vue';
+import type { Song } from '../../shared/contracts.js';
+
+// Reuse the tint for repeat hovers without keeping evicted playlist entries alive.
+const albumColors = shallowReactive(new WeakMap<Song, string | undefined>());
+</script>
+
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
-import { playlistPreviewSize, type LocalPlaylist, type Playlist, type Song } from '../../shared/contracts.js';
+import { playlistPreviewSize, type LocalPlaylist, type Playlist } from '../../shared/contracts.js';
 import { coverFor } from '../dom.js';
 import { t } from '../i18n.js';
+import { sampleMaterialCover } from '../material/colors.js';
 import { trackCache } from '../playlist-cache.js';
 import CoverArt from './CoverArt.vue';
 
@@ -13,6 +22,12 @@ const songs = shallowRef<Song[] | undefined>('entries' in item
   ? item.entries.slice(0, playlistPreviewSize).map(entry => entry.song)
   : undefined);
 const unavailable = ref(false);
+
+function sampleAlbum(image: HTMLImageElement) {
+  const first = songs.value?.[0];
+  if (!first || albumColors.has(first) || !panel.value?.contains(image)) return;
+  albumColors.set(first, sampleMaterialCover(image, { themeFallback: true }));
+}
 
 async function loadPreview() {
   if ('entries' in item) return;
@@ -59,9 +74,9 @@ onUnmounted(() => resize.disconnect());
 
 <template>
   <div id="playlist-preview" ref="panel" class="playlist-preview" role="tooltip" aria-live="polite">
-    <ol v-if="songs?.length" class="preview-tracks">
+    <ol v-if="songs?.length" class="preview-tracks" :style="{ '--album-color': albumColors.get(songs[0]) }">
       <li v-for="(song, index) in songs" :key="index" class="preview-track">
-        <CoverArt v-if="index === 0" class="track-art preview-album" :url="coverFor(song)" />
+        <CoverArt v-if="index === 0" class="track-art preview-album" :url="coverFor(song)" :sample="sampleAlbum" />
         <span class="preview-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
         <span class="preview-song">
           <bdi class="preview-title">{{ song.title }}</bdi>
@@ -135,12 +150,16 @@ onUnmounted(() => resize.disconnect());
 .preview-title { font-size: 13.5px; font-weight: 580; }
 .preview-artist { font-size: 12px; line-height: 16px; color: var(--muted); }
 .preview-track:first-child {
+  --lead-seed: var(--album-color, var(--appearance-accent, var(--accent)));
+  --lead-ink: oklch(from var(--lead-seed) 84% min(c, 0.1) h);
   height: var(--lead-row);
   margin: 0;
   padding: 0 10px;
   gap: 12px;
-  color: #f5f7fc;
-  background: linear-gradient(124deg, #1f2e3b, #151822 83%);
+  color: color-mix(in srgb, var(--lead-ink) 14%, white);
+  background: linear-gradient(124deg,
+    oklch(from var(--lead-seed) 31% min(c, 0.065) h),
+    oklch(from var(--lead-seed) 21% min(c, 0.025) h) 83%);
 }
 .preview-track .preview-album {
   flex: none;
@@ -148,15 +167,15 @@ onUnmounted(() => resize.disconnect());
   height: 48px;
   border-radius: 8px;
   background: #ffffff14;
-  color: #95d3e6;
+  color: var(--lead-ink);
 }
 .preview-album img { position: absolute; inset: 0; }
 .preview-track:first-child .preview-song { gap: 3px; }
 .preview-track:first-child .preview-title { font-size: 17px; font-weight: 620; }
-.preview-track:first-child .preview-artist { color: #b4bccb; }
+.preview-track:first-child .preview-artist { color: color-mix(in srgb, var(--lead-ink) 30%, #bec0c6); }
 .preview-track:first-child .preview-index {
   order: 1;
-  color: #95d3e6;
+  color: var(--lead-ink);
   font: italic 500 30px/1 Georgia, serif;
   letter-spacing: -1px;
 }

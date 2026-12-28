@@ -66,7 +66,7 @@ try {
       return songs(54000 + Number(id) * 10, 'List track ' + id, length)
         .map((track, i) => ({
           ...track, artist: 'Artist ' + id + ' / ' + (i + 1),
-          cover: id === '913' ? undefined : i === 0 ? './demo-lantern.webp' : track.cover,
+          cover: id === '913' ? undefined : i === 0 && id === '61000' ? './demo-lantern.webp' : track.cover,
         }));
     };
   });
@@ -163,6 +163,10 @@ try {
   const first = page.locator(cards).first();
   const preview = page.locator('.playlist-preview[role="tooltip"]');
   const highlight = page.locator('.hover-highlight.shown');
+  const leadColors = () => preview.locator('.preview-track').first().evaluate(row => ({
+    background: getComputedStyle(row).backgroundImage,
+    rank: getComputedStyle(row.querySelector('.preview-index')).color,
+  }));
   async function checkTracks(id, count = 5) {
     const rows = preview.locator('.preview-tracks .preview-track');
     await rows.nth(count - 1).locator('.preview-title').filter({ hasText: `List track ${id} ${count}` }).waitFor();
@@ -172,10 +176,17 @@ try {
     assert.equal(await preview.locator('img').count(), id === '913' ? 0 : 1);
     if (id === '913') {
       assert.notEqual(await album.evaluate(el => getComputedStyle(el, '::before').maskImage), 'none');
+      const before = await leadColors();
+      await preview.evaluate(el => el.style.setProperty('--appearance-accent', '#00ab74'));
+      const after = await leadColors();
+      assert.notEqual(before.background, after.background, 'Missing artwork follows the app theme');
+      assert.notEqual(before.rank, after.rank);
+      await preview.evaluate(el => el.style.removeProperty('--appearance-accent'));
     } else {
       const image = album.locator('img');
-      assert.equal(await image.getAttribute('src'), './demo-lantern.webp');
+      assert.equal(await image.getAttribute('src'), id === '61000' ? './demo-lantern.webp' : './demo-shore.webp');
       await image.evaluate(el => el.decode());
+      await page.waitForFunction(() => document.querySelector('.preview-tracks')?.style.getPropertyValue('--album-color'));
     }
     assert.deepEqual(await rows.locator('.preview-index').allTextContents(),
       Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0')));
@@ -246,6 +257,7 @@ try {
   const delay = await page.evaluate(() => performance.measure('coast-preview', 'coast-enter').duration);
   assert.ok(delay >= 150, `Preview opened too soon (${delay}ms)`);
   await checkPreview(first, '61000');
+  const firstColors = await leadColors();
   assert.match(await first.locator('.coast-count').getAttribute('aria-label'), /8,462 次播放/);
   assert.doesNotMatch(await preview.innerText(), /次播放|8 首|Creator|长歌单名称/);
   // Hold the second response until the pointer has already landed on the last card.
@@ -256,12 +268,16 @@ try {
   const last = page.locator(cards).last();
   await last.hover();
   await checkPreview(last, '61005');
+  const lastColors = await leadColors();
+  assert.notEqual(firstColors.background, lastColors.background, 'Different lead covers should tint the gradient');
+  assert.notEqual(firstColors.rank, lastColors.rank, 'The rank should follow the lead cover');
   await app.evaluate(({ app }) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     load('./dist/main/netease.js').NeteaseProvider.prototype.fixture.releasePreview();
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await checkPreview(last, '61005');
+  assert.deepEqual(await leadColors(), lastColors, 'A late response must not recolor another preview');
   await page.locator('.library').evaluate(el => { el.scrollTop += el.scrollTop > 0 ? -20 : 20; });
   await preview.waitFor({ state: 'hidden' });
   await highlight.waitFor({ state: 'hidden' });

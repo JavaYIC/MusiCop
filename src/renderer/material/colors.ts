@@ -15,7 +15,7 @@ const schemeTypes = {
   neutral: SchemeNeutral,
 };
 
-export function sampleMaterialCover(image: HTMLImageElement): string | undefined {
+export function sampleMaterialCover(image: HTMLImageElement, { themeFallback = false } = {}): string | undefined {
   if (!image.naturalWidth || !image.naturalHeight) return;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
@@ -37,7 +37,10 @@ export function sampleMaterialCover(image: HTMLImageElement): string | undefined
   }
   if (!colors.length) return;
   const histogram = QuantizerCelebi.quantize(colors, 128);
-  return hexFromArgb(Score.score(histogram)[0]);
+  // An opaque cover pixel cannot be transparent. Use zero to signal a neutral cover
+  // when the caller has its own theme color instead of Material's default blue.
+  const [seed] = Score.score(histogram, themeFallback ? { fallbackColorARGB: 0 } : undefined);
+  return seed ? hexFromArgb(seed) : undefined;
 }
 
 type DynamicPalette = MaterialPalette & { container: string; text: string };
