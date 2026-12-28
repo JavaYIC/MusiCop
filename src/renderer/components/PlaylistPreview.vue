@@ -93,26 +93,6 @@ onUnmounted(() => resize.disconnect());
 </template>
 
 <style>
-.coast-shelf, .playlist-list, .sidebar-playlists { position: relative; isolation: isolate; }
-.hover-highlight {
-  position: absolute;
-  inset: 0 auto auto 0;
-  pointer-events: none;
-  z-index: -1;
-  opacity: 0;
-  border: 1px solid var(--appearance-border);
-  border-radius: 12px;
-  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in srgb, var(--accent) 19%, var(--surface)),
-    color-mix(in srgb, var(--accent) 4%, var(--surface)) 47%, var(--surface) 78%);
-  box-shadow: 0 12px 30px -16px #0005;
-}
-.hover-highlight.shown { opacity: 1; }
-.coast-shelf > .hover-highlight { border-radius: clamp(16px, 1.2cqi + 6px, 22px); }
-.sidebar-playlists > .hover-highlight { border-radius: 999px; box-shadow: none; }
-.playlist-list:has(.hover-highlight.shown) .playlist-select:hover,
-.sidebar-playlists:has(.hover-highlight.shown) .sidebar-list-button:not(.active):hover { background: transparent; }
-
 .playlist-preview {
   --row: 52px;
   --lead-row: 68px;
@@ -188,9 +168,6 @@ onUnmounted(() => resize.disconnect());
   .playlist-preview { --row: 48px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .hover-highlight {
-    transition: transform .4s cubic-bezier(.22, 1.2, .36, 1), width .4s ease, height .4s ease, opacity .2s ease;
-  }
   .playlist-preview { animation: playlist-appear .16s ease-out; }
 }
 @keyframes playlist-appear { from { opacity: 0; transform: translateY(5px); } }

@@ -97,7 +97,7 @@
       font-weight: 510;
       letter-spacing: .01em;
     }
-    .nav-button:hover { background: var(--rail-hover); color: var(--text); }
+    .nav-button:where(:not(.sidebar-list-button)):hover { background: var(--rail-hover); color: var(--text); }
     .nav-icon {
       --icon-size: 21px;
       flex-basis: 21px;
@@ -142,7 +142,7 @@
     }
     @media (prefers-reduced-motion: no-preference) {
       .nav-icon { transition: transform 150ms ease; }
-      .nav-button:hover .nav-icon { transform: translateY(-1px); }
+      .nav-button:where(:not(.sidebar-list-button)):hover .nav-icon { transform: translateY(-1px); }
     }
     @media (forced-colors: active) {
       .nav-button:is(.active, [aria-current="page"]) {

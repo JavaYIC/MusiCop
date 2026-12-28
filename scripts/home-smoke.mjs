@@ -162,7 +162,20 @@ try {
   }
   const first = page.locator(cards).first();
   const preview = page.locator('.playlist-preview[role="tooltip"]');
-  const highlight = page.locator('.hover-highlight.shown');
+  const anchorStyles = anchor => anchor.evaluate(el => {
+    const nodes = [el, ...el.querySelectorAll('.coast-open, b, small, img, .track-title, .nav-icon')];
+    return nodes.map(node => {
+      const { backgroundColor, border, boxShadow, color, filter, transform } = getComputedStyle(node);
+      return { backgroundColor, border, boxShadow, color, filter, transform };
+    });
+  });
+  async function hoverPlaylist(anchor) {
+    const before = await anchorStyles(anchor);
+    await anchor.hover();
+    await preview.waitFor({ timeout: 3000 });
+    assert.equal(await page.locator('.hover-highlight').count(), 0, 'No pointer-following decoration');
+    assert.deepEqual(await anchorStyles(anchor), before, 'Opening a preview should not restyle the playlist');
+  }
   const leadColors = () => preview.locator('.preview-track').first().evaluate(row => ({
     background: getComputedStyle(row).backgroundImage,
     rank: getComputedStyle(row.querySelector('.preview-index')).color,
@@ -229,7 +242,6 @@ try {
     }), 'Only the first row has album art and a right-aligned rank. Keep both lines inside each row');
   }
   async function checkPreview(card, id) {
-    await highlight.waitFor();
     await checkTracks(id);
     const box = await preview.evaluate(el => {
       const { left, top, right, bottom } = el.getBoundingClientRect();
@@ -242,7 +254,8 @@ try {
   }
   await page.mouse.move(1, 1);
   await first.dispatchEvent('pointerenter', { pointerType: 'touch' });
-  assert.equal(await highlight.count(), 0, 'Touch cannot start a hover');
+  await page.waitForTimeout(220);
+  assert.equal(await preview.count(), 0, 'Touch cannot start a hover');
   await first.evaluate(card => {
     card.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
     card.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
@@ -252,8 +265,10 @@ try {
   await first.evaluate(card => {
     card.addEventListener('pointerenter', () => performance.mark('coast-enter'), { once: true });
   });
-  await first.hover();
-  await preview.waitFor({ timeout: 3000 });
+  const playButton = first.locator('.coast-start');
+  assert.equal(await playButton.evaluate(el => getComputedStyle(el).opacity), '0');
+  await hoverPlaylist(first);
+  assert.equal(await playButton.evaluate(el => getComputedStyle(el).opacity), '1');
   const delay = await page.evaluate(() => performance.measure('coast-preview', 'coast-enter').duration);
   assert.ok(delay >= 150, `Preview opened too soon (${delay}ms)`);
   await checkPreview(first, '61000');
@@ -280,7 +295,6 @@ try {
   assert.deepEqual(await leadColors(), lastColors, 'A late response must not recolor another preview');
   await page.locator('.library').evaluate(el => { el.scrollTop += el.scrollTop > 0 ? -20 : 20; });
   await preview.waitFor({ state: 'hidden' });
-  await highlight.waitFor({ state: 'hidden' });
   await page.mouse.move(1, 1);
   await page.locator('#coast-rotate').focus();
   await page.keyboard.press('Tab');
@@ -391,21 +405,21 @@ try {
   await checkCounts(['10K', '1B', '100M', null, null, null]);
   await click('#nav-playlists');
   const entry = page.locator('.playlist-select').filter({ hasText: 'Catalog fixture' });
-  await entry.hover();
+  await hoverPlaylist(entry);
   await checkTracks('913', 3);
   assert.doesNotMatch(await preview.innerText(), /Catalog fixture|3 tracks/);
   await entry.click();
   await preview.waitFor({ state: 'hidden' });
   await heading('#playlist-tracks .track-title', 'List track');
   await click('#playlist-pin');
-  await page.locator('#sidebar-pinned-playlists button').first().hover();
+  await hoverPlaylist(page.locator('#sidebar-pinned-playlists button').first());
   await checkTracks('913', 3);
   assert.doesNotMatch(await preview.innerText(), /Catalog fixture/);
   await click('#new-playlist');
   await page.locator('#new-list-name').fill('Empty local list');
   await page.locator('#new-list-name').press('Enter');
   const local = page.locator('#sidebar-local-playlists button').first();
-  await local.hover();
+  await hoverPlaylist(local);
   assert.equal(await preview.locator('.preview-message').innerText(), 'This playlist has no tracks yet.');
   assert.equal(await preview.locator('.preview-track').count(), 0);
   await page.mouse.down();

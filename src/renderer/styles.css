@@ -280,7 +280,7 @@ audio { display: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-button:hover, .sidebar-playlists button:hover { background: var(--surface-hover); color: var(--text); }
+.nav-button:where(:not(.sidebar-list-button)):hover { background: var(--surface-hover); color: var(--text); }
 .nav-button.active, .sidebar-playlists button.active,
 .nav-button[aria-current="page"], .sidebar-playlists button[aria-current="page"] {
   background: var(--wash);
@@ -357,7 +357,6 @@ audio { display: none; }
   border-radius: 9px;
   color: currentColor;
 }
-.playlist-select:hover { background: var(--surface-hover); }
 .playlist-art { width: 47px; height: 47px; font-size: 19px; }
 .playlist-arrow { padding-inline-end: 4px; color: var(--muted); }
 #playlist-back { margin: -6px 0 14px -7px; font-size: 13px; color: var(--muted); }
