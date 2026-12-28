@@ -166,13 +166,13 @@ export function verifyRecording(song: Song, detail: unknown, expected: Recording
 
 // An album advisory can apply to another track on the release. Neither that
 // label nor a single found only on a filtered page proves identity. Such rows
-// can be sent to the desktop MP3 verifier, never to the normal URL path.
-export interface Mp3Candidate {
+// can be sent to the desktop audio verifier, never to the normal URL path.
+export interface AudioCandidate {
   match: RecordingMatch;
   album: string;
 }
 
-function mp3Row(song: Song, input: unknown) {
+function audioRow(song: Song, input: unknown) {
   const row = objectRow(input);
   if (!row || text(row.song) !== text(song.title) || artist(row.singer) !== artist(song.artist) ||
       typeof row.album !== 'string' || hasEdition(song.title) || hasEdition(song.album) ||
@@ -185,8 +185,8 @@ function mp3Row(song: Song, input: unknown) {
   return { entry: { ...row, album: base }, album: text(album), advisory };
 }
 
-export function mp3Candidate(song: Song, rows: readonly unknown[]): Mp3Candidate | undefined {
-  const normalized = rows.map(row => mp3Row(song, row));
+export function audioCandidate(song: Song, rows: readonly unknown[]): AudioCandidate | undefined {
+  const normalized = rows.map(row => audioRow(song, row));
   const matches = rankedRecordings(song, normalized.map(row => row?.entry));
   const [match] = matches;
   if (!match || matches.some(other => other.rid !== match.rid)) return;
@@ -195,7 +195,7 @@ export function mp3Candidate(song: Song, rows: readonly unknown[]): Mp3Candidate
   return { match, album: row.album };
 }
 
-export function confirmMp3Row(song: Song, detail: unknown, candidate: Mp3Candidate): boolean {
-  const row = mp3Row(song, detail);
+export function confirmAudioRow(song: Song, detail: unknown, candidate: AudioCandidate): boolean {
+  const row = audioRow(song, detail);
   return !!row && row.album === candidate.album && verifyRecording(song, row.entry, candidate.match);
 }

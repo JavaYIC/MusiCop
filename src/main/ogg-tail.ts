@@ -20,6 +20,29 @@ function strongTag(response: IncomingMessage) {
   return tag && /^"[^"\r\n]{1,256}"$/.test(tag) ? tag : undefined;
 }
 
+// Only a Vorbis identification page and the final page of that very same
+// logical stream can establish a sample-accurate duration. Reject chained,
+// truncated, continued-only and unknown-granule endings.
+export function matchesVorbis(head: Buffer, suffix: Buffer, durationMs: number): boolean {
+  if (head.length < 58 || head.toString('latin1', 0, 4) !== 'OggS' || head[4] !== 0 || head[5] !== 2 ||
+      head.readBigUInt64LE(6) !== 0n || head.readUInt32LE(18) !== 0 || head[26] !== 1 || head[27] !== 30 ||
+      head[28] !== 1 || head.toString('latin1', 29, 35) !== 'vorbis' || head.readUInt32LE(35) !== 0 ||
+      ![1, 2].includes(head[39]) || head[57] !== 1) return false;
+  const hz = head.readUInt32LE(40);
+  if (![32000, 44100, 48000, 88200, 96000].includes(hz) || !Number.isSafeInteger(durationMs) || durationMs <= 0) return false;
+  const offset = suffix.lastIndexOf('OggS');
+  if (offset < 0 || offset + 27 > suffix.length) return false;
+  const end = suffix.subarray(offset);
+  const count = end[26];
+  if (end[4] !== 0 || (end[5] !== 4 && end[5] !== 5) || end.readUInt32LE(14) !== head.readUInt32LE(14) ||
+      !end.readUInt32LE(18) || !count || end.length < 27 + count || end[26 + count] === 255) return false;
+  let size = 27 + count;
+  for (let i = 0; i < count; i++) size += end[27 + i];
+  if (size !== end.length) return false;
+  const samples = Number(end.readBigUInt64LE(6));
+  return Number.isSafeInteger(samples) && samples > 0 && Math.abs(samples * 1000 / hz - durationMs) <= 1;
+}
+
 async function readSuffix(url: URL, signal: AbortSignal, maxBytes: number): Promise<Suffix | undefined> {
   const response = await openPublicHttps(url, { signal, media: true, range: 'bytes=-' + capacity });
   try {
@@ -68,12 +91,30 @@ export class OggTail {
     this.data = undefined;
   }
 
-  bind(head: IncomingMessage): ((range: string) => Promise<Response | undefined>) | undefined {
+  private entity(head: IncomingMessage) {
     const etag = strongTag(head);
     const type = audioContentType(head, this.url);
     const total = Number(head.statusCode === 200 ? head.headers['content-length'] :
       /^bytes 0-\d+\/(\d+)$/.exec(head.headers['content-range'] ?? '')?.[1]);
     if (!etag || !type || !Number.isSafeInteger(total) || total <= capacity || head.headers['content-encoding']) return;
+    return { etag, type, total };
+  }
+
+  // Share the existing suffix request with the player. Neither a partial
+  // download from a different entity nor a weak validator can authorize it.
+  async verify(head: IncomingMessage, prefix: Buffer[], durationMs: number): Promise<boolean> {
+    const entity = this.entity(head);
+    if (!entity || entity.type !== 'audio/ogg') return false;
+    await this.ready;
+    const data = this.data;
+    return !!data && data.etag === entity.etag && data.type === entity.type && data.total === entity.total &&
+      matchesVorbis(Buffer.concat(prefix, 58), data.bytes, durationMs);
+  }
+
+  bind(head: IncomingMessage): ((range: string) => Promise<Response | undefined>) | undefined {
+    const entity = this.entity(head);
+    if (!entity) return;
+    const { etag, type, total } = entity;
     return async range => {
       const offset = Number(/^bytes=(\d+)-$/.exec(range)?.[1]);
       if (!Number.isSafeInteger(offset) || offset < total - capacity || offset >= total) return;

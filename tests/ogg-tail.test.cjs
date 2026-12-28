@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
 const { setImmediate: flush } = require('node:timers/promises');
 const { RemoteAudio } = require('../.test-build/main/remote-audio.js');
+const { matchesVorbis } = require('../.test-build/main/ogg-tail.js');
 const network = require('../.test-build/main/public-https.js');
 
 const size = 225000, start = 131072, suffixSize = 98304;
@@ -12,11 +13,74 @@ const data = Buffer.alloc(size);
 data.write('OggS');
 data[26] = 1;
 data.fill(42, start);
-function stream(offset, headers) {
-  return Object.assign(Readable.from([data.subarray(offset, offset + 13000), data.subarray(offset + 13000)]),
+function stream(offset, headers, bytes = data) {
+  return Object.assign(Readable.from([bytes.subarray(offset, offset + 13000), bytes.subarray(offset + 13000)]),
     { statusCode: 206, headers: { 'content-range': 'bytes ' + offset + '-' + (size - 1) + '/' + size,
       'content-length': String(size - offset), 'content-type': 'audio/ogg', etag: '"entity"', ...headers } });
 }
+
+function vorbis() {
+  const bytes = Buffer.alloc(size);
+  bytes.write('OggS');
+  bytes[5] = 2;
+  bytes.writeUInt32LE(1634, 14);
+  bytes.set([1, 30, 1], 26);
+  bytes.write('vorbis', 29);
+  bytes[39] = 2;
+  bytes.writeUInt32LE(44100, 40);
+  bytes[57] = 1;
+  const end = bytes.subarray(size - 58);
+  end.write('OggS');
+  end[5] = 4;
+  end.writeBigUInt64LE(190n * 44100n + 31n, 6);
+  end.writeUInt32LE(1634, 14);
+  end.writeUInt32LE(99, 18);
+  end.set([1, 30], 26);
+  return { bytes, head: bytes.subarray(0, 58), end };
+}
+
+test('conditional Vorbis timing needs a complete final page, matching serial and exact sample count', () => {
+  const { head, end } = vorbis();
+  assert.equal(matchesVorbis(head, end, 190000), true);
+  assert.equal(matchesVorbis(head, end, 190003), false);
+  assert.equal(matchesVorbis(head, end.subarray(0, 57), 190000), false);
+  assert.equal(matchesVorbis(head.subarray(0, 57), end, 190000), false);
+  for (const index of [0, 4, 5, 6, 18, 26, 27, 28, 29, 35, 39, 40, 57]) {
+    const bad = Buffer.from(head);
+    bad[index] ^= 64;
+    assert.equal(matchesVorbis(bad, end, 190000), false);
+  }
+  for (const index of [0, 4, 5, 8, 14, 26, 27]) {
+    const bad = Buffer.from(end);
+    bad[index] ^= 64;
+    assert.equal(matchesVorbis(head, bad, 190000), false);
+  }
+  const unknown = Buffer.from(end);
+  unknown.fill(255, 6, 14);
+  assert.equal(matchesVorbis(head, unknown, 190000), false);
+});
+
+test('only an identical Ogg entity can be handed to the player after strict verification', async t => {
+  let tag = '"other"';
+  const { bytes } = vorbis();
+  const service = new RemoteAudio();
+  t.after(() => service.discardPrepared());
+  const calls = [];
+  t.mock.method(network, 'openPublicHttps', async (_, { range }) => {
+    calls.push(range);
+    return range === 'bytes=-98304' ? stream(size - suffixSize, { etag: tag }, bytes) : stream(0, {}, bytes);
+  });
+  const prepare = () => service.prepareKuwo(track, url, new AbortController().signal, true, 'vorbis');
+  assert.equal(await prepare(), 'invalid-media');
+  tag = '"entity"';
+  const granted = await prepare();
+  assert.ok(granted instanceof URL);
+  const get = offset => service.response(granted.pathname.split('/').at(-1),
+    new Request(granted, { headers: { range: 'bytes=' + offset + '-' } }));
+  assert.deepEqual(Buffer.from(await (await get(0)).arrayBuffer()), bytes);
+  assert.deepEqual(Buffer.from(await (await get(start)).arrayBuffer()), bytes.subarray(start));
+  assert.equal(calls.length, 4);
+});
 
 async function fixture(t, options = {}) {
   const calls = [];

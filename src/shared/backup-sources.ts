@@ -23,7 +23,7 @@ interface Options {
   parallelCatalog?: boolean;
   parallelFirst?: boolean;
   inspect?(url: URL, durationMs: number, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL>;
-  verifyMp3?(url: URL, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL>;
+  verifyAudio?(url: URL, signal: AbortSignal, song: Song): Promise<MediaVerdict | URL>;
   lx?: {
     available(): boolean;
     resolve(song: Song, signal: AbortSignal, report?: ReportIssue): Promise<Required<ProbeResult> | undefined>;
@@ -61,7 +61,7 @@ export class BackupSources {
   constructor(private readonly options: Options, private readonly now = Date.now) {
     this.circuit = new SourceCircuit(now);
     this.kuwo = new KuwoProvider(options.request, options.cache, options.parallelCatalog, options.parallelFirst, {
-      canVerifyMp3: !!options.verifyMp3, preferArtist: options.parallelFirst,
+      canVerifyAudio: !!options.verifyAudio, preferArtist: options.parallelFirst,
     });
   }
 
@@ -156,8 +156,8 @@ export class BackupSources {
       case 'kuwo': {
         const selection = await this.kuwo.resolve(song, signal, report);
         if (!selection || signal.aborted) return;
-        if ('pendingMp3' in selection) {
-          const verified = await this.options.verifyMp3?.(selection.pendingMp3, signal, song);
+        if ('pendingAudio' in selection) {
+          const verified = await this.options.verifyAudio?.(selection.pendingAudio, signal, song);
           if (verified instanceof URL) return { url: verified, providerName: names.kuwo };
           if (verified !== 'cancelled') report?.(verified && verified !== 'ok' ? verified : 'no-match');
           return;

@@ -109,10 +109,11 @@ function connectWindow(
     inspect: (url, ms, signal, song) => kuwoMediaUrl(url.href)?.href === url.href
       ? remoteAudio.prepareKuwo(song, url, signal, true)
       : probeMedia(url, ms, signal),
-    async verifyMp3(url, signal, song) {
+    async verifyAudio(url, signal, song) {
+      if (/\.ogg$/i.test(url.pathname)) return remoteAudio.prepareKuwo(song, url, signal, true, 'vorbis');
       const expected = catalogMp3Bytes(song);
       if (!expected || !/\.mp3$/i.test(url.pathname)) return 'invalid-media';
-      return remoteAudio.prepareKuwo(song, url, signal, false, expected);
+      return remoteAudio.prepareKuwo(song, url, signal, false, { mp3Bytes: expected });
     },
     lx: {
       available: () => lx.available(),

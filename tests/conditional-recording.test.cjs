@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { mp3Candidate, confirmMp3Row, rankedRecordings } = require('../.test-build/shared/recording.js');
+const { audioCandidate, confirmAudioRow, rankedRecordings } = require('../.test-build/shared/recording.js');
 const { BackupSources } = require('../.test-build/shared/backup-sources.js');
 const { NeteaseProvider, catalogMp3Bytes } = require('../.test-build/main/netease.js');
 
@@ -13,30 +13,30 @@ const detail = { ...row, id: 34, url: 'https://kw-er.kuwo.cn/song.mp3' };
 
 test('album-only advisory and filtered single are conditional candidates, never ordinary advisory matches', () => {
   assert.deepEqual(rankedRecordings(song, [row]), []);
-  const match = mp3Candidate(song, [row]);
+  const match = audioCandidate(song, [row]);
   assert.ok(match);
-  assert.equal(confirmMp3Row(song, detail, match), true);
-  assert.equal(confirmMp3Row(song, { ...detail, album: '4' }, match), false);
-  assert.equal(mp3Candidate(song, [row, { ...row, rid: 'MUSIC_35' }]), undefined);
+  assert.equal(confirmAudioRow(song, detail, match), true);
+  assert.equal(confirmAudioRow(song, { ...detail, album: '4' }, match), false);
+  assert.equal(audioCandidate(song, [row, { ...row, rid: 'MUSIC_35' }]), undefined);
   for (const change of [
     { explicit: true }, { EXPLICIT: '1' }, { explicit: false, EXPLICIT: 1 }, { album: '4 (Clean)' },
     { song: 'Song (Explicit)' }, { song: 'Song (Live)' }, { singer: 'Other' }, { time: '30' },
     { album: '5 (Explicit)' }, { album: '4 (Live) (Explicit)' }, { preview: true }, { freeTrialInfo: {} },
   ]) {
-    assert.equal(mp3Candidate(song, [{ ...row, ...change }]), undefined);
-    assert.equal(confirmMp3Row(song, { ...detail, ...change }, match), false);
+    assert.equal(audioCandidate(song, [{ ...row, ...change }]), undefined);
+    assert.equal(confirmAudioRow(song, { ...detail, ...change }, match), false);
   }
-  assert.equal(confirmMp3Row(song, { ...detail, id: 35 }, match), false);
+  assert.equal(confirmAudioRow(song, { ...detail, id: 35 }, match), false);
   const single = { ...song, album: song.title }, other = { ...row, album: 'Different' };
-  assert.ok(mp3Candidate(single, [other]));
-  assert.equal(mp3Candidate(single, [other, { ...other, rid: 'MUSIC_36' }]), undefined);
-  assert.equal(mp3Candidate({ ...song, isrc: 'CNABC2700001' }, [{ ...row, isrc: 'CNABC2700002' }]), undefined);
+  assert.ok(audioCandidate(single, [other]));
+  assert.equal(audioCandidate(single, [other, { ...other, rid: 'MUSIC_36' }]), undefined);
+  assert.equal(audioCandidate({ ...song, isrc: 'CNABC2700001' }, [{ ...row, isrc: 'CNABC2700002' }]), undefined);
 });
 
 test('a verified desktop stream is mandatory for conditional hits and no rank is persisted', async () => {
   let calls = 0, writes = 0;
-  const create = verifyMp3 => new BackupSources({
-    parallelCatalog: true, verifyMp3, fish: async () => undefined,
+  const create = verifyAudio => new BackupSources({
+    parallelCatalog: true, verifyAudio, fish: async () => undefined,
     cache: { read: async () => undefined, write: async () => { writes++; } },
     inspect: async () => { throw new Error('ordinary check cannot authorize it'); },
     request: async url => {
