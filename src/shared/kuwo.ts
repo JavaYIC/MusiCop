@@ -38,11 +38,12 @@ interface SearchOptions {
   preferArtist?: boolean;
 }
 
-// Short Latin titles frequently have unrelated namesakes in the first page.
+// Short titles frequently have unrelated namesakes on the first page.
 // Choose which of the two existing queries goes first, without adding a third.
 function ambiguousTitle(song: Song): boolean {
   const title = song.title.trim();
-  return title.length <= 24 && /^[\p{Script=Latin}\d]+(?:[ '-][\p{Script=Latin}\d]+){0,2}[!?]?$/u.test(title);
+  if (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{1,3}$/u.test(title)) return true;
+  return title.length <= 24 && /^[\p{Script=Latin}\d][\p{Script=Latin}\d.'’!,&?-]*(?: [\p{Script=Latin}\d.'’!,&?-]+){0,3}$/u.test(title);
 }
 
 // OIAPI returns HTTP 200 with code -2 for individual keywords and stale
@@ -117,6 +118,7 @@ export class KuwoProvider {
     warm?: Mapping, first?: FirstDetail): Promise<Selection | undefined> {
     let byArtist = !!first?.byArtist;
     let matches: RecordingMatch[] = [];
+    let missingRankId: string | undefined;
     for (let pass = 0; pass < 2; pass++) {
       let data: unknown;
       let missing = false;
@@ -133,6 +135,27 @@ export class KuwoProvider {
       if (!Array.isArray(list)) return;
       const rows = list.slice(0, PAGE_SIZE);
       matches = rankedRecordings(song, rows).filter(match => !byArtist || match.basis !== 'single');
+      if (missingRankId) {
+        // The artist page already identified the recording. Spend only the
+        // remaining detail on that same ID, revalidated on the title page.
+        matches = matches.filter(match => match.rid === missingRankId).slice(0, 1);
+        if (!matches.length) {
+          report?.('no-audio');
+          return;
+        }
+        break;
+      }
+      if (!pass && byArtist && first && matches[0]?.index === 0) {
+        const reply = await first.reply;
+        if (signal?.aborted) return;
+        if ('error' in reply && reply.error instanceof KuwoQueryMiss) {
+          missingRankId = matches[0].rid;
+          first = undefined;
+          byArtist = false;
+          page = this.lookup(kuwoQuery(song.title), signal);
+          continue;
+        }
+      }
       const candidate = !matches.length && this.options.canVerifyAudio ? audioCandidate(song, rows) : undefined;
       if (first && !matches.slice(0, 2).some(match => match.index === 0) && candidate?.match.index !== 0) {
         first.cancel();

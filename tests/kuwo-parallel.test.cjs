@@ -40,6 +40,48 @@ test('short names bind a speculative detail to the artist query and its verified
   }
 });
 
+test('short non-Latin titles and punctuation use a lead hint while matching the complete credit', async () => {
+  for (const title of ['声', '情绪病', '夏実', '장마', 'M.O.', 'Paris, Paris', 'Keep Your Head Up']) {
+    const calls = [];
+    const track = { ...song, title, artist: 'A / B' };
+    const wrong = { ...row, song: title, singer: 'A' };
+    const right = { ...wrong, rid: 'MUSIC_789', singer: 'A&B' };
+    const catalog = new KuwoProvider(async url => {
+      const n = rank(url);
+      calls.push([url.searchParams.get('msg'), n]);
+      return ok(n ? { ...(n === 1 ? wrong : right), id: n === 1 ? 456 : 789,
+        url: 'https://kw-er.kuwo.cn/' + n + '.mp3' } : [wrong, right]);
+    }, undefined, true, true, { preferArtist: true });
+    assert.equal((await catalog.resolve(track)).pathname, '/2.mp3');
+    assert.deepEqual(calls, [0, 1, 2].map(n => [title + ' A', n]));
+  }
+});
+
+test('a missing artist detail may be found only by the same revalidated ID on the title page', async () => {
+  for (const mode of ['same', 'other', 'renamed', 'wrong-detail', 'preview', 'limit', 'outage']) {
+    const calls = [];
+    const provider = new KuwoProvider(async url => {
+      const n = rank(url), filtered = url.searchParams.get('msg') !== song.title;
+      calls.push([filtered, n]);
+      if (filtered) {
+        if (!n) return ok([row]);
+        if (mode === 'preview') return ok({ ...detail, preview: true });
+        return { status: mode === 'outage' ? 503 : mode === 'limit' ? 429 : 200, data: { code: -2 } };
+      }
+      const other = { ...row, rid: 'MUSIC_222' };
+      if (!n) return ok([other, null, mode === 'other' ? other : mode === 'renamed' ? { ...row, singer: 'B' } : row]);
+      return ok(mode === 'wrong-detail' ? { ...detail, id: 222 } : detail);
+    }, undefined, true, true, { preferArtist: true });
+    const response = provider.resolve(song);
+    if (mode === 'limit' || mode === 'outage') await assert.rejects(response, { status: mode === 'limit' ? 429 : 503 });
+    else assert.equal((await response)?.href, mode === 'same' ? detail.url : undefined);
+    const expected = [[true, 0], [true, 1]];
+    if (!['preview', 'limit', 'outage'].includes(mode)) expected.push([false, 0]);
+    if (mode === 'same' || mode === 'wrong-detail') expected.push([false, 3]);
+    assert.deepEqual(calls, expected, mode);
+  }
+});
+
 test('a missing keyword or detail affects one song but an outage still pauses the service', async () => {
   for (const mode of ['rank', 'secondary', 'first', 'http', 'upstream', 'limit']) {
     let pages = 0;
@@ -48,7 +90,7 @@ test('a missing keyword or detail affects one song but an outage still pauses th
       inspect: async () => 'ok',
       async request(url) {
         if (url.hostname !== 'oiapi.net') return { status: 200, data: {} };
-        const primary = url.searchParams.get('msg') === song.title;
+        const primary = url.searchParams.get('msg') === song.title + ' ' + song.artist;
         if (!rank(url) && primary) pages++;
         if (pages > 2) return ok(rank(url) ? detail : [row]);
         if (mode === 'http') return { status: 503, data: { code: -2 } };
@@ -121,7 +163,7 @@ test('cold catalogues start together, a fast winner saves a request, a miss imme
         return new Promise(() => {});
       }
       calls.push(rank(url) ? 'detail' : 'page');
-      if (miss && rank(url)) return { status: 200, data: { code: -2 } };
+      if (miss && rank(url)) return ok({ ...detail, preview: true });
       return ok(rank(url) ? detail : [row]);
     },
   });
