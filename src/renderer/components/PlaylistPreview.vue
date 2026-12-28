@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { playlistPreviewSize, type LocalPlaylist, type Playlist, type Song } from '../../shared/contracts.js';
+import { coverFor } from '../dom.js';
 import { t } from '../i18n.js';
 import { trackCache } from '../playlist-cache.js';
+import CoverArt from './CoverArt.vue';
 
 const { anchor, item } = defineProps<{ anchor: HTMLElement; item: LocalPlaylist | Playlist }>();
 const total = 'entries' in item ? item.entries.length : item.trackCount;
@@ -27,6 +29,9 @@ function place() {
   const el = panel.value!;
   const rect = anchor.getBoundingClientRect();
   const gap = 8;
+  // Keep the wider first row beside the card when the window is narrow.
+  const sideSpace = Math.max(rect.left, innerWidth - rect.right) - gap * 2;
+  el.style.maxWidth = Math.max(242, Math.floor(sideSpace)) + 'px';
   const maxX = innerWidth - el.offsetWidth - gap;
   const maxY = innerHeight - el.offsetHeight - gap;
   let x = rect.right + gap;
@@ -56,6 +61,7 @@ onUnmounted(() => resize.disconnect());
   <div id="playlist-preview" ref="panel" class="playlist-preview" role="tooltip" aria-live="polite">
     <ol v-if="songs?.length" class="preview-tracks">
       <li v-for="(song, index) in songs" :key="index" class="preview-track">
+        <CoverArt v-if="index === 0" class="track-art preview-album" :url="coverFor(song)" />
         <span class="preview-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
         <span class="preview-song">
           <bdi class="preview-title">{{ song.title }}</bdi>
@@ -94,13 +100,13 @@ onUnmounted(() => resize.disconnect());
 
 .playlist-preview {
   --row: 52px;
+  --lead-row: 68px;
   position: fixed;
   z-index: 40;
   pointer-events: none;
-  width: min(242px, 100vw - 16px);
+  width: min(352px, 100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow: hidden;
-  padding: 7px 16px 7px 13px;
   border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-radius: 17px;
   color: var(--text);
@@ -115,10 +121,11 @@ onUnmounted(() => resize.disconnect());
   gap: 11px;
   align-items: center;
   height: var(--row);
+  margin-inline: 13px 16px;
 }
-.preview-track + .preview-track { border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
+.preview-track:nth-child(n + 3) { border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
 .preview-index { flex: none; font-size: 11px; font-weight: 550; color: var(--muted); }
-.preview-song { display: grid; min-width: 0; gap: 1px; }
+.preview-song { display: grid; flex: 1; min-width: 0; gap: 1px; }
 .preview-title, .preview-artist {
   min-width: 0;
   white-space: nowrap;
@@ -128,26 +135,33 @@ onUnmounted(() => resize.disconnect());
 .preview-title { font-size: 13.5px; font-weight: 580; }
 .preview-artist { font-size: 12px; line-height: 16px; color: var(--muted); }
 .preview-track:first-child {
-  position: relative;
-  isolation: isolate;
+  height: var(--lead-row);
+  margin: 0;
+  padding: 0 10px;
+  gap: 12px;
+  color: #f5f7fc;
+  background: linear-gradient(124deg, #1f2e3b, #151822 83%);
 }
-.preview-track:first-child::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -1px -10px 2px -7px;
-  border-radius: 11px;
-  background: linear-gradient(105deg,
-    color-mix(in srgb, var(--accent) 14%, transparent),
-    color-mix(in srgb, var(--accent) 5%, transparent));
+.preview-track .preview-album {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: #ffffff14;
+  color: #95d3e6;
 }
+.preview-album img { position: absolute; inset: 0; }
+.preview-track:first-child .preview-song { gap: 3px; }
+.preview-track:first-child .preview-title { font-size: 17px; font-weight: 620; }
+.preview-track:first-child .preview-artist { color: #b4bccb; }
 .preview-track:first-child .preview-index {
-  color: color-mix(in srgb, var(--accent) 75%, var(--text));
-  font-weight: 700;
+  order: 1;
+  color: #95d3e6;
+  font: italic 500 30px/1 Georgia, serif;
+  letter-spacing: -1px;
 }
-.preview-track:first-child .preview-title { font-size: 16px; font-weight: 700; }
-.preview-message { display: grid; place-items: center; height: calc(var(--row) * 2); color: var(--muted); font-size: 13px; }
-.preview-loading { height: calc(var(--row) * var(--rows)); }
+.preview-message { display: grid; place-items: center; height: calc(var(--row) * 2); padding-inline: 12px; color: var(--muted); font-size: 13px; }
+.preview-loading { height: calc(var(--lead-row) + var(--row) * (var(--rows) - 1)); }
 @media (min-width: 1100px) and (max-height: 805px) {
   .playlist-preview { --row: 50px; }
 }

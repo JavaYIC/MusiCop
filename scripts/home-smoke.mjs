@@ -64,7 +64,10 @@ try {
       } else data.playlistCalls++;
       const length = id === '913' ? 3 : mode === 'preview' ? 5 : 8;
       return songs(54000 + Number(id) * 10, 'List track ' + id, length)
-        .map((track, i) => ({ ...track, artist: 'Artist ' + id + ' / ' + (i + 1) }));
+        .map((track, i) => ({
+          ...track, artist: 'Artist ' + id + ' / ' + (i + 1),
+          cover: id === '913' ? undefined : i === 0 ? './demo-lantern.webp' : track.cover,
+        }));
     };
   });
   const page = await app.firstWindow();
@@ -163,7 +166,17 @@ try {
   async function checkTracks(id, count = 5) {
     const rows = preview.locator('.preview-tracks .preview-track');
     await rows.nth(count - 1).locator('.preview-title').filter({ hasText: `List track ${id} ${count}` }).waitFor();
-    assert.equal(await preview.locator('img, .preview-caption, .preview-name, .preview-count, .preview-mark').count(), 0);
+    assert.equal(await preview.locator('.preview-caption, .preview-name, .preview-count, .preview-mark').count(), 0);
+    const album = rows.first().locator('.preview-album');
+    assert.equal(await preview.locator('.preview-album').count(), 1);
+    assert.equal(await preview.locator('img').count(), id === '913' ? 0 : 1);
+    if (id === '913') {
+      assert.notEqual(await album.evaluate(el => getComputedStyle(el, '::before').maskImage), 'none');
+    } else {
+      const image = album.locator('img');
+      assert.equal(await image.getAttribute('src'), './demo-lantern.webp');
+      await image.evaluate(el => el.decode());
+    }
     assert.deepEqual(await rows.locator('.preview-index').allTextContents(),
       Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0')));
     assert.deepEqual(await rows.locator('.preview-title').allTextContents(),
@@ -190,14 +203,19 @@ try {
         const index = rect('.preview-index');
         const title = rect('.preview-title');
         const artist = rect('.preview-artist');
-        const separated = i === 0 || parseFloat(getComputedStyle(row).borderTopWidth) > 0 ||
-          parseFloat(getComputedStyle(tracks[i - 1]).borderBottomWidth) > 0;
-        return separated && index.right <= title.left && title.bottom <= artist.top &&
+        if (i === 0) {
+          const art = rect('.preview-album');
+          const rank = getComputedStyle(row.querySelector('.preview-index'));
+          if (art.width !== 48 || art.height !== 48 || art.right > title.left || title.right > index.left ||
+              rank.fontStyle !== 'italic' || rank.fontSize !== '30px' ||
+              !getComputedStyle(row).backgroundImage.includes('linear-gradient')) return false;
+        } else if (index.right > title.left || (i > 1 && !parseFloat(getComputedStyle(row).borderTopWidth))) return false;
+        return title.bottom <= artist.top &&
           Math.abs(title.left - artist.left) < 1 && [index, title, artist].every(r =>
             r.width > 0 && r.height > 0 && r.left >= box.left && r.right <= box.right &&
             r.top >= box.top && r.bottom <= box.bottom);
       });
-    }), 'Each separated row must fit its number and two left-aligned lines inside the preview');
+    }), 'Only the first row has album art and a right-aligned rank. Keep both lines inside each row');
   }
   async function checkPreview(card, id) {
     await highlight.waitFor();
