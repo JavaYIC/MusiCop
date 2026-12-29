@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -131,9 +131,7 @@ try {
     appearance: { coverTone:'off', skin:'default', theme:'dark', language:'zh-CN' },
     library: { lastSelection: { ...queue[0], queue, index:0, positionMs:3200 } },
   }));
-  blocker.listen(0, '127.0.0.1');
-  await once(blocker, 'listening');
-  port = blocker.address().port;
+  port = await reservePalettePort(blocker);
   await launch();
   assert.equal(await page.getAttribute(toggle, 'aria-checked'), 'false');
   assert.equal(app.windows().filter(win => win.url().endsWith('palette-hud.html')).length, 0);

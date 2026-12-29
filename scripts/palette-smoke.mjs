@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -133,9 +133,7 @@ try {
     appearance: { coverTone: 'off', skin: 'default', theme: 'dark' },
     library: { lastSelection: { ...queue[0], queue, index: 0, positionMs: 3200 } },
   }));
-  blocker.listen(0, '127.0.0.1');
-  await once(blocker, 'listening');
-  const port = blocker.address().port;
+  const port = await reservePalettePort(blocker);
   const url = 'http://127.0.0.1:' + port + '/v1/palette';
   const read = async () => validate(await (await fetch(url, { signal: AbortSignal.timeout(4000) })).json());
   const swatches = () => page.locator('#palette-swatches code').allTextContents();
