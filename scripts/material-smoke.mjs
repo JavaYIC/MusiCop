@@ -91,21 +91,38 @@ async function playSample(id) {
   }, id);
   await click('#play-toggle');
   await page.waitForFunction(() => document.querySelector('#audio').paused);
+  // Compare the resting button color, not the hover tint left by the pause click.
+  await page.mouse.move(1, 1);
 }
 
 async function checkFloatingBar() {
+  await page.locator('.player').evaluate(async el => {
+    const transitions = el.getAnimations().filter(animation => animation instanceof CSSTransition);
+    await Promise.all(transitions.map(animation => animation.finished));
+  });
+  const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
   const cdp = await page.context().newCDPSession(page);
-  for (const [width, height] of [[820, 560], [1280, 800], [1920, 1080]]) {
+  for (const [width, height] of [[820, 560], [960, 640], [1001, 700], [1280, 800], [1920, 1080]]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await page.waitForFunction(w => innerWidth === w, width);
     const layout = await page.evaluate(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect();
       const bar = rect('.player'), rail = rect('#seek'), play = rect('#play-toggle');
+      const transport = rect('.transport');
       const style = getComputedStyle(document.querySelector('.player'));
+      const title = document.querySelector('#player-title');
+      const originalTitle = title.textContent;
+      title.textContent = originalTitle.repeat(80);
+      const leadingGap = transport.left - rect('.player-leading').right;
+      title.textContent = originalTitle;
       return {
         inset: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom], height: bar.height,
         radius: style.borderRadius, shadow: style.boxShadow, border: style.borderTopWidth,
-        matchesTheme: style.backgroundColor === getComputedStyle(document.querySelector('.app-shell')).backgroundColor,
+        gradient: style.backgroundImage,
+        distinct: style.backgroundColor !== getComputedStyle(document.querySelector('.app-shell')).backgroundColor,
+        capsule: [transport.width, transport.height, getComputedStyle(document.querySelector('.transport')).borderRadius],
+        gaps: [leadingGap, rect('.timeline').left - transport.right,
+          rect('#play-mode').left - transport.left, transport.right - rect('#desktop-lyrics-toggle').right],
         rail: [rail.left - bar.left, bar.right - rail.right, rail.top - bar.top, rail.height],
         centered: Math.abs(play.left + play.width / 2 - innerWidth / 2) < 1,
         gap: bar.top - rect('.library').bottom,
@@ -113,14 +130,19 @@ async function checkFloatingBar() {
     });
     assert.deepEqual(layout.inset, [12, 12, 12]);
     assert.equal(layout.height, 80);
-    assert.equal(layout.radius, '18px');
+    assert.equal(layout.radius, '22px');
     assert.equal(layout.border, '0px');
-    assert.match(layout.shadow, /0px 4px 18px/);
-    assert.deepEqual(layout.rail, [12, 12, -5, 14]);
-    assert.ok(layout.centered && layout.matchesTheme && layout.gap >= 20, JSON.stringify(layout));
+    assert.match(layout.shadow, /0px 12px 24px -13px/);
+    assert.match(layout.gradient, /radial-gradient.*linear-gradient/);
+    assert.deepEqual(layout.capsule, [width <= 820 ? 192 : width <= 1000 ? 218 : 238, width <= 820 ? 46 : 52, '90px']);
+    assert.deepEqual(layout.rail, [16, 16, -5, 14]);
+    assert.ok(layout.gaps.every(gap => gap >= 6), JSON.stringify(layout));
+    assert.ok(layout.centered && layout.distinct && layout.gap >= 20, JSON.stringify(layout));
   }
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   await cdp.detach();
+  // Electron can acknowledge the override before it lays out the native window again.
+  await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, viewport);
   const rail = await page.locator('#seek').boundingBox();
   await page.mouse.move(rail.x + 7, rail.y + 7);
   await page.mouse.down();
@@ -131,6 +153,53 @@ async function checkFloatingBar() {
     return audio.paused && !audio.seeking && Math.abs(audio.currentTime - audio.duration / 2) < .2;
   });
   console.log('Floating bar geometry, theme, clearance and seek dragging passed.');
+}
+
+async function checkCoverGradient() {
+  const bar = page.locator('.player');
+  const read = () => bar.evaluate(el => {
+    const style = getComputedStyle(el);
+    return {
+      gradient: style.backgroundImage, color: style.color,
+      button: getComputedStyle(el.querySelector('#play-toggle')).backgroundColor,
+      inlay: getComputedStyle(el.querySelector('.transport')).backgroundColor,
+    };
+  });
+  await openPalette();
+  await scheme('dynamic-default-auto');
+  await page.locator('#my-floating').check();
+  await escape(panel);
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.locator('html[data-theme="dark"]').waitFor();
+  const morning = await primary();
+  const warm = await read();
+  assert.match(warm.gradient, /radial-gradient.*linear-gradient/);
+  assert.equal(await bar.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  await playSample('shore');
+  await changed(morning);
+  const shore = await read();
+  assert.notEqual(shore.gradient, warm.gradient);
+  assert.notEqual(shore.button, warm.button);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.locator('html[data-theme="light"]').waitFor();
+  const day = await read();
+  assert.notEqual(day.gradient, shore.gradient);
+  assert.notEqual(day.inlay, shore.inlay);
+  assert.notEqual(day.color, shore.color);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await playSample('morning');
+  await waitColor(morning);
+  assert.deepEqual(await read(), warm);
+  await openPalette();
+  await page.locator('#my-transparent').check();
+  assert.equal(await bar.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.notEqual((await read()).gradient, warm.gradient);
+  await page.locator('#my-transparent').uncheck();
+  assert.deepEqual(await read(), warm);
+  await page.locator('#my-floating').uncheck();
+  assert.equal((await read()).gradient, 'none');
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  console.log('Floating cover gradient follows artwork, light/dark and reduced motion, and switches off cleanly.');
 }
 
 async function measurePalette() {
@@ -276,6 +345,7 @@ try {
   await waitColor(morning);
   assert.equal(await logoFill(), morningLogo);
   console.log('Custom seed and dynamic cover color changes across offline samples passed.');
+  await checkCoverGradient();
 
   await openPalette();
   await scheme('custom');
@@ -310,10 +380,12 @@ try {
   await click('#show-now');
   await page.locator('#now-settings').waitFor();
   assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).marginBottom), '0px');
+  assert.notEqual(await page.locator('.transport').evaluate(el => getComputedStyle(el).borderRadius), '90px');
   await click('#close-now');
   await click('#window-mini');
   await page.locator('#mini-restore').waitFor();
   assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).marginBottom), '0px');
+  assert.notEqual(await page.locator('.transport').evaluate(el => getComputedStyle(el).borderRadius), '90px');
   await click('#mini-restore');
   await page.locator('html[data-window-mode="normal"]').waitFor();
   await exit();

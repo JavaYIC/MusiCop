@@ -3,6 +3,7 @@ import type { UiAppearance } from '../../shared/contracts.js';
 import { materialDefaults, type MaterialPreferences } from '../../shared/material.js';
 import type { MaterialPalette } from '../../shared/material-presets.js';
 import { getLanguage } from '../i18n.js';
+import { floatingBarColors } from './colors.js';
 import MaterialPanel from './MaterialPanel.vue';
 import './material.css';
 
@@ -21,6 +22,8 @@ export class MaterialSkin {
     mobile: document.documentElement.dataset.platform === 'ios',
   });
   private readonly panel: { open(): void };
+  private readonly player = document.querySelector<HTMLElement>('.player')!;
+  private barPalette?: MaterialPalette;
 
   constructor(change: (patch: Partial<UiAppearance>) => void, prepare: () => void) {
     const host = document.createElement('div');
@@ -45,6 +48,17 @@ export class MaterialSkin {
     this.trigger.click();
   }
 
+  private syncBar(palette?: MaterialPalette): void {
+    if (this.barPalette?.primary === palette?.primary && this.barPalette?.light === palette?.light) return;
+    this.barPalette = palette;
+    // These properties are scoped to the player and only used by the floating library layout.
+    if (palette) {
+      for (const [name, color] of Object.entries(floatingBarColors(palette))) {
+        this.player.style.setProperty('--bar-' + name, color);
+      }
+    }
+  }
+
   sync(appearance: UiAppearance, cover: string | undefined, palette?: MaterialPalette): void {
     const root = document.documentElement;
     const options = appearance.material ?? materialDefaults;
@@ -52,6 +66,7 @@ export class MaterialSkin {
     root.dataset.skin = palette ? 'material' : 'default';
     const flags = ['hideLogo', 'capsule', 'classicLayout', 'floating', 'transparent', 'ignorePlayer', 'ignoreComments'] as const;
     for (const key of flags) root.classList.toggle('my-' + key, !!palette && options[key]);
+    this.syncBar(options.floating && !this.state.mobile ? palette : undefined);
     for (const key of ['primary', 'secondary', 'background', 'surface'] as const) {
       if (palette) root.style.setProperty('--my-' + key, palette[key]);
       else root.style.removeProperty('--my-' + key);

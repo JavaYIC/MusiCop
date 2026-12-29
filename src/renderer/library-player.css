@@ -1,6 +1,12 @@
 #refresh-stream,
 :root:not([data-window-mode="normal"]) .player-options .download-button { display: none; }
 
+/* Animate the gradient stops themselves when a cover changes. */
+@property --bar-glow { syntax: "<color>"; inherits: false; initial-value: transparent; }
+@property --bar-start { syntax: "<color>"; inherits: false; initial-value: transparent; }
+@property --bar-middle { syntax: "<color>"; inherits: false; initial-value: transparent; }
+@property --bar-end { syntax: "<color>"; inherits: false; initial-value: transparent; }
+
 /* Keep the transport centered even as titles, timers and download access change. */
 :root[data-presentation="library"][data-window-mode="normal"]:not([data-platform="ios"]) {
   --player-height: 80px;
@@ -15,22 +21,81 @@
     border-top: none;
     box-shadow: 0 -3px 14px rgb(0 0 0 / 5%);
   }
-  &[data-skin="material"]:not(.my-transparent) .player { background-color: var(--my-background); }
+  &[data-skin="material"]:not(.my-transparent, .my-floating) .player { background-color: var(--my-background); }
   &.my-floating {
     --player-inset: 12px;
-    --player-radius: 18px;
+    --player-radius: 22px;
+    --transport-width: 238px;
     --footer-height: calc(var(--player-height) + var(--player-inset));
     /* The rail ends one thumb radius beyond each straight corner tangent. */
     --rail-offset: calc(var(--player-radius) - 6px);
     .player {
+      --accent: var(--bar-accent);
+      --muted: var(--bar-muted);
+      --surface-hover: color-mix(in srgb, var(--bar-text) 11%, transparent);
+      --bar-inlay: #07051047;
+      --bar-depth: 36%;
+      --bar-opacity: 100%;
       margin: 0 var(--player-inset) var(--player-inset);
       border-radius: var(--player-radius);
-      box-shadow: 0 4px 18px #0003;
+      color: var(--bar-text);
+      background-color: var(--bar-middle);
+      background-image:
+        radial-gradient(80% 300% at -6% -20%, var(--bar-glow), transparent 69%),
+        linear-gradient(102deg,
+          color-mix(in srgb, var(--bar-start) var(--bar-opacity), transparent),
+          color-mix(in srgb, var(--bar-middle) var(--bar-opacity), transparent) 56%,
+          color-mix(in srgb, var(--bar-end) var(--bar-opacity), transparent) 106%);
+      box-shadow:
+        0 2px 5px -1px color-mix(in srgb, var(--bar-shadow) var(--bar-depth), transparent),
+        0 12px 24px -13px color-mix(in srgb, var(--bar-end) 66%, var(--bar-shadow)),
+        0 -4px 18px -12px var(--bar-start),
+        inset 0 0 0 1px color-mix(in srgb, var(--bar-text) 16%, transparent),
+        inset 0 1.5px 0 #ffffff26, inset 0 -8px 20px -10px #0002;
+    }
+    &[data-theme="light"] .player { --bar-inlay: #ffffff68; --bar-depth: 21%; }
+    &.my-transparent .player { --bar-opacity: 64%; background-color: transparent; }
+    .player-leading { max-width: calc(50% - var(--transport-width) / 2 - 16px); }
+    .mini-cover {
+      border-radius: 12px;
+      box-shadow: 0 2px 9px -2px #0006, 0 0 0 1px #ffffff4a;
+    }
+    .transport {
+      width: var(--transport-width);
+      height: 52px;
+      border-radius: 90px;
+      background: var(--bar-inlay);
+      backdrop-filter: blur(4px);
+      box-shadow: inset 0 1px 3px #0002, 0 1px 0 #ffffff21;
+    }
+    #previous-track, #next-track { --icon-size: 19px; }
+    #play-toggle {
+      background-color: var(--bar-accent);
+      color: var(--bar-glyph);
+      box-shadow: 0 3px 9px #0003, inset 0 1px 1px #ffffff65;
+    }
+    #play-toggle:hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--bar-accent), var(--bar-glyph) 9%);
+    }
+    #seek {
+      --progress-fill: var(--bar-accent);
+      --progress-track: color-mix(in srgb, var(--bar-text) 22%, transparent);
+    }
+    @media (max-width: 1000px) { --transport-width: 218px; }
+    @media (max-width: 820px) {
+      --transport-width: 192px;
+      .transport { height: 46px; }
+      .transport .icon-button { width: 29px; min-width: 29px; }
+      .transport .play-button { margin-inline: 3px; }
     }
     /* Leave the shadow clear of scrolling rows. Lyrics use the actual bar top. */
     .workspace { margin-block-end: 20px; }
     .inline-lyric { --bar-edge: calc(var(--player-inset) + var(--player-radius)); }
     @media (prefers-reduced-motion: no-preference) {
+      .player {
+        transition: --bar-glow 300ms ease, --bar-start 300ms ease,
+          --bar-middle 300ms ease, --bar-end 300ms ease, box-shadow 260ms ease;
+      }
       #seek::-webkit-slider-thumb { transition: opacity 200ms ease; }
     }
   }

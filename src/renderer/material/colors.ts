@@ -1,5 +1,5 @@
 import {
-  Hct, MaterialDynamicColors, QuantizerCelebi, Score,
+  Contrast, Hct, MaterialDynamicColors, QuantizerCelebi, Score,
   SchemeExpressive, SchemeFidelity, SchemeNeutral, SchemeTonalSpot, SchemeVibrant,
   argbFromHex, argbFromRgb, hexFromArgb, themeFromSourceColor,
 } from '@material/material-color-utilities';
@@ -14,6 +14,40 @@ const schemeTypes = {
   fidelity: SchemeFidelity,
   neutral: SchemeNeutral,
 };
+
+// Reuse the resolved theme primary, including the user's fixed colors. No second
+// artwork request or quantization is needed when the cover changes.
+export function floatingBarColors({ primary, light }: MaterialPalette) {
+  const accent = Hct.fromInt(argbFromHex(primary));
+  const tint = (tone: number, chroma: number, shift = 0) =>
+    Hct.from((accent.hue + shift + 360) % 360, chroma, tone);
+  const glow = tint(light ? 77 : 42, 51, 5);
+  const start = tint(light ? 81 : 38, 37);
+  const middle = tint(light ? 85 : 34, 24, -17);
+  const end = tint(light ? 82 : 35, 32, -48);
+  const ratio = (a: Hct, b: Hct) => Contrast.ratioOfTones(a.tone, b.tone);
+  const readable = (color: Hct, minimum: number) =>
+    [glow, start, middle, end].every(stop => ratio(stop, color) >= minimum);
+  const fit = (tone: number, chroma: number, minimum: number) => {
+    for (let t = tone; t >= 0 && t <= 100; t += light ? -1 : 1) {
+      const color = tint(t, chroma);
+      if (readable(color, minimum)) return color;
+    }
+    return tint(light ? 0 : 100, 0);
+  };
+  // A custom primary may blend into the gradient. Correct only local controls.
+  const button = readable(accent, 3.1) ? accent : fit(light ? 24 : 85, 54, 3.35);
+  const darkInk = tint(6, 6), lightInk = tint(99.8, 2);
+  const hex = (color: Hct) => hexFromArgb(color.toInt());
+  return {
+    glow: hex(glow), start: hex(start), middle: hex(middle), end: hex(end),
+    text: light ? hex(tint(13, 10)) : '#fdfdfd',
+    muted: hex(fit(light ? 34 : 80, 10, 4.7)),
+    accent: hex(button),
+    glyph: hex(ratio(button, darkInk) > ratio(button, lightInk) ? darkInk : lightInk),
+    shadow: hex(tint(5, 10)),
+  };
+}
 
 export function sampleMaterialCover(image: HTMLImageElement, { themeFallback = false } = {}): string | undefined {
   if (!image.naturalWidth || !image.naturalHeight) return;
