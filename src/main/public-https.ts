@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import { isKuwoRequest } from '../shared/kuwo-direct.js';
+import { chartCatalogUrl } from '../shared/charts.js';
 import { isLxCatalogQuery } from './lx-catalog.js';
 import { isMediaProxyAddress } from './media-proxy.js';
 import { FISH_ENDPOINTS } from '../shared/fish.js';
@@ -38,10 +39,11 @@ function isPublicIpv4(address: string): boolean {
   return true;
 }
 
-export function isBuiltInProxyAddress(address: string, url: URL): boolean {
+export function isBuiltInProxyAddress(address: string, url: URL, chartCatalog = false): boolean {
   // Some local HTTP proxies issue benchmark-range DNS answers for public sites.
   // This exception covers only fixed built-in provider routes with normal TLS validation.
   if (!/^198\.(?:18|19)\./.test(address)) return false;
+  if (chartCatalog && url.href === chartCatalogUrl) return true;
   if (isKuwoRequest(url) || isLxCatalogQuery(url)) return true;
   if (isBackupQuery(url)) return true;
   if (url.hostname !== 'incompetech.com' || url.search) return false;
@@ -113,7 +115,7 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export async function openPublicHttps(
   input: URL,
-  options: { signal?: AbortSignal; accept?: string; media?: boolean; range?: string; backup?: boolean } = {},
+  options: { signal?: AbortSignal; accept?: string; media?: boolean; range?: string; backup?: boolean; chartCatalog?: boolean } = {},
 ): Promise<IncomingMessage> {
   const url = publicHttpsUrl(input.href);
   if (!url) throw new Error('非有效的公网 HTTPS 地址');
@@ -122,7 +124,7 @@ export async function openPublicHttps(
   const signal = options.signal ? AbortSignal.any([options.signal, connectionDeadline]) : connectionDeadline;
   const addresses = await withAbort(lookup(url.hostname, { all: true, family: 4 }), signal);
   const address = addresses[0]?.address;
-  if (!address || addresses.some(({ address: ip }) => !isPublicIpv4(ip) && !isBuiltInProxyAddress(ip, url) &&
+  if (!address || addresses.some(({ address: ip }) => !isPublicIpv4(ip) && !isBuiltInProxyAddress(ip, url, options.chartCatalog) &&
       !(options.media && isMediaProxyAddress(ip, url)))) {
     throw Object.assign(new Error('音源地址解析到了受限制的网络'), { code: 'ERR_RESTRICTED_ADDRESS' });
   }
@@ -156,12 +158,12 @@ export async function openPublicHttps(
 
 export async function readPublicJson(
   url: URL,
-  { maxBytes = 64 * 1024, timeoutMs = 6_000, signal: cancel, backup = false }:
-    { maxBytes?: number; timeoutMs?: number; signal?: AbortSignal; backup?: boolean } = {},
+  { maxBytes = 64 * 1024, timeoutMs = 6_000, signal: cancel, backup = false, chartCatalog = false }:
+    { maxBytes?: number; timeoutMs?: number; signal?: AbortSignal; backup?: boolean; chartCatalog?: boolean } = {},
 ): Promise<{ status: number; data?: unknown }> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
-  const response = await openPublicHttps(url, { signal, accept: 'application/json', backup });
+  const response = await openPublicHttps(url, { signal, accept: 'application/json', backup, chartCatalog });
   const status = response.statusCode ?? 0;
   try {
     if (status !== 200) return { status };

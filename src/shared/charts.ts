@@ -1,6 +1,8 @@
 import type { Playlist, Song } from './contracts.js';
 import { neteaseCdnUrl } from './netease-stream.js';
 
+export const chartCatalogUrl = 'https://music.163.com/api/toplist/detail';
+
 export interface ChartEntry {
   rank: number;
   title: string;

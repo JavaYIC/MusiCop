@@ -9,7 +9,8 @@ import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatu
 import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
-import { musicCharts } from '../shared/charts.js';
+import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
+import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
@@ -295,8 +296,13 @@ export class NeteaseProvider {
   }
 
   async charts() {
-    const { body } = await request(() => this.client().toplist_detail({ ...requestOptions }));
-    return musicCharts(record(body).list);
+    // Use the public catalog directly. It needs neither the SDK session nor an account.
+    const { status, data } = await readPublicJson(new URL(chartCatalogUrl), {
+      chartCatalog: true, maxBytes: 3 * 1024 * 1024, timeoutMs: 6000,
+    });
+    const body = record(data);
+    if (status !== 200 || body.code !== 200) throw requestError({ status, body });
+    return musicCharts(body.list);
   }
 
   async homePlaylists(): Promise<Playlist[]> {

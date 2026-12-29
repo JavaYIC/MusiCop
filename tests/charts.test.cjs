@@ -6,6 +6,7 @@ const { test } = require('node:test');
 const { musicCharts, chartSongIndex } = require('../.test-build/shared/charts.js');
 const { NeteaseProvider } = require('../.test-build/main/netease.js');
 const { MobileNetease } = require('../.test-build/mobile/netease.js');
+const network = require('../.test-build/main/public-https.js');
 
 const top = {
   id: 19723756, name: ' 飙升榜 ', trackCount: 100, playCount: 25300000000,
@@ -50,14 +51,14 @@ test('play a moved chart song only if the title, edition and artists still match
   assert.equal(chartSongIndex([], entry), -1);
 });
 
-test('desktop and mobile request public chart summaries without sending account state', async () => {
+test('desktop and mobile request public chart summaries without sending account state', async t => {
   const body = { code: 200, list: [top] };
-  const provider = new NeteaseProvider(join(tmpdir(), randomUUID(), 'unused'), () => ({
-    async toplist_detail(options) {
-      assert.deepEqual(options, { randomCNIP: false });
-      return { status: 200, body };
-    },
-  }));
+  const provider = new NeteaseProvider(join(tmpdir(), randomUUID(), 'unused'));
+  t.mock.method(network, 'readPublicJson', async (url, options) => {
+    assert.equal(url.href, 'https://music.163.com/api/toplist/detail');
+    assert.deepEqual(options, { chartCatalog: true, maxBytes: 3 * 1024 * 1024, timeoutMs: 6000 });
+    return { status: 200, data: body };
+  });
   const mobile = new MobileNetease({
     async request({ url, authenticated }) {
       assert.equal(url, 'https://music.163.com/api/toplist/detail');
@@ -69,9 +70,22 @@ test('desktop and mobile request public chart summaries without sending account 
   assert.deepEqual(await mobile.charts(), musicCharts(body.list));
 });
 
-test('charts do not treat rejected responses as successful updates', async () => {
-  const provider = new NeteaseProvider(join(tmpdir(), randomUUID(), 'unused'), () => ({
-    async toplist_detail() { return { status: 200, body: { code: 429, list: [top] } }; },
-  }));
+test('charts do not treat rejected responses as successful updates', async t => {
+  const provider = new NeteaseProvider(join(tmpdir(), randomUUID(), 'unused'));
+  t.mock.method(network, 'readPublicJson', async () => ({ status: 200, data: { code: 429, list: [top] } }));
   await assert.rejects(provider.charts());
+});
+
+test('synthetic DNS is limited to the exact built-in catalog request, never plugin requests', () => {
+  const address = '198.18.0.12';
+  const endpoint = new URL('https://music.163.com/api/toplist/detail');
+  assert.equal(network.isBuiltInProxyAddress(address, endpoint, true), true);
+  assert.equal(network.isBuiltInProxyAddress(address, endpoint), false);
+  for (const ip of ['127.0.0.1', '10.2.3.4', '192.168.0.1']) {
+    assert.equal(network.isBuiltInProxyAddress(ip, endpoint, true), false);
+  }
+  for (const url of [endpoint.href + '?test=1', endpoint.href + '/', 'https://music.163.com/api/playlist/detail',
+    'http://music.163.com/api/toplist/detail', 'https://another.example/api/toplist/detail']) {
+    assert.equal(network.isBuiltInProxyAddress(address, new URL(url), true), false);
+  }
 });
