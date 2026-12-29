@@ -184,7 +184,7 @@ player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(pa
 const nowPage = new NowPage(appearances, player, api, notify);
 const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
 if (palette) mountView('palette-plugin', () => h(PalettePlugin, {
-  view: palette.view, language: language.value, onCommand: palette.command, onNotice: notify,
+  view: palette.view, language: language.value, onCommand: palette.command, onHud: palette.hudCommand, onNotice: notify,
 }));
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,

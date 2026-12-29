@@ -256,6 +256,7 @@ export interface MusicApi {
 interface DesktopPlugins {
   setPluginEnabled(id: string, enabled: boolean): Promise<boolean>;
   paletteBridge(command: import('./palette.js').PaletteCommand): Promise<import('./palette.js').PaletteStatus>;
+  paletteHud(command: import('./palette.js').PaletteHudCommand): Promise<import('./palette.js').PaletteHudStatus>;
   publishPalette(colors: import('./palette.js').PaletteColor[], trackChanged: boolean): Promise<void>;
 }
 
@@ -272,6 +273,7 @@ export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, Des
 
 export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery> {
   onPaletteStatus?(listener: (state: import('./palette.js').PaletteStatus) => void): () => void;
+  onPaletteHudStatus?(listener: (state: import('./palette.js').PaletteHudStatus) => void): () => void;
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

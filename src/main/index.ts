@@ -28,6 +28,7 @@ import { launchFromDesktop, redirectedProfile } from './profile-launch.js';
 import { AudioSourceError, RemoteAudio } from './remote-audio.js';
 import { UiStore } from './ui-store.js';
 import { PaletteService } from './palette-service.js';
+import { paletteColors } from '../shared/palette.js';
 import { createUpdates } from './updates.js';
 
 class UserError extends Error {}
@@ -221,9 +222,15 @@ function connectWindow(
     }
     window = player.createWindow();
     if (ui.read().paletteBridge) palette.start();
-    window.webContents.on('render-process-gone', () => palette.publish([], false));
+    window.webContents.on('render-process-gone', () => {
+      palette.publish([], false);
+      desktop?.paletteHud.publish([]);
+    });
     prepareRestart = guardWindowClose(window, language, remoteAudio);
-    desktop = new DesktopWindows(window, window.webContents.session, userData);
+    desktop = new DesktopWindows(window, window.webContents.session, userData, () => {
+      void ui.savePaletteHud(false).catch(() => {});
+    });
+    if (ui.read().paletteHud) desktop.paletteHud.enable();
     desktop.setLanguage(language());
     window.once('closed', () => {
       palette.stop();
@@ -437,7 +444,31 @@ function connectWindow(
     }
     return palette.status;
   });
-  handle('publishPalette', async (colors, changed) => palette.publish(colors, changed));
+  handle('paletteHud', async command => {
+    const hud = desktop?.paletteHud;
+    if (!hud) return 'off';
+    if (command === 'status') return hud.status;
+    if (command === 'reset') {
+      if (hud.status === 'on') hud.reset();
+      return hud.status;
+    }
+    if (command !== 'enable' && command !== 'disable') throw new UserError('无效的悬浮窗操作。');
+    const enabled = command === 'enable';
+    if (!enabled) hud.disable();
+    await ui.savePaletteHud(enabled);
+    if (hud === desktop?.paletteHud) {
+      if (enabled) hud.enable();
+      else hud.disable();
+    }
+    return hud.status;
+  });
+  handle('publishPalette', async (colors, changed) => {
+    if (typeof changed !== 'boolean') return;
+    const validated = paletteColors(colors);
+    if (!validated) return;
+    palette.publish(validated, changed);
+    desktop?.paletteHud.publish(validated);
+  });
   handle('updateStatus', async () => updates.status());
   handle('installUpdate', async () => updates.install());
   handle('saveAppearance', async (appearance) => {

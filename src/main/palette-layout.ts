@@ -66,6 +66,8 @@ export function attachPalette(player: Rectangle, area: Rectangle, preferred: 'ab
   ];
   if (!proposed) return choices.find(item => item.side === preferred) ?? choices[0];
   const distance = latched ? release : snap;
+  // Near the top of a display the pointer cannot reach the usual target above the player.
+  if (!top && Math.abs(proposed.y - area.y) <= distance) return choices[0];
   return choices.find(item => Math.abs(item.bounds.y - proposed.y) <= distance);
 }
 

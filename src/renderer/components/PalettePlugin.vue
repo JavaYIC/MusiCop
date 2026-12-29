@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { paletteAddress, paletteCards, type PaletteCommand } from '../../shared/palette.js';
+import { paletteAddress, paletteCards, type PaletteCommand, type PaletteHudCommand } from '../../shared/palette.js';
 import type { PaletteView } from '../palette/controller.js';
 import { copyText } from '../clipboard.js';
 import { t } from '../i18n.js';
 
 const props = defineProps<{ view: PaletteView; language: string }>();
-const emit = defineEmits<{ command: [action: PaletteCommand]; notice: [message: string] }>();
+const emit = defineEmits<{ command: [action: PaletteCommand]; hud: [action: PaletteHudCommand]; notice: [message: string] }>();
 const enabled = computed(() => props.view.status !== 'off');
 const retryable = computed(() => ['occupied', 'unavailable'].includes(props.view.status));
 const swatches = computed(() => paletteCards(props.view.colors));
@@ -45,11 +45,34 @@ async function copyAddress() {
         aria-labelledby="palette-label" aria-describedby="palette-help" :aria-checked="enabled"
         @click="emit('command', enabled ? 'disable' : 'enable')" />
     </div>
+    <div class="plugin-row palette-row" data-plugin-id="cover-palette-hud" :data-state="view.hud">
+      <div class="share-content">
+        <strong id="palette-hud-label">{{ t('palette.hudTitle') }}</strong>
+        <p class="plugin-details" id="palette-hud-help">{{ t('palette.hudHelp') }}</p>
+        <p v-if="view.hudFailed" role="alert" class="plugin-details">{{ t('palette.hudSaveFailed') }}</p>
+        <div v-if="view.hud === 'on'" class="share-endpoint">
+          <span id="palette-hud-status" role="status">
+            {{ t(view.loading ? 'palette.loading' : swatches.length ? 'palette.hudVisible' : 'palette.hudEmpty') }}
+          </span>
+          <button type="button" id="palette-hud-reset" class="secondary-button" :disabled="view.hudBusy"
+            @click="emit('hud', 'reset')">{{ t('palette.hudReset') }}</button>
+        </div>
+        <div v-else-if="view.hud === 'failed'" class="share-endpoint">
+          <span role="alert">{{ t('palette.hudError') }}</span>
+          <button type="button" class="secondary-button" :disabled="view.hudBusy"
+            @click="emit('hud', 'enable')">{{ t('palette.retry') }}</button>
+        </div>
+      </div>
+      <button type="button" id="palette-hud-toggle" class="lyric-switch" role="switch" :disabled="view.hudBusy"
+        aria-labelledby="palette-hud-label" aria-describedby="palette-hud-help" :aria-checked="view.hud !== 'off'"
+        @click="emit('hud', view.hud !== 'off' ? 'disable' : 'enable')" />
+    </div>
   </section>
 </template>
 
 <style scoped>
 .palette-row { align-items: flex-start; }
+.palette-row + .palette-row { margin-top: 10px; }
 .palette-row .lyric-switch { margin-top: 6px; }
 .share-content { min-width: 0; }
 .share-endpoint { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 12px 0; font-size: 12px; }

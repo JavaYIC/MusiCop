@@ -53,6 +53,12 @@ const music: RendererMusicApi = {
   plugins: () => call('plugins'),
   setPluginEnabled: (id, enabled) => call('setPluginEnabled', id, enabled),
   paletteBridge: command => call('paletteBridge', command),
+  paletteHud: command => call('paletteHud', command),
+  onPaletteHudStatus: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, state: import('../shared/palette.js').PaletteHudStatus) => listener(state);
+    ipcRenderer.on('music:palette-hud-status', receive);
+    return () => ipcRenderer.removeListener('music:palette-hud-status', receive);
+  },
   publishPalette: (colors, changed) => call('publishPalette', colors, changed),
   onPaletteStatus: listener => {
     const receive = (_event: Electron.IpcRendererEvent, state: import('../shared/palette.js').PaletteStatus) => listener(state);

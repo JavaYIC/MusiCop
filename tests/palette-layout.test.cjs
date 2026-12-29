@@ -58,6 +58,8 @@ test('docking matches the mini player width, flips near edges and falls back if 
   assert.equal(top.bounds.width, mini.width);
   assert.equal(top.bounds.y + top.bounds.height + 4, mini.y);
   assert.equal(attachPalette({ ...mini, y: left.y }, left, 'above').side, 'below');
+  assert.equal(attachPalette({ ...mini, y: left.y+10 }, left, 'above',
+    freePalette(5, left, { x: mini.x, y: left.y+4 })).side, 'below');
   assert.equal(attachPalette({ ...mini, y: 750 }, left, 'below').side, 'above');
   assert.equal(attachPalette({ ...mini, y: left.y, height: left.height }, left, 'above'), undefined);
   const resized = attachPalette({ ...mini, width: 561 }, left, 'below');

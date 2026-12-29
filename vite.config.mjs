@@ -42,7 +42,11 @@ export default defineConfig(({ mode }) => {
       rolldownOptions: {
         input: mobile
           ? path.join(root, 'index.html')
-          : { player: path.join(root, 'index.html'), lyrics: path.join(root, 'desktop-lyrics.html') },
+          : {
+              player: path.join(root, 'index.html'),
+              lyrics: path.join(root, 'desktop-lyrics.html'),
+              colors: path.join(root, 'palette-hud.html'),
+            },
       },
       modulePreload: { polyfill: false },
     },

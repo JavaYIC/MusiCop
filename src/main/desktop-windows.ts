@@ -4,6 +4,8 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange, DesktopWindowState } from '../shared/contracts.js';
 import { restrictWindowNavigation } from './player-window.js';
+import { fitWindow } from './palette-layout.js';
+import { PaletteHud, type PalettePosition } from './palette-hud.js';
 
 const lyricsUrl = 'app://player/desktop-lyrics.html';
 const stateChannel = 'desktop-lyrics:state';
@@ -24,7 +26,7 @@ type MiniMode = keyof typeof presets;
 type Position = Pick<Rectangle, 'x' | 'y'>;
 type Size = Pick<Rectangle, 'width' | 'height'>;
 
-interface WindowPreferences {
+interface WindowPreferences extends PalettePosition {
   normal?: Rectangle;
   mini?: Position;
   adaptive?: Size & { preset: Exclude<MiniMode, 'classic'> };
@@ -68,6 +70,9 @@ function readPreferences(file: string): WindowPreferences {
       : legacy && { ...legacy, width: Math.max(legacy.width, adaptiveMinimum.width), preset: 'cover' };
     return {
       normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics),
+      palette: position(data?.palette),
+      paletteDock: data?.paletteDock === 'above' || data?.paletteDock === 'below' || data?.paletteDock === 'free'
+        ? data.paletteDock : undefined,
       adaptive,
     };
   } catch {
@@ -76,18 +81,11 @@ function readPreferences(file: string): WindowPreferences {
 }
 
 function visibleBounds(bounds: Rectangle): Rectangle {
-  const { workArea } = screen.getDisplayMatching(bounds);
-  const width = Math.min(bounds.width, workArea.width);
-  const height = Math.min(bounds.height, workArea.height);
-  return {
-    width,
-    height,
-    x: Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width)),
-    y: Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - height)),
-  };
+  return fitWindow(bounds, screen.getDisplayMatching(bounds).workArea);
 }
 
 export class DesktopWindows {
+  readonly paletteHud: PaletteHud;
   private readonly preferenceFile: string;
   private readonly preferences: WindowPreferences;
   private mode?: MiniMode;
@@ -104,9 +102,11 @@ export class DesktopWindows {
     private readonly primary: BrowserWindow,
     private readonly browserSession: Session,
     userData: string,
+    dismissPalette: () => void,
   ) {
     this.preferenceFile = path.join(userData, 'desktop-windows.json');
     this.preferences = readPreferences(this.preferenceFile);
+    this.paletteHud = new PaletteHud(primary, this.preferences, () => !!this.mode, this.scheduleSave, dismissPalette);
     if (this.preferences.normal) this.primary.setBounds(visibleBounds(this.preferences.normal));
     this.primary.on('move', this.scheduleSave);
     this.primary.on('resize', this.scheduleSave);
@@ -144,7 +144,7 @@ export class DesktopWindows {
         break;
       case 'cover-drag':
       case 'cover-release':
-        this.updateMiniDrag();
+        this.updateMiniDrag(command === 'cover-release');
         if (command === 'cover-release') this.miniDrag = undefined;
         break;
       case 'minimize':
@@ -191,12 +191,14 @@ export class DesktopWindows {
 
   setLanguage(language: DesktopLyricsState['language']): void {
     this.publish({ ...this.latest, language });
+    if (language) this.paletteHud.setLanguage(language);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.save();
     this.disposed = true;
+    this.paletteHud.dispose();
     this.clearTray();
     this.primary.removeListener('move', this.scheduleSave);
     this.primary.removeListener('resize', this.scheduleSave);
@@ -259,7 +261,7 @@ export class DesktopWindows {
 
   // Read coordinates in the main process, in the same units as the window.
   // Anchoring every frame to the original rectangle avoids accumulating DPI rounding errors.
-  private updateMiniDrag(): void {
+  private updateMiniDrag(end: boolean): void {
     if (!this.miniDrag || !this.mode || this.mode === 'classic' || !this.primary.isVisible()) return;
     const { start, bounds, resize } = this.miniDrag;
     const point = screen.getCursorScreenPoint();
@@ -271,7 +273,9 @@ export class DesktopWindows {
       const height = Math.max(adaptiveMinimum.height, Math.min(bounds.height + dy, area.y + area.height - bounds.y));
       this.primary.setSize(width, height);
     } else {
-      this.primary.setBounds(visibleBounds({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }));
+      const next = visibleBounds({ ...bounds, x: bounds.x + dx, y: bounds.y + dy });
+      this.primary.setBounds(this.paletteHud.movePlayer(next, end));
+      if (end) this.paletteHud.reflow();
     }
   }
 
@@ -331,6 +335,7 @@ export class DesktopWindows {
 
   private readonly publishWindowState = (): void => {
     if (this.primary.isDestroyed() || this.primary.webContents.isDestroyed()) return;
+    this.paletteHud.reflow();
     const state: DesktopWindowState = {
       maximized: this.primary.isMaximized(),
       fullscreen: this.primary.isFullScreen(),

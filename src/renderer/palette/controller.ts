@@ -1,6 +1,6 @@
 import { shallowReactive } from 'vue';
 import type { RendererMusicApi, Song } from '../../shared/contracts.js';
-import type { PaletteColor, PaletteCommand, PaletteStatus } from '../../shared/palette.js';
+import type { PaletteColor, PaletteCommand, PaletteHudCommand, PaletteHudStatus, PaletteStatus } from '../../shared/palette.js';
 import { safeArtwork } from '../artwork.js';
 import { coverFor } from '../dom.js';
 import { songKey } from '../library.js';
@@ -9,6 +9,9 @@ import { CoverSampler } from './sampler.js';
 
 export interface PaletteView {
   status: PaletteStatus;
+  hud: PaletteHudStatus;
+  hudBusy: boolean;
+  hudFailed: boolean;
   busy: boolean;
   failed: boolean;
   loading: boolean;
@@ -16,10 +19,11 @@ export interface PaletteView {
 }
 
 export function connectPalette(api: RendererMusicApi) {
-  const { paletteBridge, publishPalette, onPaletteStatus } = api;
-  if (!paletteBridge || !publishPalette || !onPaletteStatus) return;
+  const { paletteBridge, paletteHud, publishPalette, onPaletteStatus, onPaletteHudStatus } = api;
+  if (!paletteBridge || !paletteHud || !publishPalette || !onPaletteStatus || !onPaletteHudStatus) return;
   const view = shallowReactive<PaletteView>({
     status: 'off', busy: false, failed: false, loading: false, colors: [],
+    hud: 'off', hudBusy: false, hudFailed: false,
   });
   let feed: PaletteFeed | undefined;
   let sampler: CoverSampler | undefined;
@@ -27,6 +31,7 @@ export function connectPalette(api: RendererMusicApi) {
   let following: Song | undefined;
   let prefetch: number | undefined;
   let revision = 0;
+  let hudRevision = 0;
 
   function prepare(song?: Song): void {
     following = song;
@@ -49,11 +54,13 @@ export function connectPalette(api: RendererMusicApi) {
     view.colors = [];
   }
 
-  const sync = (status: PaletteStatus): void => {
-    revision++;
-    view.status = status;
-    if (status === 'off') return stop();
-    if (feed) return;
+  const syncFeed = (joined: boolean): void => {
+    if (view.status === 'off' && view.hud !== 'on') return stop();
+    // A second consumer gets the last result without a refetch or a second song event.
+    if (feed) {
+      if (joined && view.colors.length) void publishPalette(view.colors, false).catch(() => { view.failed = true; });
+      return;
+    }
     const reader = sampler = new CoverSampler();
     feed = new PaletteFeed((url, upcoming) => reader.read(url, upcoming), (colors, changed, loading) => {
       view.colors = colors;
@@ -64,6 +71,20 @@ export function connectPalette(api: RendererMusicApi) {
     });
     if (current) select(current);
     prepare(following);
+  };
+
+  const sync = (status: PaletteStatus): void => {
+    revision++;
+    const joined = view.status === 'off' && status !== 'off';
+    view.status = status;
+    syncFeed(joined);
+  };
+
+  const syncHud = (status: PaletteHudStatus): void => {
+    hudRevision++;
+    const joined = view.hud !== 'on' && status === 'on';
+    view.hud = status;
+    syncFeed(joined);
   };
 
   const command = async (action: PaletteCommand): Promise<void> => {
@@ -78,11 +99,28 @@ export function connectPalette(api: RendererMusicApi) {
     finally { view.busy = false; }
   };
 
+  const hudCommand = async (action: PaletteHudCommand): Promise<void> => {
+    if (view.hudBusy) return;
+    view.hudBusy = true;
+    view.hudFailed = false;
+    const before = hudRevision;
+    try {
+      const status = await paletteHud(action);
+      if (before === hudRevision) syncHud(status);
+    } catch { view.hudFailed = true; }
+    finally { view.hudBusy = false; }
+  };
+
   const unsubscribe = onPaletteStatus(sync);
+  const unsubscribeHud = onPaletteHudStatus(syncHud);
   window.addEventListener('pagehide', () => {
     unsubscribe();
+    unsubscribeHud();
+    revision++;
+    hudRevision++;
     stop();
   }, { once: true });
   void command('status');
-  return { view, select, prepare, command };
+  void hudCommand('status');
+  return { view, select, prepare, command, hudCommand };
 }

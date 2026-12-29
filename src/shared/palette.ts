@@ -15,6 +15,19 @@ export type PaletteStatus = 'off' | 'starting' | 'waiting' | 'occupied' | 'unava
 export type PaletteCommand = 'status' | 'enable' | 'disable' | 'retry';
 export type PaletteHudCommand = 'status' | 'enable' | 'disable' | 'reset';
 export type PaletteHudStatus = 'off' | 'on' | 'failed';
+export type PaletteDrag = 'start' | 'move' | 'end' | 'cancel';
+
+export interface PaletteHudFrame {
+  colors: PaletteColor[];
+  language: 'zh-CN' | 'en';
+  side: 'above' | 'below' | 'free';
+}
+
+export interface PaletteHudApi {
+  subscribe(listener: (frame: PaletteHudFrame) => void): () => void;
+  copy(hex: string): Promise<boolean>;
+  drag(phase: PaletteDrag): void;
+}
 
 /** Build the wire object from a narrow allowlist, never serialize the IPC input verbatim. */
 export function paletteColors(value: unknown): PaletteColor[] | undefined {
