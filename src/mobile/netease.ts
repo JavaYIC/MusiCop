@@ -3,6 +3,7 @@ import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import { playlistPreviewSize, type Account, type Lyrics, type Playlist, type QrSession, type QrStatus, type Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
+import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
@@ -325,6 +326,12 @@ export class MobileNetease {
       offset += rows.length;
     }
     return [...result.values()];
+  }
+
+  async discover(query: DiscoveryQuery) {
+    const url = discoveryUrl(query);
+    const data = await this.json(url.pathname, Object.fromEntries(url.searchParams));
+    return discoveryResult(query, data);
   }
 
   async charts() {

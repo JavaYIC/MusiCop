@@ -6,6 +6,7 @@ import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import CoastHome from './components/CoastHome.vue';
 import ChartBrowser from './components/ChartBrowser.vue';
+import PlaylistSquare from './discovery/PlaylistSquare.vue';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
@@ -37,10 +38,11 @@ declare global {
   }
 }
 
+const primaryViews = ['charts', 'square', 'playlists', 'collection', 'recent', 'plugins'] as const;
 type Route =
-  | { view: 'home' | 'charts' | 'playlists' | 'collection' | 'recent' | 'plugins' }
+  | { view: 'home' | typeof primaryViews[number] }
   | { view: 'search'; query: string }
-  | { view: 'remote'; playlist: Playlist; origin?: 'home' | 'charts' }
+  | { view: 'remote'; playlist: Playlist; origin?: 'home' | 'charts' | 'square' }
   | { view: 'local'; id: string };
 
 const api = window.music;
@@ -58,7 +60,7 @@ const queueDialog = get<HTMLDialogElement>('queue-dialog');
 const actions = shallowRef<InstanceType<typeof PlaylistActions>>();
 const installButton = get<HTMLButtonElement>('install-plugin');
 const routes: Route[] = [{ view: 'home' }];
-const viewIds = ['search', 'charts', 'playlists', 'collection', 'recent', 'plugins'] as const;
+const viewIds = ['search', ...primaryViews] as const;
 const apiMessages = new Map<string, { raw: string; error: boolean }>();
 let elapsedRoute = 0;
 let routeIndex = 0;
@@ -172,8 +174,8 @@ const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.sourc
 const fromAccount = () => login.connected && remote(route);
 const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
-const chartsActive = shallowRef(false);
-let chartsScroll = 0;
+const discoveryView = shallowRef<Route['view']>('home');
+const catalogScroll = new Map<string, number>();
 const samples = shallowRef<readonly Song[]>([]);
 const openingPlaylist = shallowRef<string>();
 let homeActionSong: Song | undefined;
@@ -187,10 +189,10 @@ const login = new Login(api, () => {
   dismissPlaylistPreview();
   trackCache.clear();
   if (route.view === 'remote' && remote(route)) {
-    route = routes[routeIndex] = { view: route.origin === 'charts' ? 'charts' : 'playlists' };
+    route = routes[routeIndex] = { view: route.origin === 'charts' || route.origin === 'square' ? route.origin : 'playlists' };
   }
   pruneHistory(remote);
-  if (route.view === 'playlists' || route.view === 'charts') renderRoute();
+  if (route.view === 'playlists' || route.view === 'charts' || route.view === 'square') renderRoute();
   else updateNavigation();
 }, notify, () => player.retryAfterLogin());
 
@@ -260,8 +262,13 @@ function openChart(playlist: Playlist): void {
 }
 
 mountView('charts-view', () => h(ChartBrowser, {
-  active: chartsActive.value, load: api.charts, language: language.value,
+  active: discoveryView.value === 'charts', load: api.charts, language: language.value,
   opening: openingPlaylist.value, onOpen: openChart, onStart: startPlaylist,
+}));
+mountView('square-view', () => h(PlaylistSquare, {
+  active: discoveryView.value === 'square', api, language: language.value, session: homeSession.value,
+  opening: openingPlaylist.value, onStart: startPlaylist,
+  onOpen: playlist => navigate({ view: 'remote', playlist, origin: 'square' }),
 }));
 
 function cancelPlaylistRequest(): void {
@@ -575,16 +582,16 @@ function renderQueue(): void {
 
 function updateNavigation(): void {
   homeActive.value = route.view === 'home';
-  chartsActive.value = route.view === 'charts';
+  discoveryView.value = route.view;
   get('coast-home').hidden = !api.homeNewSongs || !homeActive.value;
-  const chartDetail = route.view === 'remote' && route.origin === 'charts';
-  const pinnedRoute = route.view === 'remote' && !chartDetail ? route.playlist.id : undefined;
+  const catalogOrigin = route.view === 'remote' && route.origin !== 'home' ? route.origin : undefined;
+  const pinnedRoute = route.view === 'remote' && !catalogOrigin ? route.playlist.id : undefined;
   for (const key of viewIds) {
     const active = route.view === key || (key === 'search' && route.view === 'home') ||
       (key === 'playlists' && (route.view === 'remote' || route.view === 'local'));
     get(key + '-view').hidden = !active;
     const link = get('nav-' + key);
-    const activeNav = chartDetail ? key === 'charts' : active && !(key === 'search' && route.view === 'search') &&
+    const activeNav = catalogOrigin ? key === catalogOrigin : active && !(key === 'search' && route.view === 'search') &&
       !((pinnedRoute && library.value.pinned.some(item => item.id === pinnedRoute)) || route.view === 'local');
     link.classList.toggle('active', activeNav);
     if (activeNav) link.setAttribute('aria-current', 'page');
@@ -624,7 +631,8 @@ function renderRoute(): void {
   const ticket = ++elapsedRoute;
   cancelPlaylistRequest();
   const scroller = get('charts-view').parentElement!;
-  if (chartsActive.value) chartsScroll = scroller.scrollTop;
+  const previous = discoveryView.value;
+  if (previous === 'charts' || previous === 'square') catalogScroll.set(previous, scroller.scrollTop);
   toggleNow(false);
   updateNavigation();
   renderSidebar();
@@ -632,7 +640,7 @@ function renderRoute(): void {
   get('playlist-detail-retry').hidden = true;
   get('search-results').removeAttribute('aria-busy');
   playlistTracks.removeAttribute('aria-busy');
-  scroller.scrollTo(0, chartsActive.value ? chartsScroll : 0);
+  scroller.scrollTo(0, catalogScroll.get(route.view) ?? 0);
   if (route.view !== 'remote' && route.view !== 'local' && !get('playlist-detail').hidden) {
     // Release the previous list's rows and metadata, including private tracks
     // when leaving an account playlist. A return visit reuses the bounded cache.
@@ -664,7 +672,7 @@ function renderSidebar(): void {
   get('no-local-lists').hidden = localPlaylists.value.length > 0;
   pinnedPlaylists.value = library.value.pinned;
   activeLocalPlaylist.value = route.view === 'local' ? route.id : undefined;
-  activePinnedPlaylist.value = route.view === 'remote' && route.origin !== 'charts' ? route.playlist.id : undefined;
+  activePinnedPlaylist.value = route.view === 'remote' && (!route.origin || route.origin === 'home') ? route.playlist.id : undefined;
   get('sidebar-pinned-playlists').parentElement?.classList.toggle('empty-group', pinnedPlaylists.value.length === 0);
 }
 
@@ -763,7 +771,8 @@ async function listPlaylists(ticket: number): Promise<void> {
 
 function setPlaylistHeader(name: string, cover?: string, creator?: string, demo = false): void {
   const origin = route.view === 'remote' ? route.origin : undefined;
-  localize(get('playlist-back'), origin === 'charts' ? 'charts.back' : origin === 'home' ? 'home.back' : 'ui.backToPlaylists');
+  localize(get('playlist-back'), origin === 'square' ? 'square.back'
+    : origin === 'charts' ? 'charts.back' : origin === 'home' ? 'home.back' : 'ui.backToPlaylists');
   localizeAttribute(playlistFilter, 'placeholder', origin === 'charts' ? 'charts.filter' : 'ui.filterPlaylist');
   get('playlist-detail').toggleAttribute('data-chart', origin === 'charts');
   get('playlist-catalog').hidden = true;
@@ -980,7 +989,7 @@ for (const id of ['catalog-create', 'new-playlist']) {
 get('show-sample').addEventListener('click', () => navigate({ view: 'home' }));
 get('nav-search').addEventListener('click', () => navigate({ view: 'home' }));
 get('title-home').addEventListener('click', () => navigate({ view: 'home' }));
-for (const view of ['charts', 'playlists', 'collection', 'recent', 'plugins'] as const) {
+for (const view of primaryViews) {
   get('nav-' + view).addEventListener('click', () => navigate({ view }));
 }
 get('search-retry').addEventListener('click', renderRoute);

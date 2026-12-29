@@ -236,6 +236,7 @@ export interface MusicApi {
   logout(): Promise<void>;
   playlists(): Promise<PlaylistResult>;
   charts(): Promise<import('./charts.js').MusicChart[]>;
+  discover(query: import('./discovery.js').DiscoveryQuery): Promise<import('./discovery.js').DiscoveryPage>;
   playlistTracks(source: PlaylistSource, id: string, mode?: 'preview'): Promise<Song[]>;
   plugins(): Promise<PluginInfo[]>;
   installPlugin(): Promise<PluginInfo | null>;

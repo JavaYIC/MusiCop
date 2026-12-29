@@ -242,6 +242,7 @@ function connectWindow(
 
   handle('searchHint', () => netease.searchHint());
   handle('charts', () => netease.charts());
+  handle('discover', query => netease.discover(query));
   handle('homeDaily', () => netease.homeDaily());
   handle('homePlaylists', () => netease.homePlaylists());
   handle('homeNewSongs', () => netease.homeNewSongs());

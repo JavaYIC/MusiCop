@@ -10,6 +10,7 @@ import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
+import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
 import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
@@ -293,6 +294,14 @@ export class NeteaseProvider {
     }
     const { body } = await job;
     return session === this.metadata ? record(body) : {};
+  }
+
+  async discover(query: DiscoveryQuery) {
+    const { status, data } = await readPublicJson(discoveryUrl(query), {
+      discovery: query, maxBytes: 3 * 1024 * 1024, timeoutMs: 7000,
+    });
+    if (status !== 200) throw requestError({ status });
+    return discoveryResult(query, data);
   }
 
   async charts() {
