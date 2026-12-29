@@ -331,7 +331,9 @@ export class MobileNetease {
   async discover(query: DiscoveryQuery) {
     const url = discoveryUrl(query);
     const data = await this.json(url.pathname, Object.fromEntries(url.searchParams));
-    return discoveryResult(query, data);
+    const page = discoveryResult(query, data, song);
+    if (page.kind === 'artist' || page.kind === 'album') this.remember(page.items);
+    return page;
   }
 
   async charts() {

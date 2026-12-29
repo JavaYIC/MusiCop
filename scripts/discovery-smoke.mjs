@@ -39,6 +39,19 @@ try {
     provider.discover = async q => {
       fixture.reads++;
       if (fixture.offline) throw new Error('offline');
+      if (q.kind === 'artists') {
+        return { kind: q.kind, items: Array.from({ length: q.query ? 1 : 36 }, (_, i) => ({
+          id: String(20 + i), name: q.query || (q.area + ':' + q.type + ':' + q.initial + ':' + i), albums: 24, songs: 80,
+        })) };
+      }
+      if (q.kind === 'artist' || q.kind === 'album') {
+        return { kind: q.kind, items: Array.from({ length: 13 }, (_, i) => song(Number(q.id) * 100 + i)) };
+      }
+      if (q.kind === 'albums') {
+        return { kind: q.kind, items: Array.from({ length: 24 }, (_, i) => ({
+          id: String(i + 31), name: 'Release ' + i, year: 2025, size: 13,
+        })) };
+      }
       if (q.kind === 'square') {
         if (q.topic === '日语') await new Promise(resolve => { fixture.release = resolve; });
         return { kind: q.kind, items: Array.from({ length: 24 }, (_, i) => ({
@@ -125,6 +138,47 @@ try {
   assert.equal(await pos(), offset);
   assert.equal(await page.innerText(first + ' .discover-name'), '华语quality1');
   console.log('Playlist discovery, sorting, filters, offline, pagination, preview, audio, scroll return and layout passed.');
+  await click('#nav-artists');
+  const artist = '#artists-view ';
+  await page.locator('.artist-card').nth(35).waitFor();
+  await click('.artist-regions button:text-is("日本")');
+  await click('.artist-types button:text-is("女歌手")');
+  await click('.artist-letters button:text-is("A")');
+  await page.locator('.artist-card:text-is("8:2:A:0") span').first().waitFor({ state: 'attached', timeout: 1000 })
+    .catch(() => page.locator('.artist-card span:text-is("8:2:A:0")').first().waitFor());
+  await page.locator(artist + 'form input').fill('Aimer');
+  await page.locator(artist + 'form input').press('Enter');
+  await page.locator('.artist-card span:text-is("Aimer")').waitFor();
+  await click('.artist-card');
+  await page.locator('.artist-detail .track-row').nth(12).waitFor();
+  assert.equal(await page.innerText('.catalog-hero h1'), 'Aimer');
+  assert.equal(await page.getAttribute('#nav-artists', 'aria-current'), 'page');
+  await page.locator('.catalog-tracks input').fill('2003');
+  assert.equal(await page.locator('.artist-detail .track-row').count(), 1);
+  await click('.artist-detail .catalog-play');
+  await audio('Song 2003');
+  await click('#play-toggle');
+  await click('.artist-detail .row-favorite');
+  assert.equal(await page.getAttribute('.artist-detail .row-favorite', 'aria-pressed'), 'true');
+  await click('.catalog-tabs button:text-is("专辑")');
+  await page.locator('.album-open').nth(23).waitFor();
+  await click('[data-album-id="43"] .album-open');
+  await page.locator('.artist-detail .track-row').nth(12).waitFor();
+  assert.equal(await page.innerText('.catalog-hero h1'), 'Release 12');
+  await click('.artist-detail .track-select');
+  await audio('Song 4300');
+  await click('#play-toggle');
+  await click('.artist-detail .catalog-back');
+  await page.locator('.album-open').nth(23).waitFor();
+  assert.equal(await page.innerText('.catalog-hero h1'), 'Aimer');
+  await click('#nav-back');
+  await page.locator('.artist-card span:text-is("Aimer")').waitFor();
+  assert.equal(await page.locator(artist + 'form input').inputValue(), 'Aimer');
+  await click(artist + 'form .close-button');
+  await page.locator('.artist-card').nth(35).waitFor();
+  await resize(820, 560);
+  assert.ok(await page.locator('#artists-view').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  console.log('Artist regions, types, initial, name search, popular songs, albums, filtered playback and back passed.');
   assert.deepEqual(errors, []);
 } finally {
   try { await app?.close(); }

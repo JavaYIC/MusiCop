@@ -1,4 +1,4 @@
-import type { Playlist } from './contracts.js';
+import type { Playlist, Song } from './contracts.js';
 import { neteaseCdnUrl } from './netease-stream.js';
 
 export const squareFilters = [
@@ -10,12 +10,35 @@ export const squareFilters = [
 export const premiumTopics = new Set(['全部', ...squareFilters[0], ...squareFilters[1].filter(x => x !== 'R&B/Soul'), '运动']);
 const topics = new Set<string>(['全部', ...squareFilters.flat()]);
 export type SquareOrder = 'hot' | 'new' | 'quality';
+export const artistAreas = [-1, 7, 96, 8, 16, 0] as const;
+export const artistTypes = [-1, 1, 2, 3] as const;
+export interface ArtistCard {
+  id: string;
+  name: string;
+  cover?: string;
+  albums: number;
+  songs: number;
+}
+export interface AlbumCard {
+  id: string;
+  name: string;
+  cover?: string;
+  year?: number;
+  size: number;
+}
+export interface ArtistDetail { artist: ArtistCard; album?: AlbumCard }
 export type DiscoveryQuery =
-  | { kind: 'square'; topic: string; order: SquareOrder; cursor: number };
+  | { kind: 'square'; topic: string; order: SquareOrder; cursor: number }
+  | { kind: 'artists'; area: number; type: number; initial: string; query: string; cursor: number }
+  | { kind: 'artist' | 'album'; id: string }
+  | { kind: 'albums'; id: string; cursor: number };
 
 export interface CatalogPage<T> { items: T[]; next?: number }
 export type DiscoveryPage =
-  | ({ kind: 'square' } & CatalogPage<Playlist>);
+  | ({ kind: 'square' } & CatalogPage<Playlist>)
+  | ({ kind: 'artists' } & CatalogPage<ArtistCard>)
+  | ({ kind: 'artist' | 'album' } & CatalogPage<Song>)
+  | ({ kind: 'albums' } & CatalogPage<AlbumCard>);
 
 function pageOffset(value: number): string {
   if (!Number.isSafeInteger(value) || value < 0 || value > 100_000) throw new Error('Invalid page');
@@ -23,6 +46,12 @@ function pageOffset(value: number): string {
 }
 
 const pageSize = 24;
+const artistPageSize = 36;
+
+function requiredId(id: string) {
+  if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) throw new Error('Invalid catalog ID');
+  return id;
+}
 
 // IPC accepts a selection, never a URL. Reconstruct every path and parameter
 // here so the native and desktop public transports share the same limits.
@@ -34,6 +63,19 @@ export function discoveryUrl(q: DiscoveryQuery): URL {
   };
   const limit = String(pageSize);
   switch (q?.kind) {
+    case 'artists': {
+      const page = { limit: String(artistPageSize), offset: pageOffset(q.cursor), total: 'true' };
+      if (typeof q.query !== 'string' || q.query.length > 80 || /[\u0000-\u001f]/u.test(q.query)) break;
+      if (q.query.trim()) return at('cloudsearch/pc', { s: q.query.trim(), type: '100', ...page });
+      if (!artistAreas.some(area => area === q.area) || !artistTypes.some(type => type === q.type) ||
+          typeof q.initial !== 'string' || !/^[A-Z#]?$/.test(q.initial)) break;
+      if (!q.initial && q.type === -1 && q.area === -1) return at('artist/top', page);
+      return at('v1/artist/list', { type: String(q.type), area: String(q.area),
+        initial: !q.initial ? '-1' : q.initial === '#' ? '0' : String(q.initial.charCodeAt(0)), ...page });
+    }
+    case 'artist': return at('v1/artist/' + requiredId(q.id), {});
+    case 'albums': return at('artist/albums/' + requiredId(q.id), { limit, offset: pageOffset(q.cursor), total: 'true' });
+    case 'album': return at('v1/album/' + requiredId(q.id), {});
     case 'square': {
       if (!topics.has(q.topic)) break;
       if (q.order === 'quality') {
@@ -77,7 +119,22 @@ function playlist(item: Record<string, unknown>): Playlist | undefined {
   };
 }
 
-export function discoveryResult(q: DiscoveryQuery, raw: unknown): DiscoveryPage {
+function artist(item: Record<string, unknown>): ArtistCard | undefined {
+  const name = label(item.name);
+  if (!name) return;
+  return { id: identifier(item.id), name, cover: neteaseCdnUrl(item.img1v1Url ?? item.picUrl)?.href,
+    albums: number(item.albumSize), songs: number(item.musicSize) };
+}
+
+function album(item: Record<string, unknown>): AlbumCard | undefined {
+  const name = label(item.name);
+  if (!name) return;
+  const year = new Date(number(item.publishTime)).getUTCFullYear();
+  return { id: identifier(item.id), name, cover: neteaseCdnUrl(item.picUrl)?.href,
+    size: number(item.size), year: year > 1970 && year < 3000 ? year : undefined };
+}
+
+export function discoveryResult(q: DiscoveryQuery, raw: unknown, parseSong?: (value: unknown) => Song | undefined): DiscoveryPage {
   const data = record(raw);
   if (data.code !== 200) throw new Error('Catalog unavailable');
   const list = (value: unknown, max = pageSize): unknown[] => {
@@ -85,6 +142,34 @@ export function discoveryResult(q: DiscoveryQuery, raw: unknown): DiscoveryPage 
     return value.slice(0, max);
   };
   switch (q.kind) {
+    case 'artists': {
+      const search = q.query.trim();
+      const result = search ? record(data.result) : data;
+      const values = list(search && result.artistCount === 0 ? [] : result.artists, artistPageSize);
+      const items = rows(values, artist);
+      const offset = q.cursor + values.length;
+      const more = search ? number(result.artistCount) > offset : data.more === true;
+      return { kind: q.kind, items, next: items.length && more && offset <= 100_000 ? offset : undefined };
+    }
+    case 'albums': {
+      const values = list(data.hotAlbums);
+      const items = rows(values, album);
+      const next = q.cursor + values.length;
+      return { kind: q.kind, items, next: items.length && data.more === true && next <= 100_000 ? next : undefined };
+    }
+    case 'artist':
+    case 'album': {
+      const entity = record(data[q.kind]);
+      if (!parseSong || identifier(entity.id) !== q.id) throw new Error('Unexpected catalog detail');
+      const values = list(q.kind === 'artist' ? data.hotSongs : data.songs, 1000);
+      const items = rows(values, item => {
+        const song = parseSong(item);
+        if (!song || !identifier(song.id) || song.source !== 'netease') return;
+        if (!song.cover && q.kind === 'album') song.cover = neteaseCdnUrl(entity.picUrl)?.href;
+        return song;
+      });
+      return { kind: q.kind, items };
+    }
     case 'square': {
       const values = list(data.playlists);
       const items = rows(values, playlist);

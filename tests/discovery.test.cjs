@@ -50,3 +50,45 @@ test('mobile playlist discovery uses the same public filters and never requests 
   } }, false);
   assert.equal((await api.discover(square)).items[0].id, '42');
 });
+
+const allArtists = { kind: 'artists', query: '', area: -1, type: -1, initial: '', cursor: 0 };
+test('artist directory switches between the hot list, indexed filters and artist-only search', () => {
+  assert.equal(discoveryUrl(allArtists).pathname, '/api/artist/top');
+  const filtered = discoveryUrl({ ...allArtists, area: 8, type: 2, initial: 'A', cursor: 36 });
+  assert.equal(filtered.pathname, '/api/v1/artist/list');
+  assert.equal(filtered.searchParams.get('initial'), '65');
+  assert.equal(filtered.searchParams.get('offset'), '36');
+  assert.equal(discoveryUrl({ ...allArtists, initial: '#' }).searchParams.get('initial'), '0');
+  const search = { ...allArtists, query: 'AC/DC & friends' };
+  const url = discoveryUrl(search);
+  assert.equal(url.searchParams.get('type'), '100');
+  assert.equal(url.searchParams.get('s'), search.query);
+  assert.throws(() => discoveryUrl({ ...allArtists, area: -25 }));
+  assert.throws(() => discoveryUrl({ ...allArtists, initial: 'AX' }));
+  assert.throws(() => discoveryUrl({ ...allArtists, query: 'q'.repeat(81) }));
+  assert.deepEqual(discoveryResult(search, { code: 200, result: { artistCount: 0 } }).items, []);
+  const page = discoveryResult(search, { code: 200, result: { artistCount: 2,
+    artists: [{ id: 23, name: ' Artist ', musicSize: 76, albumSize: 4, img1v1Url: 'https://example.net/pic' }] } });
+  assert.deepEqual(page.items, [{ id: '23', name: 'Artist', songs: 76, albums: 4, cover: undefined }]);
+  assert.equal(page.next, 1);
+});
+
+test('artist and album tracks are bound to the requested entity and parsed with normal song metadata', () => {
+  for (const kind of ['artist', 'album', 'albums']) {
+    assert.throws(() => discoveryUrl({ kind, id: '1/../2', cursor: 0 }));
+    assert.throws(() => discoveryUrl({ kind, id: '0', cursor: 0 }));
+  }
+  const record = { id: 5, name: 'First', size: 12, picUrl: 'http://p1.music.126.net/cover', publishTime: 1597000000000 };
+  const albums = discoveryResult({ kind: 'albums', id: '12', cursor: 24 }, { code: 200, more: true, hotAlbums: [record] });
+  assert.equal(albums.items[0].year, 2020);
+  assert.equal(albums.next, 25);
+  const track = { id: '3', title: 'First', source: 'netease' };
+  const detail = { kind: 'album', id: '5' };
+  const raw = { code: 200, album: record, songs: [track, track] };
+  assert.throws(() => discoveryResult({ ...detail, id: '7' }, raw, item => item));
+  const { items } = discoveryResult(detail, raw, item => ({ ...item }));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].cover, 'https://p1.music.126.net/cover');
+  assert.equal(discoveryResult({ kind: 'artist', id: '5' }, { code: 200, artist: record,
+    hotSongs: [track, { id: 'bad' }] }, item => item).items.length, 1);
+});

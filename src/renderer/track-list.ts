@@ -3,7 +3,7 @@ import type { LibraryEntry, Song } from '../shared/contracts.js';
 import { get } from './dom.js';
 import TrackList from './components/TrackList.vue';
 
-interface TrackControls {
+export interface TrackControls {
   current: () => { key?: string; index: number };
   queueState: () => { playing: boolean; words: boolean };
   liked: () => ReadonlySet<string>;
@@ -13,6 +13,10 @@ interface TrackControls {
   favorite: (song: Song) => void;
   options: (song: Song, trigger: HTMLElement) => void;
   remove: (index: number) => void;
+}
+
+export interface CatalogControls extends TrackControls {
+  shuffle: (songs: Song[]) => void;
 }
 
 export function trackLists(actions: TrackControls) {

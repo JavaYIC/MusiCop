@@ -61,7 +61,7 @@ export function normalizeAppearance(value: unknown): UiAppearance {
     ? Math.round(data.desktopOffsetMs / 100) * 100 : 0;
   const accent = typeof data.accent === 'string' && /^#[a-f\d]{6}$/i.test(data.accent)
     ? data.accent : initialAppearance.accent;
-  const navKeys = ['charts', 'square', 'playlists', 'collection', 'recent', 'plugins', 'local', 'saved'];
+  const navKeys = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'plugins', 'local', 'saved'];
   const hidden = data.hiddenNav;
   const hiddenNav = Array.isArray(hidden) ? navKeys.filter(key => hidden.includes(key)) : [];
   return {

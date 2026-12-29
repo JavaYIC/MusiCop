@@ -301,7 +301,9 @@ export class NeteaseProvider {
       discovery: query, maxBytes: 3 * 1024 * 1024, timeoutMs: 7000,
     });
     if (status !== 200) throw requestError({ status });
-    return discoveryResult(query, data);
+    const page = discoveryResult(query, data, song);
+    if (page.kind === 'artist' || page.kind === 'album') this.metadata.remember(page.items);
+    return page;
   }
 
   async charts() {

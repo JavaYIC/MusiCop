@@ -7,6 +7,8 @@ import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import CoastHome from './components/CoastHome.vue';
 import ChartBrowser from './components/ChartBrowser.vue';
 import PlaylistSquare from './discovery/PlaylistSquare.vue';
+import ArtistBrowser from './discovery/ArtistBrowser.vue';
+import type { ArtistDetail } from '../shared/discovery.js';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
@@ -16,7 +18,7 @@ import { lyricJobs } from './lyric-jobs.js';
 import { clearWords, renderWords, syncWords } from './timed-lyrics.js';
 import type { LyricPreferences } from '../shared/contracts.js';
 import SidebarPlaylists from './components/SidebarPlaylists.vue';
-import { trackLists } from './track-list.js';
+import { trackLists, type CatalogControls } from './track-list.js';
 import { trackCache } from './playlist-cache.js';
 import { dismissPlaylistPreview } from './playlist-hover.js';
 import { bindSearch } from './search-history.js';
@@ -38,10 +40,11 @@ declare global {
   }
 }
 
-const primaryViews = ['charts', 'square', 'playlists', 'collection', 'recent', 'plugins'] as const;
+const primaryViews = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'plugins'] as const;
 type Route =
   | { view: 'home' | typeof primaryViews[number] }
   | { view: 'search'; query: string }
+  | { view: 'artist' | 'album'; detail: ArtistDetail }
   | { view: 'remote'; playlist: Playlist; origin?: 'home' | 'charts' | 'square' }
   | { view: 'local'; id: string };
 
@@ -175,7 +178,10 @@ const fromAccount = () => login.connected && remote(route);
 const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
 const discoveryView = shallowRef<Route['view']>('home');
+const artistDetail = shallowRef<ArtistDetail>();
 const catalogScroll = new Map<string, number>();
+const detailScroll = new WeakMap<Route, number>();
+let displayedRoute = route;
 const samples = shallowRef<readonly Song[]>([]);
 const openingPlaylist = shallowRef<string>();
 let homeActionSong: Song | undefined;
@@ -197,7 +203,7 @@ const login = new Login(api, () => {
 }, notify, () => player.retryAfterLogin());
 
 const searchHistory = bindSearch(library, query => navigate({ view: 'search', query }));
-const mountTrackList = trackLists({
+const catalogControls: CatalogControls = {
   current: () => playhead.value,
   queueState: () => ({ playing: playbackActive.value, words: queueWords.value }),
   liked: () => likedKeys.value,
@@ -213,7 +219,9 @@ const mountTrackList = trackLists({
     kind: 'track', song, listId: route.view === 'local' ? route.id : undefined,
   }, trigger),
   remove: index => player.removeAt(index),
-});
+  shuffle: songs => player.shuffleFrom(songs, false),
+};
+const mountTrackList = trackLists(catalogControls);
 const searchRows = mountTrackList('search-results');
 const homeRecentRows = mountTrackList('home-recent-results');
 const playlistRows = mountTrackList('playlist-tracks');
@@ -269,6 +277,14 @@ mountView('square-view', () => h(PlaylistSquare, {
   active: discoveryView.value === 'square', api, language: language.value, session: homeSession.value,
   opening: openingPlaylist.value, onStart: startPlaylist,
   onOpen: playlist => navigate({ view: 'remote', playlist, origin: 'square' }),
+}));
+mountView('artists-view', () => h(ArtistBrowser, {
+  api, active: discoveryView.value === 'artists', language: language.value, controls: catalogControls, detail: artistDetail.value,
+  onOpen: detail => navigate({ view: detail.album ? 'album' : 'artist', detail }),
+  onBack: () => {
+    if (routeIndex > 0) stepRoute(-1);
+    else navigate({ view: 'artists' });
+  },
 }));
 
 function cancelPlaylistRequest(): void {
@@ -582,12 +598,18 @@ function renderQueue(): void {
 
 function updateNavigation(): void {
   homeActive.value = route.view === 'home';
-  discoveryView.value = route.view;
+  if (route.view === 'artist' || route.view === 'album') {
+    discoveryView.value = 'artists';
+    artistDetail.value = route.detail;
+  } else {
+    discoveryView.value = route.view;
+    if (route.view === 'artists') artistDetail.value = undefined;
+  }
   get('coast-home').hidden = !api.homeNewSongs || !homeActive.value;
   const catalogOrigin = route.view === 'remote' && route.origin !== 'home' ? route.origin : undefined;
   const pinnedRoute = route.view === 'remote' && !catalogOrigin ? route.playlist.id : undefined;
   for (const key of viewIds) {
-    const active = route.view === key || (key === 'search' && route.view === 'home') ||
+    const active = discoveryView.value === key || (key === 'search' && route.view === 'home') ||
       (key === 'playlists' && (route.view === 'remote' || route.view === 'local'));
     get(key + '-view').hidden = !active;
     const link = get('nav-' + key);
@@ -631,8 +653,10 @@ function renderRoute(): void {
   const ticket = ++elapsedRoute;
   cancelPlaylistRequest();
   const scroller = get('charts-view').parentElement!;
-  const previous = discoveryView.value;
-  if (previous === 'charts' || previous === 'square') catalogScroll.set(previous, scroller.scrollTop);
+  const previous = displayedRoute.view;
+  if (previous === 'charts' || previous === 'square' || previous === 'artists') catalogScroll.set(previous, scroller.scrollTop);
+  if (previous === 'artist' || previous === 'album') detailScroll.set(displayedRoute, scroller.scrollTop);
+  displayedRoute = route;
   toggleNow(false);
   updateNavigation();
   renderSidebar();
@@ -640,7 +664,11 @@ function renderRoute(): void {
   get('playlist-detail-retry').hidden = true;
   get('search-results').removeAttribute('aria-busy');
   playlistTracks.removeAttribute('aria-busy');
-  scroller.scrollTo(0, catalogScroll.get(route.view) ?? 0);
+  const scrollTop = detailScroll.get(route) ?? catalogScroll.get(route.view) ?? 0;
+  scroller.scrollTo(0, scrollTop);
+  if (discoveryView.value === 'artists') void nextTick(() => {
+    if (ticket === elapsedRoute) scroller.scrollTo(0, scrollTop);
+  });
   if (route.view !== 'remote' && route.view !== 'local' && !get('playlist-detail').hidden) {
     // Release the previous list's rows and metadata, including private tracks
     // when leaving an account playlist. A return visit reuses the bounded cache.

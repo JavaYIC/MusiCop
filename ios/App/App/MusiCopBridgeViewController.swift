@@ -25,7 +25,7 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
     private let publicPaths: Set<String> = [
         "/api/login/qrcode/unikey", "/api/login/qrcode/client/login",
         "/api/cloudsearch/pc", "/api/song/lyric", "/api/song/lyric/v1", "/api/toplist/detail",
-        "/api/playlist/list", "/api/playlist/highquality/list"
+        "/api/playlist/list", "/api/playlist/highquality/list", "/api/artist/top", "/api/v1/artist/list"
     ]
     private let maxResponseBytes = 3 * 1024 * 1024
     // A QR confirmation is not an authenticated profile yet. Keep its credential
@@ -143,7 +143,9 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
         let path = parts.percentEncodedPath
         let publicComments = path.range(of: "^/api/v1/resource/comments/R_SO_4_[0-9]{1,20}$",
                                         options: .regularExpression) != nil
-        guard accountPaths.contains(path) || (!authenticated && (publicPaths.contains(path) || publicComments)) else {
+        let publicArtist = path.range(of: "^/api/(v1/artist|v1/album|artist/albums)/[1-9][0-9]{0,19}$",
+                                      options: .regularExpression) != nil
+        guard accountPaths.contains(path) || (!authenticated && (publicPaths.contains(path) || publicComments || publicArtist)) else {
             call.reject("此接口不支持该请求。")
             return
         }
