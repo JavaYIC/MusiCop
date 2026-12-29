@@ -102,8 +102,8 @@ async function checkFloatingBar() {
   });
   const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
   const cdp = await page.context().newCDPSession(page);
-  for (const [width, height] of [[820, 560], [960, 640], [1001, 700], [1100, 700], [1101, 700],
-    [1280, 800], [1321, 800], [1920, 1080]]) {
+  for (const [width, height] of [[820, 560], [960, 640], [1000, 700], [1001, 700], [1100, 700], [1101, 700],
+    [1280, 800], [1321, 800], [1323, 795], [1920, 1080], [2560, 1440], [3440, 1392]]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await page.waitForFunction(w => innerWidth === w, width);
     const layout = await page.evaluate(() => {
@@ -118,9 +118,14 @@ async function checkFloatingBar() {
       title.textContent = originalTitle.repeat(80);
       const leadingGap = transport.left - rect('.player-leading').right;
       title.textContent = originalTitle;
+      const lyrics = document.querySelector('#inline-lyric');
+      const docked = lyrics.classList.contains('bar-docked');
+      lyrics.classList.add('bar-docked');
+      const lyricEdges = [getComputedStyle(lyrics).left, getComputedStyle(lyrics).right];
+      lyrics.classList.toggle('bar-docked', docked);
       return {
-        width: bar.width, height: bar.height, bottom: innerHeight - bar.bottom,
-        center: bar.left + bar.width / 2,
+        inset: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom],
+        height: bar.height, lyricEdges,
         radius: style.borderRadius, shadow: style.boxShadow, border: style.borderTopWidth,
         gradient: style.backgroundImage, played: sweep.backgroundImage,
         mask: sweep.maskImage, events: sweep.pointerEvents,
@@ -131,16 +136,15 @@ async function checkFloatingBar() {
           getComputedStyle(document.querySelector('.mini-cover')).borderRadius],
         gaps: [leadingGap, rect('.timeline').left - transport.right],
         rail: [rail.left - bar.left, bar.right - rail.right, rail.top - bar.top, rail.height],
-        topSeek: document.elementFromPoint(innerWidth / 2, bar.top + 1)?.id === 'seek',
+        topSeek: [rail.left + 1, innerWidth / 2, rail.right - 1].every(x =>
+          document.elementFromPoint(x, bar.top + 1)?.id === 'seek'),
         bottomSeek: document.elementFromPoint(innerWidth / 2, bar.bottom - 1)?.id === 'seek',
         centered: Math.abs(play.left + play.width / 2 - innerWidth / 2) < 1,
         gap: bar.top - rect('.library').bottom,
       };
     });
-    const ratio = width <= 820 ? .97 : width <= 1000 ? .95 : width <= 1100 ? .94 : .86;
-    assert.ok(Math.abs(layout.width - Math.min(1060, (width - 24) * ratio)) < .5, JSON.stringify(layout));
-    assert.ok(Math.abs(layout.center - width / 2) < .5);
-    assert.equal(layout.bottom, 16);
+    assert.deepEqual(layout.inset, [16, 16, 16], 'Floating player insets at ' + width);
+    assert.deepEqual(layout.lyricEdges, ['54px', '54px']);
     assert.equal(layout.height, 72);
     assert.equal(layout.radius, '50px');
     assert.equal(layout.border, '0px');
@@ -153,7 +157,7 @@ async function checkFloatingBar() {
     assert.deepEqual(layout.play, width <= 820 ? [37, 37] : [39, 39]);
     assert.deepEqual(layout.cover, [47, 47, '50%']);
     assert.deepEqual(layout.rail, [38, 38, -6, 14]);
-    assert.ok(layout.topSeek && !layout.bottomSeek);
+    assert.ok(layout.topSeek && !layout.bottomSeek, 'Top seek hit area at ' + width);
     assert.ok(layout.gaps.every(gap => gap >= 6), JSON.stringify(layout));
     assert.ok(layout.centered && layout.distinct && layout.gap >= 20, JSON.stringify(layout));
   }

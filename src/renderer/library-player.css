@@ -27,8 +27,6 @@
   &.my-floating {
     --player-height: 72px;
     --player-inset: 16px;
-    --bar-ratio: .86;
-    --bar-width: min(1060px, (100% - 24px) * var(--bar-ratio));
     --footer-height: calc(var(--player-height) + var(--player-inset));
     --rail-offset: 38px;
     .player {
@@ -38,10 +36,8 @@
       --bar-depth: 36%;
       --bar-opacity: 100%;
       --bar-rim: color-mix(in srgb, var(--bar-text) 19%, transparent);
-      width: var(--bar-width);
       height: var(--player-height);
-      justify-self: center;
-      margin-bottom: var(--player-inset);
+      margin: 0 var(--player-inset) var(--player-inset);
       padding-inline: 10px 21px;
       border-radius: 50px;
       color: var(--bar-text);
@@ -113,18 +109,15 @@
       box-shadow: 0 0 6px 1px color-mix(in srgb, var(--bar-accent) 32%, transparent);
     }
     #seek:is(:hover, :active, :focus-visible)::-webkit-slider-thumb { scale: 1; }
-    @media (max-width: 1100px) { --bar-ratio: .94; }
     @media (max-width: 1000px) {
-      --bar-ratio: .95;
       .transport { gap: 5px; }
     }
     @media (max-width: 820px) {
-      --bar-ratio: .97;
       .transport .icon-button { width: 29px; min-width: 29px; }
       #play-toggle { width: 37px; height: 37px; flex-basis: 37px; margin-inline: 3px; }
     }
     .workspace { margin-block-end: 20px; }
-    .inline-lyric { --bar-edge: calc((100% - var(--bar-width)) / 2 + var(--rail-offset)); }
+    .inline-lyric { --bar-edge: calc(var(--player-inset) + var(--rail-offset)); }
     @media (prefers-reduced-motion: no-preference) {
       .player {
         transition: --bar-start 300ms ease, --bar-middle 300ms ease, --bar-end 300ms ease,
