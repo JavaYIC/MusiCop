@@ -24,6 +24,7 @@ interface HomeSession {
   active: boolean;
   connected: boolean;
   samples: readonly Song[];
+  fmTracks?: readonly Song[];
 }
 
 // The parent keys the component by session. Old requests can only write to
@@ -46,12 +47,18 @@ export function useHomeFeed(session: HomeSession) {
       daily.items.value = [];
       page.value = 0;
     }
-    for (const shelf of [daily, releases, playlists, stations]) void shelf.load();
+    for (const shelf of [daily, releases, playlists]) void shelf.load();
+    // A restored radio already owns its queue. Don't consume a batch on the
+    // home page while the player is paused or fetching continuations.
+    if (!session.fmTracks) void stations.load();
   }
   function checkDay() {
     if (session.active && new Date().toDateString() !== day) refresh();
   }
   watch(() => session.active, checkDay, { immediate: true });
+  watch(() => session.active && !session.fmTracks, showPreview => {
+    if (showPreview && !stations.items.value.length) void stations.load();
+  });
   const timer = window.setInterval(checkDay, 60_000);
   window.addEventListener('focus', checkDay);
   window.addEventListener('online', refresh);
@@ -70,7 +77,7 @@ export function useHomeFeed(session: HomeSession) {
   const loading = computed(() => !session.active || !hasDaily.value && (daily.busy.value ||
     (!releases.items.value.length && releases.busy.value)));
   const unavailable = computed(() => !busy.value && (!playlists.items.value.length ||
-    !releases.items.value.length || (connected && (!hasDaily.value || !personal.value))));
+    !releases.items.value.length || (connected && (!hasDaily.value || (!session.fmTracks && !personal.value)))));
   const cards = computed(() => {
     const list = playlists.items.value;
     const start = page.value % (list.length || 1);

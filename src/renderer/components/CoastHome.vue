@@ -19,12 +19,15 @@ const props = defineProps<{
   samples: readonly Song[];
   language: Language;
   currentKey?: string;
+  fmTracks?: readonly Song[];
   playing: boolean;
   likedKeys: ReadonlySet<string>;
   opening?: string;
 }>();
 const emit = defineEmits<{
   play: [songs: readonly Song[], index: number, personal: boolean];
+  playFM: [songs: readonly Song[], index: number];
+  nextFM: [];
   toggle: [];
   login: [];
   open: [playlist: Playlist];
@@ -34,7 +37,7 @@ const emit = defineEmits<{
   options: [song: Song, trigger: HTMLElement, personal: boolean];
 }>();
 
-const { date, songs, hasDaily, radio, personal, cards, releases, loading, unavailable,
+const { date, songs, hasDaily, radio: preview, personal: hasStation, cards, releases, loading, unavailable,
   refresh, rotate, stations, playlists } = useHomeFeed(props);
 const expanded = ref(false);
 const shelf = ref<HTMLElement>();
@@ -47,16 +50,21 @@ const dayLabel = computed(() => new Intl.DateTimeFormat(props.language, {
   month: 'long', day: 'numeric', weekday: 'long',
 }).format(date.value));
 const offline = computed(() => songs.value[0]?.source === 'demo');
+const personal = computed(() => !!props.fmTracks || hasStation.value);
+const radio = computed(() => props.fmTracks ?? preview.value);
 const fmIndex = ref(0);
 const fmSong = computed(() => radio.value[fmIndex.value]);
-const fmNext = computed(() => radio.value[(fmIndex.value + 1) % radio.value.length]);
-const fmPlaying = computed(() => props.playing && fmSong.value && props.currentKey === songKey(fmSong.value));
+const fmNext = computed(() => radio.value[fmIndex.value + 1] ?? radio.value[0]);
+const selected = computed(() => (!personal.value || props.fmTracks) && fmSong.value && props.currentKey === songKey(fmSong.value));
+const fmPlaying = computed(() => props.playing && selected.value);
 const fmLoading = computed(() => !personal.value && (stations.busy.value || loading.value));
 const newOffset = ref(0);
 const newSongs = computed(() => releases.value.slice(newOffset.value).concat(releases.value.slice(0, newOffset.value)));
 const newPreviews = computed(() => newSongs.value.slice(0, 6));
 watch(releases, () => { newOffset.value = 0; });
-watch(radio, () => { fmIndex.value = 0; }, { flush: 'sync' });
+watch(radio, (next, previous) => {
+  if (!props.fmTracks || next[0] !== previous[0] || !next[fmIndex.value]) fmIndex.value = 0;
+}, { flush: 'sync' });
 watch(() => props.currentKey, key => {
   const index = radio.value.findIndex(song => songKey(song) === key);
   if (index >= 0) fmIndex.value = index;
@@ -90,22 +98,29 @@ function rotateCards(): void {
 }
 function playRadio(): void {
   if (!fmSong.value) return;
-  if (props.currentKey === songKey(fmSong.value)) emit('toggle');
-  else emit('play', radio.value, fmIndex.value, personal.value || hasDaily.value);
+  if (selected.value) emit('toggle');
+  else if (personal.value) emit('playFM', radio.value, fmIndex.value);
+  else emit('play', radio.value, fmIndex.value, hasDaily.value);
 }
 
 // A late FM response may update its own preview, but must not take over a
 // different song, page or account after the user moved on.
 let intent = 0;
-watch(() => [props.active, props.currentKey, props.playing], () => { intent++; });
+watch(() => [props.active, props.currentKey, props.playing, !!props.fmTracks], () => { intent++; });
 onUnmounted(() => { intent++; });
 async function nextRadio(play: boolean): Promise<void> {
   const request = ++intent;
+  if (play && props.fmTracks) {
+    fmIndex.value = 0;
+    emit('nextFM');
+    return;
+  }
   const batch = radio.value;
-  if (fmIndex.value + 1 >= batch.length && personal.value) await stations.load();
+  if (!props.fmTracks && fmIndex.value + 1 >= batch.length && personal.value) await stations.load();
   if (request !== intent || !props.active || !radio.value.length) return;
   fmIndex.value = batch === radio.value ? (fmIndex.value + 1) % batch.length : 0;
-  if (play) emit('play', radio.value, fmIndex.value, personal.value || hasDaily.value);
+  if (play && personal.value) emit('playFM', radio.value, fmIndex.value);
+  else if (play) emit('play', radio.value, fmIndex.value, hasDaily.value);
 }
 </script>
 
@@ -132,7 +147,7 @@ async function nextRadio(play: boolean): Promise<void> {
         <h2 class="coast-fm-label"><span class="coast-icon radio"></span>{{ t(personal ? 'home.personal' :
           offline && !fmLoading ? 'home.offline' : 'home.radio') }}</h2>
         <button id="coast-fm-swap" :aria-label="t('home.swap')" :title="t('home.swap')"
-          :disabled="fmLoading || stations.busy.value || !fmSong" @click="nextRadio(false)">
+          :disabled="fmLoading || (fmTracks ? fmTracks.length < 2 : stations.busy.value) || !fmSong" @click="nextRadio(false)">
           <span class="coast-icon refresh"></span>
         </button>
       </div>
@@ -150,7 +165,7 @@ async function nextRadio(play: boolean): Promise<void> {
           <span class="coast-icon" :class="fmPlaying ? 'pause' : 'play'"></span>
         </button>
         <button id="coast-fm-next" :aria-label="t('ui.next')" :title="t('ui.next')"
-          :disabled="fmLoading || stations.busy.value || !fmSong" @click="nextRadio(true)">
+          :disabled="fmLoading || (!fmTracks && stations.busy.value) || !fmSong" @click="nextRadio(true)">
           <span class="coast-icon next"></span>
         </button>
       </div>

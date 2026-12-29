@@ -11,6 +11,38 @@ const { parseUiState, normalizeUiState, libraryLimits } = require('../.test-buil
 const { demoSongs } = require('../.test-build/shared/demo.js');
 const defaults = normalizeUiState({});
 
+test('personal FM is explicit, account-only and independent of the previous playback mode', async t => {
+  const file = await profile(t);
+  const item = id => ({ song: { ...demoSongs[0], source: 'netease', id }, fromAccount: true });
+  const queue = [item('301'), item('302')];
+  const selection = { ...queue[1], positionMs: 6200, queue, index: 1 };
+  const writes = [];
+  const library = new Library({ ...defaults.library, playbackMode: 'shuffle' }, value => writes.push(value), assert.fail, assert.fail);
+  library.rememberSelection(selection);
+  library.rememberSelection({ ...selection, personalFM: true });
+  library.rememberSelection(selection);
+  assert.equal(writes.length, 3, 'Changing only the FM flag must be saved');
+  const store = new UiStore(file);
+  for (const state of writes) {
+    await store.saveLibrary(state);
+    const restored = new UiStore(file).read().library;
+    assert.equal(restored.playbackMode, 'shuffle');
+    assert.equal(restored.lastSelection.personalFM, state.lastSelection.personalFM);
+    assert.equal(restored.lastSelection.index, 1);
+    assert.equal(restored.lastSelection.positionMs, 6200);
+  }
+  for (const patch of [
+    { personalFM: 'true' }, { index: 0 }, { queue: [] }, { queue: undefined },
+    { queue: [null, queue[1]] }, { queue: [{ ...queue[0], fromAccount: false }, queue[1]] },
+    { queue: [{ song: demoSongs[0], fromAccount: true }, queue[1]] },
+  ]) {
+    const lastSelection = { ...selection, personalFM: true, ...patch };
+    const restored = parseUiState(JSON.stringify({ library: { lastSelection } })).library.lastSelection;
+    assert.equal(restored.personalFM, undefined);
+    assert.equal(restored.song.id, '302');
+  }
+});
+
 test('playback mode is independent of the queue and survives desktop and mobile restarts', async t => {
   const file = await profile(t);
   let raw;

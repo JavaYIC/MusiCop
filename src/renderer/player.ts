@@ -1,4 +1,4 @@
-import { backupPriority, type BackupSource, type LibraryEntry, type MusicApi, type PlaybackFailureCode, type Song, type SongSource, type StreamMediaInfo } from '../shared/contracts.js';
+import { backupPriority, type BackupSource, type LibraryEntry, type MusicApi, type RendererMusicApi, type PlaybackFailureCode, type Song, type SongSource, type StreamMediaInfo } from '../shared/contracts.js';
 import { coverFor, errorDetail, errorMessage, formatTime, get, localizedMessage, message, setImage } from './dom.js';
 import { clearLocalization, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { LyricsPanel } from './lyrics.js';
@@ -10,6 +10,24 @@ import { libraryLimits, queueWindowStart } from '../shared/ui-state.js';
 import type { PlaybackItem, PlaybackMode, PlaybackSelection, StreamRetry } from '../shared/contracts.js';
 
 interface QueueEntry extends LibraryEntry, PlaybackItem {}
+
+interface FMSession {
+  loading?: Promise<void>;
+  advance?: symbol;
+  exhausted?: boolean;
+}
+
+// Keep a finite listening history even if the radio runs all day.
+const fmHistory = 100;
+
+function fmSongs(batch: readonly Song[], previous: readonly QueueEntry[] = []): Song[] {
+  const seen = new Set(previous.map(entry => entry.song.id));
+  return batch.filter(song => {
+    if (song.source !== 'netease' || seen.has(song.id)) return false;
+    seen.add(song.id);
+    return true;
+  });
+}
 
 function restoreEntry(item: PlaybackItem): QueueEntry | undefined {
   const song = item.song.source === 'demo' ? demoSongs.find(demo => demo.id === item.song.id) : item.song;
@@ -51,6 +69,7 @@ export class Player {
     },
   );
   private entries: QueueEntry[] = [];
+  private fm?: FMSession;
   // Removing the final row empties the queue without blanking the player.
   private standby: QueueEntry = { song: demoSongs[0], fromAccount: false, addedAt: 0 };
   private restoredAt = 0;
@@ -78,7 +97,7 @@ export class Player {
   private preparedNext?: QueueEntry;
 
   constructor(
-    private readonly api: MusicApi,
+    private readonly api: RendererMusicApi,
     private readonly notify: (text: string) => void,
     private readonly queueChanged: () => void,
     private readonly trackChanged: (keepHistory?: boolean) => void,
@@ -108,7 +127,10 @@ export class Player {
     this.nextButton.addEventListener('click', () => this.next());
     get('play-mode').addEventListener('click', () => {
       this.cancelPreparation();
-      this.setMode(this.mode === 'linear' ? 'shuffle' : this.mode === 'shuffle' ? 'repeat' : 'linear');
+      if (this.fm) {
+        this.fm = undefined;
+        this.queueChanged();
+      } else this.setMode(this.mode === 'linear' ? 'shuffle' : this.mode === 'shuffle' ? 'repeat' : 'linear');
       this.syncControls();
     });
     this.seekInput.addEventListener('input', () => this.seek(Number(this.seekInput.value)));
@@ -137,6 +159,7 @@ export class Player {
         const interrupted = this.canRecoverMedia && (this.audio.error || this.audio.ended);
         if (event === 'pause' && this.audio.paused && !this.audio.ended) this.cancelPreparation();
         if (event === 'pause' && this.audio.paused && !this.pending && !interrupted) {
+          if (this.fm && !this.audio.ended) this.fm.advance = undefined;
           this.finishLoading();
           this.desiredPlaying = false;
           this.playAttempt++;
@@ -166,10 +189,11 @@ export class Player {
         this.failMedia('player.loadFailed');
         return;
       }
-      if (this.lyricLoop || this.mode === 'repeat') {
+      if (this.lyricLoop || this.effectiveMode === 'repeat') {
         this.seek(this.lyricLoop?.start ?? 0);
         void this.play();
-      } else if (this.index + 1 < this.entries.length || (this.mode === 'shuffle' && this.entries.length > 1)) {
+      } else if (this.fm || this.index + 1 < this.entries.length || (this.mode === 'shuffle' && this.entries.length > 1)) {
+        if (this.fm) this.desiredPlaying = false;
         this.next();
       } else {
         this.desiredPlaying = false;
@@ -198,7 +222,7 @@ export class Player {
   }
 
   private prepareFollowingTrack(): void {
-    if (this.preparationAttempted || this.mode !== 'linear' || this.lyricLoop || this.pending ||
+    if (this.preparationAttempted || this.effectiveMode !== 'linear' || this.lyricLoop || this.pending ||
         !this.desiredPlaying || !this.isPlaying || this.audio.seeking || this.audio.error) return;
     // Require consecutive playback samples across the threshold. A seek into
     // the final seconds or a late metadata event alone must never trigger I/O.
@@ -271,6 +295,10 @@ export class Player {
   }
 
   get queue(): readonly LibraryEntry[] { return this.entries; }
+  private get effectiveMode(): PlaybackMode { return this.fm ? 'linear' : this.mode; }
+  get fmTracks(): Song[] | undefined {
+    return this.fm ? this.entries.slice(this.index).map(entry => entry.song) : undefined;
+  }
   private get selected(): QueueEntry { return this.entries[this.index] ?? this.standby; }
   get current(): Song { return this.selected.song; }
   get currentFromAccount(): boolean { return this.selected.fromAccount; }
@@ -290,6 +318,7 @@ export class Player {
       song: this.current, fromAccount: this.currentFromAccount,
       positionMs: this.audio.ended ? 0 : Math.round(this.elapsed * 1000),
       queue: this.entries.slice(), index: this.index,
+      ...(this.fm && { personalFM: true }),
     };
   }
 
@@ -309,12 +338,31 @@ export class Player {
     if (detached) this.standby = detached;
     this.restoredAt = this.index >= 0 || detached ? (saved?.positionMs ?? 0) / 1000 : 0;
     if (this.index < 0 && this.entries.length) this.index = 0;
+    this.fm = signedIn && this.api.homeFM && saved?.personalFM && this.index >= 0 &&
+      this.entries.every(entry => entry.fromAccount && entry.song.source === 'netease') ? {} : undefined;
     this.showSelection(true);
     if (previewLyrics && (this.index >= 0 || detached)) this.previewSelection();
   }
 
   playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
     if (!Number.isInteger(index) || !songs[index]) return;
+    this.fm = undefined;
+    this.startQueue(songs, index, fromAccount);
+  }
+
+  playFM(songs: readonly Song[], index: number): void {
+    if (!this.api.homeFM || songs[index]?.source !== 'netease') return;
+    if (this.fm && this.entries[this.index + index]?.song === songs[index]) {
+      // Playing a preview already in the queue preserves the radio history.
+      this.select(this.index + index);
+      return;
+    }
+    const batch = fmSongs(songs);
+    this.fm = {};
+    this.startQueue(batch, batch.findIndex(song => song.id === songs[index].id), true);
+  }
+
+  private startQueue(songs: readonly Song[], index: number, fromAccount: boolean): void {
     this.restoredAt = 0;
     const limit = libraryLimits.tracks;
     const start = queueWindowStart(songs.length, index);
@@ -343,6 +391,7 @@ export class Player {
       return;
     }
     this.cancelPreparation();
+    this.fm = undefined;
     this.entries.push({ song, addedAt: 0, fromAccount });
     if (this.index < 0) {
       this.restoredAt = 0;
@@ -356,6 +405,7 @@ export class Player {
 
   signOut(): void {
     this.cancelPreparation();
+    this.fm = undefined;
     const current = this.selected;
     if (current.song.source === 'netease') this.showPlaybackBlock();
     const remaining = this.entries.filter(entry => !entry.fromAccount);
@@ -378,6 +428,7 @@ export class Player {
     if (!this.entries[index]) return;
     this.cancelPreparation();
     const [removed] = this.entries.splice(index, 1);
+    if (!this.entries.length) this.fm = undefined;
     if (index === this.index) {
       this.restoredAt = 0;
       if (this.entries.length) {
@@ -393,6 +444,7 @@ export class Player {
     }
     this.syncControls();
     this.queueChanged();
+    if (this.desiredPlaying) this.warmFM();
   }
 
   private reset(): void {
@@ -483,6 +535,7 @@ export class Player {
 
   private load(song: Song, index: number, autoplay = true): void {
     const generation = ++this.generation;
+    if (this.fm) this.fm.advance = undefined;
     if (this.playbackBlock && (this.playbackBlock.song.id !== song.id || this.playbackBlock.song.source !== song.source)) {
       this.showPlaybackBlock();
     }
@@ -494,6 +547,7 @@ export class Player {
     this.prepareStream();
     // Dispatch the audio request before rendering, queue persistence and lyric IPC.
     void this.requestStream(song);
+    if (autoplay) this.warmFM();
     this.lyricsPanel.showStatus('lyrics.loading');
     this.renderTrack(song, false);
 
@@ -734,6 +788,7 @@ export class Player {
   }
 
   toggle(): void {
+    if (this.fm) this.fm.advance = undefined;
     if (this.pending) {
       this.desiredPlaying = !this.desiredPlaying;
       this.syncControls();
@@ -759,8 +814,58 @@ export class Player {
     void this.play();
   }
 
-  private next(): void {
-    if (this.mode === 'shuffle' && this.entries.length > 1) {
+  private warmFM(): void {
+    if (this.fm && !this.fm.exhausted && this.entries.length - this.index <= 3) {
+      void this.refillFM(this.fm);
+    }
+  }
+
+  // Only one batch may be in flight. An old session must never append to a
+  // replacement queue, even when the new selection has the very same song ID.
+  private refillFM(session: FMSession): Promise<void> {
+    if (session.loading) return session.loading;
+    session.loading = this.fetchFM(session).finally(() => { session.loading = undefined; });
+    return session.loading;
+  }
+
+  private async fetchFM(session: FMSession): Promise<void> {
+    if (!this.api.homeFM) return;
+    let batch: Song[];
+    try { batch = await this.api.homeFM(); }
+    catch { session.exhausted = true; return; }
+    if (this.fm !== session) return;
+    const fresh = fmSongs(batch, this.entries);
+    session.exhausted = !fresh.length;
+    if (!fresh.length) return;
+    const drop = Math.max(0, this.index - fmHistory);
+    this.entries.splice(0, drop);
+    this.index -= drop;
+    for (const song of fresh) {
+      if (this.entries.length >= libraryLimits.tracks) break;
+      this.entries.push({ song, addedAt: 0, fromAccount: true });
+    }
+    this.queueChanged();
+    this.syncControls();
+  }
+
+  private async advanceFM(session: FMSession): Promise<void> {
+    if (session.advance) return;
+    const intent = session.advance = Symbol();
+    this.syncControls();
+    await this.refillFM(session);
+    if (session !== this.fm || session.advance !== intent) return;
+    session.advance = undefined;
+    if (this.entries[this.index + 1]) this.next();
+    else {
+      this.syncControls();
+      this.notify(t('player.fmUnavailable'));
+    }
+  }
+
+  next(): void {
+    if (this.fm && !this.entries[this.index + 1]) {
+      void this.advanceFM(this.fm);
+    } else if (this.effectiveMode === 'shuffle' && this.entries.length > 1) {
       const next = Math.floor(Math.random() * (this.entries.length - 1));
       this.select(next >= this.index ? next + 1 : next);
     } else {
@@ -800,6 +905,10 @@ export class Player {
   }
 
   private seek(time: number): void {
+    if (this.fm?.advance) {
+      this.fm.advance = undefined;
+      this.syncControls();
+    }
     const duration = this.audio.duration;
     if (!this.audio.getAttribute('src') && this.restoredAt && Number.isFinite(time)) {
       this.restoredAt = Math.max(0, time);
@@ -842,12 +951,14 @@ export class Player {
     localizeAttribute(this.playButton, 'title', label);
     localizeAttribute(this.playButton, 'aria-label', label);
     this.previousButton.disabled = this.index < 0;
-    this.nextButton.disabled = this.index >= this.entries.length - 1 &&
+    this.nextButton.setAttribute('aria-busy', String(!!this.fm?.advance));
+    this.nextButton.disabled = !this.fm && this.index >= this.entries.length - 1 &&
       (this.mode !== 'shuffle' || this.entries.length < 2);
     const mode = get<HTMLButtonElement>('play-mode');
-    const modes = { linear: 'player.sequential', shuffle: 'ui.shuffle', repeat: 'player.repeatOne' } as const;
-    mode.dataset.mode = this.mode;
-    localizeAttribute(mode, 'title', modes[this.mode]);
-    localizeAttribute(mode, 'aria-label', modes[this.mode]);
+    const modes = { linear: 'player.sequential', shuffle: 'ui.shuffle', repeat: 'player.repeatOne', fm: 'player.personalFM' } as const;
+    const current = this.fm ? 'fm' : this.mode;
+    mode.dataset.mode = current;
+    localizeAttribute(mode, 'title', modes[current]);
+    localizeAttribute(mode, 'aria-label', modes[current]);
   }
 }

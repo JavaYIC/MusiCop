@@ -124,12 +124,17 @@ const library = new Library(state.library, value => {
 const likedEntries = shallowRef(library.value.liked);
 const likedKeys = computed(() => new Set(likedEntries.value.map(({ song }) => songKey(song))));
 const playhead = shallowRef<{ key?: string; index: number }>({ index: -1 });
+const fmTracks = shallowRef<readonly Song[]>();
 const localPlaylists = shallowRef(library.value.lists);
 const pinnedPlaylists = shallowRef(library.value.pinned);
 const activeLocalPlaylist = shallowRef<string>();
 const activePinnedPlaylist = shallowRef<string>();
 let playbackChanged = false;
 const player = new Player(api, notify, () => {
+  fmTracks.value = player.fmTracks;
+  if (playhead.value.index !== player.currentIndex) {
+    playhead.value = { key: songKey(player.current), index: player.currentIndex };
+  }
   savePlayback();
   renderQueue();
 }, trackChanged, publishTimeline, library.value.playbackMode, mode => library.rememberMode(mode));
@@ -213,10 +218,21 @@ if (api.homeNewSongs) {
     key: homeSession.value,
     api, connected: login.connected, active: homeActive.value && homeSession.value > 0,
     samples: samples.value, language: language.value, currentKey: playhead.value.key,
+    fmTracks: fmTracks.value,
     playing: homePlaying.value, likedKeys: likedKeys.value, opening: openingPlaylist.value,
     onLogin: () => login.open(),
     onOpen: playlist => navigate({ view: 'remote', playlist, fromHome: true }),
     onStart: startHomePlaylist,
+    onPlayFM: (songs, index) => {
+      if (!login.connected) return;
+      cancelHomeRequest();
+      player.playFM(songs, index);
+    },
+    onNextFM: () => {
+      if (!fmTracks.value) return;
+      cancelHomeRequest();
+      player.next();
+    },
     onPlay: (songs, index, personal) => {
       cancelHomeRequest();
       player.playFrom(songs, index, personal);
@@ -497,6 +513,7 @@ function trackChanged(keepHistory = false): void {
   nowPage.onTrack(song);
   root.dataset.hasTrack = 'true';
   playhead.value = { key: songKey(song), index: player.currentIndex };
+  fmTracks.value = player.fmTracks;
   updateFavorite();
   updateLocator();
   publishTimeline();

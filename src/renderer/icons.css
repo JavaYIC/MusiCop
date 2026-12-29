@@ -28,6 +28,7 @@
 #play-mode { --glyph: url('@tabler/icons/outline/repeat.svg?inline'); }
 #play-mode[data-mode="shuffle"], #playlist-shuffle { --glyph: url('@tabler/icons/outline/arrows-shuffle.svg?inline'); }
 #play-mode[data-mode="repeat"] { --glyph: url('@tabler/icons/outline/repeat-once.svg?inline'); }
+#play-mode[data-mode="fm"] { --glyph: url('@tabler/icons/outline/broadcast.svg?inline'); color: var(--accent); }
 #previous-track { --glyph: url('@tabler/icons/filled/player-skip-back.svg?inline'); }
 #next-track { --glyph: url('@tabler/icons/filled/player-skip-forward.svg?inline'); }
 #play-toggle, #play-samples, #play-playlist { --glyph: url('@tabler/icons/filled/player-play.svg?inline'); }

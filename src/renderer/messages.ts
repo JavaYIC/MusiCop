@@ -282,6 +282,8 @@ export const messages = {
   'player.saving': ['保存中…', 'Saving…'],
   'player.playFailed': ['无法播放这首歌。可以重试，或选择另一首歌。', 'Could not play this track. Try again or choose another track.'],
   'player.sequential': ['顺序播放', 'Play in order'],
+  'player.personalFM': ['私人 FM · 点击退出', 'Personal FM · Click to exit'],
+  'player.fmUnavailable': ['暂时没有新的私人 FM 推荐，可点下一首重试。', 'No new Personal FM songs. Press Next to retry.'],
   'player.refreshStream': ['重新解析', 'Refresh audio source'],
   'player.repeatOne': ['单曲循环', 'Repeat one'],
 

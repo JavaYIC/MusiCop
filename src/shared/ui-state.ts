@@ -178,6 +178,10 @@ function playbackSelection(value: unknown): PlaybackSelection | undefined {
     queue.push(item);
   }
   if (index < 0) return result;
+  if (data.personalFM === true && queue.length === end - start &&
+      queue.every(item => item.fromAccount && item.song.source === 'netease')) {
+    result.personalFM = true;
+  }
   return { ...result, queue, index };
 }
 
