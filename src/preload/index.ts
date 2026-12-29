@@ -54,6 +54,13 @@ const music: RendererMusicApi = {
   setPluginEnabled: (id, enabled) => call('setPluginEnabled', id, enabled),
   paletteBridge: command => call('paletteBridge', command),
   paletteHud: command => call('paletteHud', command),
+  wallpaper: process.platform === 'win32' ? command => call('wallpaper', command) : undefined,
+  wallpaperFrame: process.platform === 'win32' ? frame => call('wallpaperFrame', frame) : undefined,
+  onWallpaperStatus: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, state: import('../shared/wallpaper.js').WallpaperView) => listener(state);
+    ipcRenderer.on('music:wallpaper-status', receive);
+    return () => ipcRenderer.removeListener('music:wallpaper-status', receive);
+  },
   onPaletteHudStatus: listener => {
     const receive = (_event: Electron.IpcRendererEvent, state: import('../shared/palette.js').PaletteHudStatus) => listener(state);
     ipcRenderer.on('music:palette-hud-status', receive);

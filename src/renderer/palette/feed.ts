@@ -25,8 +25,9 @@ export class PaletteFeed {
     });
   }
 
-  prepare(url?: string): void {
-    if (url && !this.closed && url !== this.current?.url && !this.cached.has(url)) void this.fetch(url, true);
+  async prepare(url?: string): Promise<PaletteColor[] | undefined> {
+    if (!url || this.closed || url === this.current?.url) return;
+    return this.cached.get(url) ?? this.fetch(url, true);
   }
 
   private fetch(url: string, upcoming: boolean): Promise<PaletteColor[]> {

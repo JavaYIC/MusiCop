@@ -1,6 +1,6 @@
 import { probeMedia } from './media-probe.js';
 import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron';
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
@@ -28,6 +28,8 @@ import { launchFromDesktop, redirectedProfile } from './profile-launch.js';
 import { AudioSourceError, RemoteAudio } from './remote-audio.js';
 import { UiStore } from './ui-store.js';
 import { PaletteService } from './palette-service.js';
+import { WallpaperService } from './wallpaper-service.js';
+import { nativeWallpapers } from './wallpaper-native.js';
 import { paletteColors } from '../shared/palette.js';
 import { createUpdates } from './updates.js';
 
@@ -180,12 +182,21 @@ function connectWindow(
   const generation = new LyricGeneration(userData);
   app.on('will-quit', () => generation.dispose());
   let draining = false;
+  let wallpaper: WallpaperService | undefined;
+  let closingWallpapers: Promise<void> | undefined;
+  // Explicit app.quit() skips window-all-closed. Wait only once the player has
+  // actually closed, so a cancelled prompt never tears down the desktop session.
+  app.on('will-quit', event => {
+    if (!closingWallpapers) return;
+    event.preventDefault();
+    void closingWallpapers.then(() => app.quit());
+  });
   app.on('before-quit', event => {
-    if (!ui.saving && !generation.busy) return;
+    if (!ui.saving && !generation.busy && !closingWallpapers) return;
     event.preventDefault();
     if (!draining) {
       draining = true;
-      void Promise.all([ui.flush(), generation.cancelAndWait()]).then(() => { draining = false; app.quit(); });
+      void Promise.all([ui.flush(), generation.cancelAndWait(), closingWallpapers]).then(() => { draining = false; app.quit(); });
     }
   });
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
@@ -221,8 +232,20 @@ function connectWindow(
       return;
     }
     window = player.createWindow();
+    const changed = () => wallpaper?.displaysChanged();
+    if (process.platform === 'win32') {
+      wallpaper = new WallpaperService(userData, nativeWallpapers, state => {
+        if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+            window.webContents.getURL() === playerUrl) window.webContents.send('music:wallpaper-status', state);
+      });
+      screen.on('display-added', changed);
+      screen.on('display-removed', changed);
+      screen.on('display-metrics-changed', changed);
+      window.webContents.on('did-start-loading', () => wallpaper?.resetPlayback());
+    }
     if (ui.read().paletteBridge) palette.start();
     window.webContents.on('render-process-gone', () => {
+      wallpaper?.resetPlayback();
       palette.publish([], false);
       desktop?.paletteHud.publish([]);
     });
@@ -233,6 +256,13 @@ function connectWindow(
     if (ui.read().paletteHud) desktop.paletteHud.enable();
     desktop.setLanguage(language());
     window.once('closed', () => {
+      if (wallpaper) {
+        screen.off('display-added', changed);
+        screen.off('display-removed', changed);
+        screen.off('display-metrics-changed', changed);
+        closingWallpapers = wallpaper.close().catch(() => {}).finally(() => { closingWallpapers = undefined; });
+        wallpaper = undefined;
+      }
       palette.stop();
       planner.resetSession();
       sandbox.dispose();
@@ -462,6 +492,23 @@ function connectWindow(
     }
     return hud.status;
   });
+  let choosingWallpaper = false;
+  handle('wallpaper', async command => {
+    if (!window || !wallpaper) throw new Error('Wallpaper unavailable');
+    if (command?.action !== 'choose') return wallpaper.command(command);
+    const service = wallpaper;
+    if (choosingWallpaper) return service.command({ action: 'status' });
+    choosingWallpaper = true;
+    try {
+      const selection = await dialog.showOpenDialog(window, {
+        title: language() === 'en' ? 'Choose a wallpaper folder' : '选择壁纸目录',
+        defaultPath: app.getPath('pictures'), properties: ['openDirectory', 'noResolveAliases'],
+      });
+      if (selection.canceled || !selection.filePaths[0] || service !== wallpaper) return service.view();
+      return service.command(command, selection.filePaths[0]);
+    } finally { choosingWallpaper = false; }
+  });
+  handle('wallpaperFrame', async frame => { wallpaper?.frame(frame); });
   handle('publishPalette', async (colors, changed) => {
     if (typeof changed !== 'boolean') return;
     const validated = paletteColors(colors);

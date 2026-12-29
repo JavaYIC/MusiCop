@@ -171,10 +171,15 @@ function checkpointPlayback(): void {
 }
 
 const audio = get<HTMLAudioElement>('audio');
+let playbackStarted = false;
 function preparePalette(): void {
-  palette?.prepare(player.isPlaying && !awaitingAccountCover ? player.followingSong : undefined);
+  const playing = playbackStarted && player.isPlaying && !awaitingAccountCover;
+  palette?.prepare(playing ? player.followingSong : undefined, playing);
 }
-for (const event of ['playing', 'pause', 'ended']) audio.addEventListener(event, preparePalette);
+for (const event of ['playing', 'pause', 'ended', 'emptied', 'error']) audio.addEventListener(event, () => {
+  playbackStarted = event === 'playing';
+  preparePalette();
+});
 for (const event of ['pause', 'seeked', 'ended']) audio.addEventListener(event, checkpointPlayback);
 document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
 window.addEventListener('pagehide', checkpointPlayback);
@@ -185,6 +190,7 @@ const nowPage = new NowPage(appearances, player, api, notify);
 const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
 if (palette) mountView('palette-plugin', () => h(PalettePlugin, {
   view: palette.view, language: language.value, onCommand: palette.command, onHud: palette.hudCommand, onNotice: notify,
+  onWallpaper: palette.wallpaperCommand,
 }));
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,

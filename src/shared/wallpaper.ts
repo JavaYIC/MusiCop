@@ -7,13 +7,14 @@ export interface WallpaperSettings {
   target: WallpaperTarget;
   match: WallpaperMatch;
   restore: boolean;
+  restoreExit: boolean;
   folder?: string;
   monitors: Record<string, { selected: boolean; folder?: string }>;
 }
 
 export type WallpaperCommand =
   | { action: 'status' | 'refresh' | 'shuffle' }
-  | { action: 'enable' | 'restore'; value: boolean }
+  | { action: 'enable' | 'restore' | 'restoreExit'; value: boolean }
   | { action: 'target'; value: WallpaperTarget }
   | { action: 'match'; value: WallpaperMatch }
   | { action: 'choose' | 'clear'; id?: string }
@@ -44,6 +45,7 @@ export interface WallpaperView {
   target: WallpaperTarget;
   match: WallpaperMatch;
   restore: boolean;
+  restoreExit: boolean;
   folder?: string;
   blocked: '' | 'dynamic' | 'span' | 'unavailable' | 'storage' | 'indexFailed';
   phase: 'off' | 'indexing' | 'paused' | 'noCover' | 'waiting' | 'applied';
@@ -52,4 +54,5 @@ export interface WallpaperView {
   done: number;
   skipped: number;
   prepared: boolean;
+  canShuffle: boolean;
 }

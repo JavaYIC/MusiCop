@@ -25,6 +25,9 @@ $null = New-Item -ItemType Directory -Path $sandbox
 $null = New-Item -ItemType Directory -Path "$player\resources", "$profile\plugins"
 [IO.File]::WriteAllText($asar, 'build-1')
 [IO.File]::WriteAllText("$profile\ui-state.json", '{}')
+[IO.File]::WriteAllText("$profile\cover-wallpaper.json", '{"enabled":false}')
+[IO.File]::WriteAllText("$profile\cover-wallpaper-restore.json", '{}')
+[IO.File]::WriteAllText("$profile\cover-wallpaper-cache.json", '{}')
 [IO.File]::WriteAllText("$profile\plugins\catalog-test.json", '{}')
 [IO.File]::WriteAllText("$profile\excluded.bin", 'test')
 [IO.File]::WriteAllText("$sandbox\WindowsDesktop.cs", $source, [Text.Encoding]::UTF8)
@@ -68,7 +71,7 @@ function Assert-DesktopRejection([string] $action, [string] $name, [string] $rea
   }
   throw "Expected $action to stop."
 }
-Assert-DesktopResult (& $run -Action Inspect) 'running=False files=2'
+Assert-DesktopResult (& $run -Action Inspect) 'running=False files=4'
 $exeHash = (Get-FileHash -LiteralPath "$player\MusiCop.exe").Hash
 # The last update starts from the same binaries as round 3. Its new
 # snapshot should replace that pair without displacing round 2.
@@ -79,7 +82,8 @@ foreach ($round in 1..5) {
   $backup = Join-Path $history $name
   $state = '{"revision":' + $round + '}'
   [IO.File]::WriteAllText("$profile\ui-state.json", $state)
-  Assert-DesktopResult (& $run -Action Backup -BackupName $name) 'matched=2'
+  Assert-DesktopResult (& $run -Action Backup -BackupName $name) 'matched=4'
+  if (Test-Path -LiteralPath "$backup\profile\cover-wallpaper-cache.json") { throw 'Rebuildable index copied.' }
   if (Test-Path -LiteralPath "$backup\profile\excluded.bin") { throw 'Unexpected backup entry.' }
   if (!(Get-Acl -LiteralPath $backup).AreAccessRulesProtected) { throw 'Backup inherited its ACL.' }
   if ((Get-FileHash -LiteralPath "$backup\original-MusiCop.exe").Hash -ne $exeHash -or
@@ -103,7 +107,7 @@ foreach ($round in 1..5) {
       throw 'Retired an original program before the new installation was confirmed.'
     }
   }
-  Assert-DesktopResult (& $run -Action Verify -BackupName $name) 'matched=2'
+  Assert-DesktopResult (& $run -Action Verify -BackupName $name) 'matched=4'
   Assert-DesktopResult (& $run -Action Complete -BackupName $name) ('retained=' + [Math]::Min(3, $round))
 }
 foreach ($round in 1..5) {
@@ -111,6 +115,8 @@ foreach ($round in 1..5) {
   $revision = if ($round -eq 5) { 3 } else { $round }
   if (!(Test-Path -LiteralPath "$backup\rollback-v1.txt" -PathType Leaf) -or
       [IO.File]::ReadAllText("$backup\profile\ui-state.json") -ne ('{"revision":' + $round + '}') -or
+      [IO.File]::ReadAllText("$backup\profile\cover-wallpaper.json") -ne '{"enabled":false}' -or
+      [IO.File]::ReadAllText("$backup\profile\cover-wallpaper-restore.json") -ne '{}' -or
       [IO.File]::ReadAllText("$backup\profile\plugins\catalog-test.json") -ne '{}') {
     throw "Missing manifest or changed profile in test-$round."
   }
@@ -141,12 +147,14 @@ if ((Resolve-Path -LiteralPath $sandbox).ProviderPath -ne $sandbox -or
 foreach ($file in @(
     "$sandbox\Player.cs", "$sandbox\WindowsDesktop.cs", "$sandbox\windows-desktop.ps1",
     "$player\MusiCop.exe", "$player\status.txt", $asar, "$profile\excluded.bin",
+    "$profile\cover-wallpaper.json", "$profile\cover-wallpaper-restore.json", "$profile\cover-wallpaper-cache.json",
     "$profile\ui-state.json", "$profile\plugins\catalog-test.json")) {
   Remove-Item -LiteralPath $file
 }
 foreach ($round in 1..5) {
   $backup = Join-Path $history "test-$round"
   Remove-Item -LiteralPath "$backup\rollback-v1.txt", "$backup\profile\ui-state.json", "$backup\profile\plugins\catalog-test.json"
+  Remove-Item -LiteralPath "$backup\profile\cover-wallpaper.json", "$backup\profile\cover-wallpaper-restore.json"
   if ($round -notin 1, 3) {
     Remove-Item -LiteralPath "$backup\original-MusiCop.exe", "$backup\original-app.asar"
   }

@@ -200,6 +200,7 @@ internal static class WindowsDesktop
         DirectoryCheck(root);
         var files = new List<string>();
         foreach (var key in new[] { "ui-state.json", "ui-state.json.bak", "desktop-windows.json",
+            "cover-wallpaper.json", "cover-wallpaper-restore.json",
             "kuwo-mappings.json", "sofa.json", "local-playback.json", "music-folders.json", ".liusheng-profile-imported" })
             if (File.Exists(Path.Combine(root, key))) files.Add(key);
         foreach (var pattern in new Dictionary<string, string> {
