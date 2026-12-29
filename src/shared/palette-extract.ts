@@ -1,4 +1,4 @@
-import type { PaletteColor } from '../../shared/palette.js';
+import type { PaletteColor } from './palette.js';
 
 interface Lab {
   l: number;
@@ -28,6 +28,10 @@ function point(red: number, green: number, blue: number, mass: number): Swatch {
     b: .0259040371 * x + .7827717662 * y - .808675766 * z,
     mass,
   };
+}
+
+export function colorPoint(hex: string): Lab {
+  return point(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5), 16), 1);
 }
 
 function channel(value: number): string {

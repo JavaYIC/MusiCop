@@ -9,6 +9,7 @@
     "src/main/ui-store.ts",
     "src/main/palette-service.ts",
     "src/main/palette-layout.ts",
+    "src/main/wallpaper-*.ts",
     "src/main/mapping-store.ts",
     "src/main/netease.ts",
     "src/main/update-session.ts",
@@ -29,7 +30,6 @@
     "src/renderer/save-queue.ts",
     "src/renderer/playlist-cache.ts",
     "src/renderer/library.ts",
-    "src/renderer/palette/extract.ts",
     "src/renderer/palette/feed.ts",
     "src/renderer/study/engine/**/*.ts",
     "src/renderer/study/language.ts"

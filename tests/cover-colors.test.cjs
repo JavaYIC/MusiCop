@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extractCoverColors } = require('../.test-build/renderer/palette/extract.js');
+const { extractCoverColors } = require('../.test-build/shared/palette-extract.js');
 const { paletteJson, sampleSide } = require('../.test-build/shared/palette.js');
 
 function sample(...bands) {

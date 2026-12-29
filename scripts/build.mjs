@@ -15,6 +15,17 @@ const mobile = process.argv.includes('--ios');
 if (!mobile) {
   rmSync(dist, { recursive: true, force: true });
   execFileSync(process.execPath, [tsc, '-p', 'tsconfig.main.json'], { cwd: project, stdio: 'inherit' });
+  if (process.platform === 'win32') {
+    const framework = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+    execFileSync(path.join(framework, 'csc.exe'), [
+      '/nologo', '/noconfig', '/target:winexe', '/optimize+', '/platform:x64',
+      '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Xaml.dll',
+      '/reference:' + path.join(framework, 'WPF', 'PresentationCore.dll'),
+      '/reference:' + path.join(framework, 'WPF', 'WindowsBase.dll'),
+      '/out:' + path.join(dist, 'main', 'wallpaper-host.exe'),
+      path.join(project, 'scripts', 'WallpaperHost.cs'),
+    ], { cwd: project, windowsHide: true, stdio: 'inherit' });
+  }
 }
 await build({
   configFile: path.join(project, 'vite.config.mjs'),
