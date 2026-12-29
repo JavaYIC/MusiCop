@@ -20,7 +20,7 @@ function key(value?: string): string {
   return (value ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 }
 
-function sameFile(a: Stats, b: Stats): boolean {
+export function sameFile(a: Stats, b: Stats): boolean {
   return b.isFile() && b.nlink === 1 && a.dev === b.dev && a.ino === b.ino &&
     a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
@@ -107,37 +107,41 @@ export class LocalRecordings {
     const configured = this.directory();
     if (!grant || request.method !== 'GET' || request.url !== prefix + id || grant.expires <= Date.now() ||
         !configured || localFolder(configured) !== grant.root) return new Response(null, { status: 404 });
-    const { file, info, root } = grant;
-    const range = request.headers.get('range');
-    const bounds = rangeOf(range, info.size);
-    if (!bounds) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + info.size } });
-    const { start, end } = bounds;
-    const signal = AbortSignal.any([request.signal, this.scope.signal]);
-    let handle: FileHandle | undefined;
-    try {
-      if (!sameFile(info, await lstat(file)) || path.dirname(await realpath(file)) !== root) {
-        return new Response(null, { status: 404 });
-      }
-      handle = await open(file, 'r');
-      if (signal.aborted || !sameFile(info, await handle.stat())) return new Response(null, { status: 404 });
-      const headers = new Headers({
-        'Content-Type': audioTypes[path.extname(file).toLowerCase()],
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(end - start + 1),
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-      });
-      if (range) headers.set('Content-Range', 'bytes ' + start + '-' + end + '/' + info.size);
-      const stream = handle.createReadStream({ start, end, signal });
-      const body = Readable.toWeb(stream) as unknown as ConstructorParameters<typeof Response>[0];
-      const response = new Response(body, { headers, status: range ? 206 : 200 });
-      handle = undefined; // The stream owns the descriptor, including cancellation.
-      return response;
-    } catch {
+    return recordingResponse(request, grant, this.scope.signal);
+  }
+}
+
+export async function recordingResponse(request: Request, { file, info, root }: Pick<Grant, 'file' | 'info' | 'root'>,
+  scope: AbortSignal): Promise<Response> {
+  const range = request.headers.get('range');
+  const bounds = rangeOf(range, info.size);
+  if (!bounds) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + info.size } });
+  const { start, end } = bounds;
+  const signal = AbortSignal.any([request.signal, scope]);
+  let handle: FileHandle | undefined;
+  try {
+    if (!sameFile(info, await lstat(file)) || path.dirname(await realpath(file)) !== root) {
       return new Response(null, { status: 404 });
-    } finally {
-      await handle?.close().catch(() => {});
     }
+    handle = await open(file, 'r');
+    if (signal.aborted || !sameFile(info, await handle.stat())) return new Response(null, { status: 404 });
+    const headers = new Headers({
+      'Content-Type': audioTypes[path.extname(file).toLowerCase()],
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    });
+    if (range) headers.set('Content-Range', 'bytes ' + start + '-' + end + '/' + info.size);
+    const stream = handle.createReadStream({ start, end, signal });
+    const body = Readable.toWeb(stream) as unknown as ConstructorParameters<typeof Response>[0];
+    const response = new Response(body, { headers, status: range ? 206 : 200 });
+    handle = undefined; // The stream owns the descriptor, including cancellation.
+    return response;
+  } catch {
+    return new Response(null, { status: 404 });
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }

@@ -1,6 +1,6 @@
 import type { GenerationApi } from './lyric-generation.js';
 
-export type SongSource = 'netease' | 'demo' | 'plugin';
+export type SongSource = 'netease' | 'demo' | 'plugin' | 'local';
 export type PlaylistSource = 'netease' | 'demo';
 export const playlistPreviewSize = 5;
 
@@ -255,6 +255,7 @@ interface DesktopPlugins {
 }
 
 interface DesktopDiscovery {
+  localMusic(action: import('./local-music.js').FolderAction): Promise<import('./local-music.js').LocalCatalog>;
   searchHint(): Promise<SearchHint | undefined>;
   homeDaily(): Promise<Song[]>;
   homePlaylists(): Promise<Playlist[]>;

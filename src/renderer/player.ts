@@ -42,6 +42,7 @@ interface PlaybackBlock {
 }
 
 const sourceNames: Record<SongSource, MessageKey> = {
+  local: 'localMusic.title',
   netease: 'player.netease',
   demo: 'player.localSample',
   plugin: 'player.pluginSource',

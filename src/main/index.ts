@@ -243,6 +243,29 @@ function connectWindow(
   handle('searchHint', () => netease.searchHint());
   handle('charts', () => netease.charts());
   handle('discover', query => netease.discover(query));
+  let choosingMusic = false;
+  handle('localMusic', async action => {
+    const library = player.library;
+    switch (action?.type) {
+      case 'list': return library.catalog();
+      case 'refresh': return library.catalog(true);
+      case 'remove': return library.update({ remove: validateId(action.id) });
+      case 'choose': {
+        if (!window || choosingMusic) return library.catalog();
+        choosingMusic = true;
+        const owner = window;
+        try {
+          const selection = await dialog.showOpenDialog(owner, {
+            title: language() === 'en' ? 'Add music folders including subfolders' : '添加音乐目录（含子文件夹）',
+            properties: ['openDirectory', 'multiSelections'],
+          });
+          if (selection.canceled || owner.isDestroyed() || !selection.filePaths.length) return library.catalog();
+          return await library.update({ add: selection.filePaths });
+        } finally { choosingMusic = false; }
+      }
+      default: throw new UserError('输入内容无效。');
+    }
+  });
   handle('homeDaily', () => netease.homeDaily());
   handle('homePlaylists', () => netease.homePlaylists());
   handle('homeNewSongs', () => netease.homeNewSongs());
@@ -278,6 +301,7 @@ function connectWindow(
     let lyrics: Lyrics;
     switch (source) {
       case 'netease': lyrics = await netease.lyrics(key); break;
+      case 'local': return player.library.lyrics(key);
       case 'demo': lyrics = demoLyrics(key); break;
       case 'plugin': {
         const track = await catalog.find(key);
@@ -306,6 +330,12 @@ function connectWindow(
     if (source !== 'netease') planner.cancel();
     switch (source) {
       case 'netease': return planner.play(key, failedSources, needDuration);
+      case 'local': {
+        const url = await player.library.stream(key).catch(() => undefined);
+        if (!url) throw new UserError(language() === 'en'
+          ? 'Recording unavailable. Rescan Local music.' : '本地文件已更改或不可用，请在「本地音乐」中重新扫描。');
+        return { ok: true, url };
+      }
       case 'demo': return { ok: true, url: 'app://player/' + demoAudioPath(key) };
       case 'plugin': {
         const track = await catalog.find(key);

@@ -34,6 +34,7 @@ const sidebarLabels: Readonly<Record<string, MessageKey>> = {
   charts: 'charts.title',
   square: 'square.title',
   artists: 'artists.title',
+  files: 'localMusic.title',
   recent: 'ui.recent', plugins: 'ui.plugins', collection: 'ui.favorites', playlists: 'ui.browsePlaylists',
   saved: 'ui.savedPlaylists', local: 'app.localLists',
 };
@@ -566,7 +567,7 @@ export class AppearanceController {
     const section = element('section', 'appearance-section');
     for (const item of document.querySelectorAll<HTMLElement>('[data-nav-key]')) {
       const key = item.dataset.navKey;
-      if (!key || !Object.hasOwn(sidebarLabels, key) || (this.mobile && key === 'plugins')) continue;
+      if (!key || !Object.hasOwn(sidebarLabels, key) || (this.mobile && (key === 'plugins' || key === 'files'))) continue;
       section.append(this.switchControl(sidebarLabels[key], () => !this.appearance.hiddenNav.includes(key), (checked) => {
         const hidden = this.appearance.hiddenNav.filter((entry) => entry !== key);
         this.update({ hiddenNav: checked ? hidden : [...hidden, key] });

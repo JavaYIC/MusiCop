@@ -8,6 +8,7 @@ import CoastHome from './components/CoastHome.vue';
 import ChartBrowser from './components/ChartBrowser.vue';
 import PlaylistSquare from './discovery/PlaylistSquare.vue';
 import ArtistBrowser from './discovery/ArtistBrowser.vue';
+import LocalBrowser from './discovery/LocalBrowser.vue';
 import type { ArtistDetail } from '../shared/discovery.js';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
@@ -40,7 +41,7 @@ declare global {
   }
 }
 
-const primaryViews = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'plugins'] as const;
+const primaryViews = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'files', 'plugins'] as const;
 type Route =
   | { view: 'home' | typeof primaryViews[number] }
   | { view: 'search'; query: string }
@@ -286,6 +287,13 @@ mountView('artists-view', () => h(ArtistBrowser, {
     else navigate({ view: 'artists' });
   },
 }));
+
+if (api.localMusic) {
+  const load = api.localMusic;
+  mountView('files-view', () => h(LocalBrowser, {
+    load, active: discoveryView.value === 'files', language: language.value, controls: catalogControls,
+  }));
+} else get('nav-files').hidden = true;
 
 function cancelPlaylistRequest(): void {
   playlistRequest++;
@@ -654,7 +662,9 @@ function renderRoute(): void {
   cancelPlaylistRequest();
   const scroller = get('charts-view').parentElement!;
   const previous = displayedRoute.view;
-  if (previous === 'charts' || previous === 'square' || previous === 'artists') catalogScroll.set(previous, scroller.scrollTop);
+  if (previous === 'charts' || previous === 'square' || previous === 'artists' || previous === 'files') {
+    catalogScroll.set(previous, scroller.scrollTop);
+  }
   if (previous === 'artist' || previous === 'album') detailScroll.set(displayedRoute, scroller.scrollTop);
   displayedRoute = route;
   toggleNow(false);

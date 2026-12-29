@@ -238,3 +238,42 @@
   .catalog-hero .discover-meta { gap: 6px; font-size: 12px; }
   .catalog-actions .chart-filter { width: 100%; }
 }
+
+#files-view .discover-top .discover-meta { margin: 0; flex-wrap: wrap; }
+.library-tools { display: flex; margin-left: auto; gap: 10px; align-items: center; }
+.library-tools .folder-toggle { border-radius: 999px; }
+.folder-manager {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 8px 18px 17px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+}
+.folder-manager p { padding: 10px 0; }
+.folder-entry, .folder-hint {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+.folder-entry {
+  justify-content: space-between;
+  min-height: 49px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.folder-entry > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.folder-entry strong { font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.folder-hint { margin-top: 12px; }
+.folder-hint .primary-button { border-radius: 999px; }
+.folder-filter { margin-bottom: 13px; }
+.folder-filter button { max-width: 100%; text-overflow: ellipsis; overflow: hidden; }
+#files-view .catalog-tabs { flex-wrap: wrap; row-gap: 7px; }
+#files-view .catalog-tabs .chart-filter { margin-block: 4px; }
+.file-heading { line-height: 1.4; margin: 0 0 14px; overflow-wrap: anywhere; }
+.file-groups .coast-art.round { border-radius: 50%; }
+@container library (max-width: 630px) {
+  .library-tools { width: 100%; margin-left: 0; }
+  #files-view .catalog-tabs .chart-filter { order: -1; width: 100%; }
+}

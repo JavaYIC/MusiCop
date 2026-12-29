@@ -15,6 +15,7 @@ export function setImage(image: HTMLImageElement, url?: string): void {
 }
 
 export function coverFor(song?: Song): string | undefined {
+  if (song?.source === 'local' && /^[a-f0-9]{64}$/.test(song.id)) return 'app://player/library-art/' + song.id;
   if (song?.source === 'demo' && /^(morning|shore|lantern)$/.test(song.id)) return './demo-' + song.id + '.webp';
   return song?.cover;
 }

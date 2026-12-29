@@ -27,6 +27,7 @@
 [data-platform="ios"] #now-mini,
 [data-platform="ios"] #desktop-lyrics-toggle,
 [data-platform="ios"] #nav-plugins,
+[data-platform="ios"] #nav-files,
 [data-platform="ios"] .volume-control { display: none; }
 
 [data-platform="ios"] input:not([type="range"]) { font-size: 16px; }

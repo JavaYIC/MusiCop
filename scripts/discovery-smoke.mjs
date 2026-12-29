@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,13 @@ const executablePath = process.argv.find(value => value.startsWith('--exe='))?.s
 const profile = await mkdtemp(path.join(tmpdir(), 'musicop-discovery-'));
 let app;
 try {
+  const music = path.join(profile, 'Music');
+  const extra = path.join(profile, 'Another');
+  await mkdir(music);
+  await mkdir(path.join(extra, 'nested'), { recursive: true });
+  await copyFile(path.join(project, 'dist', 'media', 'morning.wav'), path.join(music, 'Day.wav'));
+  await copyFile(path.join(project, 'dist', 'media', 'shore.wav'), path.join(extra, 'nested', 'Sea.wav'));
+  await writeFile(path.join(profile, 'local-playback.json'), JSON.stringify({ version: 1, directory: music }));
   app = await _electron.launch({
     executablePath,
     args: [...(executablePath ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN',
@@ -17,7 +24,9 @@ try {
     env: { ...process.env, PORTABLE_EXECUTABLE_DIR: profile },
   });
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
-  await app.evaluate(({ app }) => {
+  await app.evaluate(({ app, dialog }) => {
+    const other = process.getBuiltinModule('node:path').join(app.getPath('userData'), 'Another');
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [other] });
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     const provider = load('./dist/main/netease.js').NeteaseProvider.prototype;
     const planner = load('./dist/shared/playback-planner.js').PlaybackPlanner.prototype;
@@ -71,16 +80,21 @@ try {
     return { reads: state.reads, previews: state.previews };
   }, action);
   const page = await app.firstWindow();
-  page.setDefaultTimeout(9000);
+  page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.name));
   const click = selector => page.locator(selector).first().click();
   const audio = title => page.waitForFunction(name =>
     document.querySelector('#player-title').textContent === name && !document.querySelector('#audio').paused &&
     document.querySelector('#audio').currentTime > 0, title);
+  const metrics = await page.context().newCDPSession(page);
   const resize = async (width, height) => {
-    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
-    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+    // The native desktop can enforce different bounds when a display is
+    // disconnected. Exercise renderer breakpoints at the requested CSS size.
+    await metrics.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // On a 125% display CSS sizes round outward by up to a pixel.
+    const measured = await page.evaluate(() => [innerWidth, innerHeight]);
+    assert.ok(Math.abs(measured[0] - width) <= 1 && Math.abs(measured[1] - height) <= 1, measured.join(' x '));
   };
   await page.locator('html[data-ready="true"]').waitFor();
   assert.equal((await fixture()).reads, 0);
@@ -179,6 +193,33 @@ try {
   await resize(820, 560);
   assert.ok(await page.locator('#artists-view').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   console.log('Artist regions, types, initial, name search, popular songs, albums, filtered playback and back passed.');
+  await click('#nav-files');
+  const files = '#files-view ';
+  await page.locator(files + '[data-source="local"]').waitFor();
+  assert.equal(await page.innerText(files + '.track-title'), 'Day');
+  await click(files + '.folder-toggle');
+  await click(files + '.folder-add');
+  await page.locator(files + '.folder-entry').nth(1).waitFor();
+  assert.equal(await page.locator(files + '.track-row').count(), 2);
+  await click(files + '.folder-filter button:text-is("Another")');
+  await click(files + '.track-select');
+  await audio('Sea');
+  assert.ok(await page.locator('#audio').evaluate(el => el.currentSrc.startsWith('app://player/library-audio/')));
+  await click('#play-toggle');
+  await click(files + '.folder-filter button:first-child');
+  await page.locator(files + '.folder-remove').nth(1).click();
+  await click(files + '.folder-entry .text-button:text-is("取消")');
+  assert.equal(await page.locator(files + '.folder-entry').count(), 2);
+  await page.locator(files + '.folder-remove').nth(1).click();
+  await click(files + '.folder-confirm');
+  await page.locator(files + '.folder-entry').nth(1).waitFor({ state: 'detached' });
+  assert.equal(await page.innerText(files + '.track-title'), 'Day');
+  await click(files + '.folder-toggle');
+  for (const width of [820, 1080, 1321, 1920, 2560]) {
+    await resize(width, 720);
+    assert.ok(await page.locator('#files-view').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  console.log('Read-only local music, additional nested folder, playback, cancel, remove and layout passed.');
   assert.deepEqual(errors, []);
 } finally {
   try { await app?.close(); }

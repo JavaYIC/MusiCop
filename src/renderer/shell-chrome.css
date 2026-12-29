@@ -110,6 +110,7 @@
     #nav-square .nav-icon { --glyph: url('@tabler/icons/filled/cards.svg?inline'); }
     #nav-artists .nav-icon { --glyph: url('@tabler/icons/filled/user.svg?inline'); }
     #nav-recent .nav-icon { --glyph: url("./sidebar-icons/clock-fill.svg?inline"); }
+    #nav-files .nav-icon { --glyph: url('@tabler/icons/filled/folder.svg?inline'); }
     #nav-plugins .nav-icon { --glyph: url("./sidebar-icons/puzzle-piece-fill.svg?inline"); }
     #nav-collection .nav-icon { --glyph: url("./sidebar-icons/heart-straight-fill.svg?inline"); }
     #nav-playlists .nav-icon { --glyph: url("./sidebar-icons/squares-four-fill.svg?inline"); }

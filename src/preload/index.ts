@@ -31,6 +31,7 @@ const music: RendererMusicApi = {
   searchHint: () => call('searchHint'),
   charts: () => call('charts'),
   discover: query => call('discover', query),
+  localMusic: action => call('localMusic', action),
   homeDaily: () => call('homeDaily'),
   homePlaylists: () => call('homePlaylists'),
   homeNewSongs: () => call('homeNewSongs'),
