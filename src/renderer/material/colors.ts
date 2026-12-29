@@ -21,13 +21,17 @@ export function floatingBarColors({ primary, light }: MaterialPalette) {
   const accent = Hct.fromInt(argbFromHex(primary));
   const tint = (tone: number, chroma: number, shift = 0) =>
     Hct.from((accent.hue + shift + 360) % 360, chroma, tone);
-  const glow = tint(light ? 77 : 42, 51, 5);
-  const start = tint(light ? 81 : 38, 37);
-  const middle = tint(light ? 85 : 34, 24, -17);
-  const end = tint(light ? 82 : 35, 32, -48);
+  const start = tint(light ? 86 : 22, 25, -43);
+  const middle = tint(light ? 92 : 24, 14, 16);
+  const end = tint(light ? 84 : 30, 34, -82);
+  const playedStart = tint(light ? 76 : 38, 42, -47);
+  const playedMiddle = tint(light ? 80 : 41, 52, 4);
+  const playedEnd = tint(light ? 77 : 41, 38, 30);
+  // The playhead can move under any label or control.
+  const backgrounds = [start, middle, end, playedStart, playedMiddle, playedEnd];
   const ratio = (a: Hct, b: Hct) => Contrast.ratioOfTones(a.tone, b.tone);
   const readable = (color: Hct, minimum: number) =>
-    [glow, start, middle, end].every(stop => ratio(stop, color) >= minimum);
+    backgrounds.every(stop => ratio(stop, color) >= minimum);
   const fit = (tone: number, chroma: number, minimum: number) => {
     for (let t = tone; t >= 0 && t <= 100; t += light ? -1 : 1) {
       const color = tint(t, chroma);
@@ -36,15 +40,14 @@ export function floatingBarColors({ primary, light }: MaterialPalette) {
     return tint(light ? 0 : 100, 0);
   };
   // A custom primary may blend into the gradient. Correct only local controls.
-  const button = readable(accent, 3.1) ? accent : fit(light ? 24 : 85, 54, 3.35);
-  const darkInk = tint(6, 6), lightInk = tint(99.8, 2);
   const hex = (color: Hct) => hexFromArgb(color.toInt());
   return {
-    glow: hex(glow), start: hex(start), middle: hex(middle), end: hex(end),
+    start: hex(start), middle: hex(middle), end: hex(end),
+    'played-start': hex(playedStart), 'played-middle': hex(playedMiddle), 'played-end': hex(playedEnd),
     text: light ? hex(tint(13, 10)) : '#fdfdfd',
     muted: hex(fit(light ? 34 : 80, 10, 4.7)),
-    accent: hex(button),
-    glyph: hex(ratio(button, darkInk) > ratio(button, lightInk) ? darkInk : lightInk),
+    accent: hex(readable(accent, 3.1) ? accent : fit(light ? 24 : 85, 54, 3.35)),
+    tip: hex(tint(light ? 27 : 91, 44, 4)),
     shadow: hex(tint(5, 10)),
   };
 }

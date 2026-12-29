@@ -22,6 +22,7 @@ const label = (cn: string, en: string) => props.state.zh ? cn : en;
 const name = (id: string) => id.replace(/^dynamic-/, '').replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
 const active = (id: string) => props.state.active && options.value.scheme === id;
 const audio = document.getElementById('audio') as HTMLAudioElement;
+const playerBar = audio.closest<HTMLElement>('.player');
 const toggles = [
   ['hideLogo', '隐藏 MusiCop 标志', 'Hide MusiCop logo'],
   ['capsule', '胶囊侧栏', 'Capsule sidebar'],
@@ -38,8 +39,7 @@ const colorKeys = [
   ['surface', '背景（暗化）', 'Surface'],
 ] as const;
 function progress() {
-  const slider = document.querySelector<HTMLInputElement>('#seek');
-  const fill = slider?.style.getPropertyValue('--fill') || '0%';
+  const fill = playerBar?.style.getPropertyValue('--fill') || '0%';
   panel.value?.style.setProperty('--my-progress', fill);
 }
 async function open() {

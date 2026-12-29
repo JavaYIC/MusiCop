@@ -57,6 +57,7 @@ export class Player {
   private readonly previousButton = get<HTMLButtonElement>('previous-track');
   private readonly nextButton = get<HTMLButtonElement>('next-track');
   private readonly seekInput = get<HTMLInputElement>('seek');
+  private readonly playerBar = this.seekInput.closest<HTMLElement>('.player')!;
   private readonly volumeInput = get<HTMLInputElement>('volume');
   private readonly muteButton = get<HTMLButtonElement>('mute');
   private readonly downloadButton = get<HTMLButtonElement>('download-track');
@@ -932,7 +933,9 @@ export class Player {
     const max = String(duration || 1);
     if (this.seekInput.max !== max) this.seekInput.max = max;
     this.seekInput.value = String(elapsed);
-    this.seekInput.style.setProperty('--fill', (duration ? Math.min(100, elapsed / duration * 100) : 0) + '%');
+    // The slider, floating gradient and palette preview share one progress value.
+    const fill = duration ? Math.min(100, Math.max(0, elapsed / duration * 100)) : 0;
+    this.playerBar.style.setProperty('--fill', fill + '%');
     const current = formatTime(elapsed);
     const total = formatTime(duration);
     if (get('current-time').textContent !== current) get('current-time').textContent = current;
