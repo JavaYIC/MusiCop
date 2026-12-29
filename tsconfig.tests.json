@@ -29,6 +29,7 @@
     "src/renderer/playlist-cache.ts",
     "src/renderer/library.ts",
     "src/renderer/palette/extract.ts",
+    "src/renderer/palette/feed.ts",
     "src/renderer/study/engine/**/*.ts",
     "src/renderer/study/language.ts"
   ]

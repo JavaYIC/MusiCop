@@ -1,7 +1,5 @@
 import type { PaletteColor } from '../../shared/palette.js';
 
-export const sampleSide = 48;
-
 interface Lab {
   l: number;
   a: number;
@@ -47,8 +45,8 @@ function hex({ l, a, b }: Lab): string {
     channel(-.0041960863 * x - .7034186147 * y + 1.707614701 * z);
 }
 
-function distance(x: Lab, y: Lab, lightness = 1): number {
-  return lightness * (x.l - y.l) ** 2 + (x.a - y.a) ** 2 + (x.b - y.b) ** 2;
+function distance(x: Lab, y: Lab): number {
+  return (x.l - y.l) ** 2 + (x.a - y.a) ** 2 + (x.b - y.b) ** 2;
 }
 
 function accumulate(sum: Swatch, pixel: Swatch): void {
@@ -77,11 +75,11 @@ function seeds(samples: Swatch[]): Swatch[] {
     let score = 0;
     for (const cell of cells.values()) {
       let gap = Infinity;
-      // Halve the lightness axis only while choosing seeds. A grayscale
-      // ramp must not consume all five slots before a vivid accent is seen.
-      for (const center of chosen) gap = Math.min(gap, distance(center, cell, .25));
+      for (const center of chosen) gap = Math.min(gap, distance(center, cell));
       if (gap < .028 ** 2) continue;
-      const value = chosen.length ? gap * Math.sqrt(cell.mass) : cell.mass;
+      // Prefer the largest patch first, then favor separation over area so
+      // several similar shades do not crowd out a different color.
+      const value = chosen.length ? gap * cell.mass ** .25 : cell.mass;
       if (value > score) { best = cell; score = value; }
     }
     if (!best) break;

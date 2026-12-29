@@ -2,6 +2,7 @@ import type { UiAppearance } from '../shared/contracts.js';
 import { materialDefaults } from '../shared/material.js';
 import { MaterialSkin } from './material/skin.js';
 import { dynamicPalettes, paletteFor, sampleMaterialCover } from './material/colors.js';
+import { readArtwork, safeArtwork } from './artwork.js';
 import { FloatingLyricBar } from './lyric-bar/controller.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
@@ -126,16 +127,6 @@ function colorFromArtwork(image: HTMLImageElement): string | undefined {
     strongest.green / strongest.weight,
     strongest.blue / strongest.weight,
   ]);
-}
-
-function safeArtwork(value?: string): string | undefined {
-  if (!value) return undefined;
-  if (/^\.\/demo-(morning|shore|lantern)\.webp$/.test(value)) return new URL(value, location.href).href;
-  let url: URL;
-  try { url = new URL(value, location.href); } catch { return undefined; }
-  if (url.username || url.password) return undefined;
-  if (url.protocol === 'https:' || (url.protocol === 'app:' && url.host === 'player')) return url.href;
-  return undefined;
 }
 
 function field(title: MessageKey): HTMLFieldSetElement {
@@ -339,16 +330,12 @@ export class AppearanceController {
       return;
     }
 
-    const image = new Image();
-    image.crossOrigin = 'anonymous';
-    image.referrerPolicy = 'no-referrer';
-    image.onload = () => {
+    void readArtwork(url, 'theme').then(image => {
+      if (!image) return this.storeArtworkColor(url, undefined, undefined, material);
       let color: string | undefined;
       try { color = colorFromArtwork(image); } catch { /* This image cannot be sampled. */ }
       this.storeArtworkColor(url, color, material ? sampleMaterialCover(image) : undefined, material);
-    };
-    image.onerror = () => this.storeArtworkColor(url, undefined, undefined, material);
-    image.src = url;
+    });
   }
 
   private storeArtworkColor(url: string, color: string | undefined, seed: string | undefined, material: boolean): void {

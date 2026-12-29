@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extractCoverColors, sampleSide } = require('../.test-build/renderer/palette/extract.js');
-const { paletteJson } = require('../.test-build/shared/palette.js');
+const { extractCoverColors } = require('../.test-build/renderer/palette/extract.js');
+const { paletteJson, sampleSide } = require('../.test-build/shared/palette.js');
 
 function sample(...bands) {
   const rgba = new Uint8ClampedArray(4 * sampleSide ** 2);

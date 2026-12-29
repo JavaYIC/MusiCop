@@ -304,6 +304,10 @@ export class Player {
   }
   private get selected(): QueueEntry { return this.entries[this.index] ?? this.standby; }
   get current(): Song { return this.selected.song; }
+  get followingSong(): Song | undefined {
+    return this.effectiveMode === 'linear' && !this.lyricLoop && this.index >= 0
+      ? this.entries[this.index + 1]?.song : undefined;
+  }
   get currentFromAccount(): boolean { return this.selected.fromAccount; }
   get currentIndex(): number { return this.index; }
   get elapsed(): number {

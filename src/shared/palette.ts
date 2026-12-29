@@ -4,6 +4,7 @@ export const paletteHost = '127.0.0.1';
 export const paletteAddress = 'http://' + paletteHost + ':' + palettePort;
 export const palettePath = '/v1/palette';
 export const paletteEvents = palettePath + '/events';
+export const sampleSide = 48;
 
 export interface PaletteColor {
   hex: string;

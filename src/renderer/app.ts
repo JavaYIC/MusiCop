@@ -14,6 +14,8 @@ import PodcastBrowser from './discovery/PodcastBrowser.vue';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
+import PalettePlugin from './components/PalettePlugin.vue';
+import { connectPalette } from './palette/controller.js';
 import { lyricPreferences } from './lyrics.js';
 import { activeCue } from '../shared/lyric-display.js';
 import { lyricJobs } from './lyric-jobs.js';
@@ -85,6 +87,8 @@ let lastPlayed = '';
 let desktopSnapshot = '';
 
 const state = await api.uiState();
+const palette = connectPalette(api);
+let awaitingAccountCover = !!state.library.lastSelection?.fromAccount;
 const storageBanner = get('storage-warning');
 const storageRetry = get<HTMLButtonElement>('retry-storage');
 const failedSaves = new Set<string>();
@@ -150,7 +154,11 @@ const player = new Player(api, notify, () => {
   }
   savePlayback();
   renderQueue();
-}, trackChanged, publishTimeline, library.value.playbackMode, mode => library.rememberMode(mode));
+  preparePalette();
+}, trackChanged, publishTimeline, library.value.playbackMode, mode => {
+  library.rememberMode(mode);
+  preparePalette();
+});
 
 function savePlayback(): void {
   playbackChanged = true;
@@ -163,6 +171,10 @@ function checkpointPlayback(): void {
 }
 
 const audio = get<HTMLAudioElement>('audio');
+function preparePalette(): void {
+  palette?.prepare(player.isPlaying && !awaitingAccountCover ? player.followingSong : undefined);
+}
+for (const event of ['playing', 'pause', 'ended']) audio.addEventListener(event, preparePalette);
 for (const event of ['pause', 'seeked', 'ended']) audio.addEventListener(event, checkpointPlayback);
 document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
 window.addEventListener('pagehide', checkpointPlayback);
@@ -171,6 +183,9 @@ const lyricSettings = shallowRef(lyricPreferences(state.appearance));
 player.lyricsPanel.configure(lyricSettings.value, patch => appearances.update(patch), () => notify(t('lyrics.studyError')));
 const nowPage = new NowPage(appearances, player, api, notify);
 const jobs = lyricJobs(api, player.lyricsPanel, () => lyricSettings.value, notify, publishTimeline);
+if (palette) mountView('palette-plugin', () => h(PalettePlugin, {
+  view: palette.view, language: language.value, onCommand: palette.command, onNotice: notify,
+}));
 mountView('lyric-plugins', () => h(LyricPlugins, {
   settings: lyricSettings.value, language: language.value,
   task: jobs.view.value, onCommand: jobs.command,
@@ -577,6 +592,9 @@ function trackChanged(keepHistory = false): void {
     savePlayback();
   }
   appearances.setArtwork(coverFor(song));
+  if (!keepHistory) awaitingAccountCover = false;
+  if (!awaitingAccountCover) palette?.select(song);
+  preparePalette();
   nowPage.onTrack(song);
   root.dataset.hasTrack = 'true';
   playhead.value = { key: songKey(song), index: player.currentIndex };
@@ -1239,11 +1257,15 @@ onLanguageChange(next => {
 await showHome(elapsedRoute);
 void login.initialize().then(() => {
   if (!homeSession.value) homeSession.value = 1;
+  // Do not publish temporary fallback artwork while restoring an account queue.
+  awaitingAccountCover = false;
   if (login.connected && !playbackChanged &&
       (savedSelection?.fromAccount || savedSelection?.queue?.some(item => item.fromAccount))) {
     player.restoreSelection(savedSelection, true, appearances.current.lyricBar?.enabled);
     renderQueue();
   }
+  palette?.select(player.current);
+  preparePalette();
 });
 root.dataset.ready = 'true';
 void searchHistory.recommend(api.searchHint);

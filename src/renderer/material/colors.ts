@@ -5,8 +5,8 @@ import {
 } from '@material/material-color-utilities';
 import type { MaterialPreferences } from '../../shared/material.js';
 import { families, presets, type MaterialPalette } from '../../shared/material-presets.js';
+import { coverSample } from '../artwork.js';
 
-const size = 48;
 const schemeTypes = {
   'tonal-spot': SchemeTonalSpot,
   vibrant: SchemeVibrant,
@@ -53,20 +53,8 @@ export function floatingBarColors({ primary, light }: MaterialPalette) {
 }
 
 export function sampleMaterialCover(image: HTMLImageElement, { themeFallback = false } = {}): string | undefined {
-  if (!image.naturalWidth || !image.naturalHeight) return;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) return;
-
-  let data: Uint8ClampedArray;
-  try {
-    context.drawImage(image, 0, 0, size, size);
-    data = context.getImageData(0, 0, size, size).data;
-  } catch {
-    // The cover can still be displayed when the host disallows pixel access.
-    return;
-  }
+  const data = coverSample(image);
+  if (!data) return;
 
   const colors: number[] = [];
   for (let i = 0; i < data.length; i += 4) {
