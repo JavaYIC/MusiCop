@@ -4,9 +4,14 @@ import { paletteAddress, paletteCards, type PaletteCommand, type PaletteHudComma
 import type { PaletteView } from '../palette/controller.js';
 import { copyText } from '../clipboard.js';
 import { t } from '../i18n.js';
+import type { WallpaperCommand } from '../../shared/wallpaper.js';
+import WallpaperPlugin from './WallpaperPlugin.vue';
 
 const props = defineProps<{ view: PaletteView; language: string }>();
-const emit = defineEmits<{ command: [action: PaletteCommand]; hud: [action: PaletteHudCommand]; notice: [message: string] }>();
+const emit = defineEmits<{
+  command: [action: PaletteCommand]; hud: [action: PaletteHudCommand];
+  wallpaper: [action: WallpaperCommand]; notice: [message: string];
+}>();
 const enabled = computed(() => props.view.status !== 'off');
 const retryable = computed(() => ['occupied', 'unavailable'].includes(props.view.status));
 const swatches = computed(() => paletteCards(props.view.colors));
@@ -67,6 +72,9 @@ async function copyAddress() {
         aria-labelledby="palette-hud-label" aria-describedby="palette-hud-help" :aria-checked="view.hud !== 'off'"
         @click="emit('hud', view.hud !== 'off' ? 'disable' : 'enable')" />
     </div>
+    <WallpaperPlugin v-if="view.wallpaper" :state="view.wallpaper" :language="language"
+      :busy="view.wallpaperBusy" :failed="view.wallpaperFailed" @command="emit('wallpaper', $event)" />
+    <p v-else-if="view.wallpaperFailed" class="plugin-details" role="alert">{{ t('wall.saveFailed') }}</p>
   </section>
 </template>
 
