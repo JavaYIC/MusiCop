@@ -1,6 +1,6 @@
 import type { GenerationApi } from './lyric-generation.js';
 
-export type SongSource = 'netease' | 'demo' | 'plugin' | 'local';
+export type SongSource = 'netease' | 'demo' | 'plugin' | 'local' | 'podcast';
 export type PlaylistSource = 'netease' | 'demo';
 export const playlistPreviewSize = 5;
 

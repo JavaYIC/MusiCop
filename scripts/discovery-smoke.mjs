@@ -37,7 +37,17 @@ try {
     provider.searchHint = async () => undefined;
     provider.homePlaylists = provider.homeNewSongs = provider.playlists = async () => [];
     provider.lyrics = async () => ({ primary: '', translated: '' });
-    const fixture = { offline: true, reads: 0, previews: 0 };
+    const fixture = { offline: true, reads: 0, previews: 0, streams: [] };
+    const session = load('./dist/main/player-window.js').PlayerSession.prototype;
+    const allow = session.allowMedia;
+    provider.stream = async id => {
+      fixture.streams.push(id);
+      return 'https://p1.music.126.net/episode-test.mp3';
+    };
+    session.allowMedia = function (url) {
+      return url === 'https://p1.music.126.net/episode-test.mp3'
+        ? 'app://player/' + demoAudioPath('morning') : allow.call(this, url);
+    };
     provider.discoveryFixture = fixture;
     const song = n => ({ id: String(n), source: 'netease', title: 'Song ' + n,
       artist: 'Artist ' + n, album: 'Album', durationMs: 24000 });
@@ -48,6 +58,18 @@ try {
     provider.discover = async q => {
       fixture.reads++;
       if (fixture.offline) throw new Error('offline');
+      if (q.kind === 'podcasts') {
+        return { kind: q.kind, items: Array.from({ length: q.query ? 1 : 24 }, (_, i) => ({
+          id: String(42 + i), name: q.query || ('Show ' + q.category + '-' + i), episodes: 80,
+          host: 'Host ' + i, category: 'Category', summary: 'Long description '.repeat(20),
+        })) };
+      }
+      if (q.kind === 'episodes') {
+        return { kind: q.kind, items: Array.from({ length: 30 }, (_, i) => {
+          const id = (q.ascending ? 10000 : 11000) + q.cursor + i;
+          return { ...song(id), title: 'Episode ' + id, source: 'podcast', publishedAt: 1738800000000 };
+        }), next: q.cursor === 0 ? 30 : undefined };
+      }
       if (q.kind === 'artists') {
         return { kind: q.kind, items: Array.from({ length: q.query ? 1 : 36 }, (_, i) => ({
           id: String(20 + i), name: q.query || (q.area + ':' + q.type + ':' + q.initial + ':' + i), albums: 24, songs: 80,
@@ -77,7 +99,7 @@ try {
     if (action === 'release') state.release();
     if (action === 'online') state.offline = false;
     if (action === 'offline') state.offline = true;
-    return { reads: state.reads, previews: state.previews };
+    return { reads: state.reads, previews: state.previews, streams: state.streams };
   }, action);
   const page = await app.firstWindow();
   page.setDefaultTimeout(20000);
@@ -190,8 +212,14 @@ try {
   assert.equal(await page.locator(artist + 'form input').inputValue(), 'Aimer');
   await click(artist + 'form .close-button');
   await page.locator('.artist-card').nth(35).waitFor();
-  await resize(820, 560);
-  assert.ok(await page.locator('#artists-view').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const layout = async selector => {
+    for (const width of [820, 1080, 1321, 1920, 2560]) {
+      await resize(width, 720);
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector + ' ' + width);
+    }
+    await resize(820, 560);
+  };
+  await layout('#artists-view');
   console.log('Artist regions, types, initial, name search, popular songs, albums, filtered playback and back passed.');
   await click('#nav-files');
   const files = '#files-view ';
@@ -215,11 +243,39 @@ try {
   await page.locator(files + '.folder-entry').nth(1).waitFor({ state: 'detached' });
   assert.equal(await page.innerText(files + '.track-title'), 'Day');
   await click(files + '.folder-toggle');
-  for (const width of [820, 1080, 1321, 1920, 2560]) {
-    await resize(width, 720);
-    assert.ok(await page.locator('#files-view').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-  }
+  await layout('#files-view');
   console.log('Read-only local music, additional nested folder, playback, cancel, remove and layout passed.');
+  await click('#nav-podcasts');
+  const podcasts = '#podcasts-view ';
+  await page.locator('.podcast-card').nth(23).waitFor();
+  await click('.podcast-categories button:nth-child(2)');
+  await page.locator('.podcast-card strong:text-is("Show -1-0")').waitFor();
+  await layout('#podcasts-view');
+  await page.locator(podcasts + 'form input').fill('Story');
+  await page.locator(podcasts + 'form input').press('Enter');
+  await page.locator('.podcast-card strong:text-is("Story")').waitFor();
+  await click('.podcast-card');
+  const detail = podcasts + '.podcast-detail ';
+  await page.locator(detail + '[data-source="podcast"]').nth(29).waitFor();
+  assert.equal(await page.locator(detail + '.track-title').first().innerText(), 'Episode 11000');
+  assert.equal(await page.locator(detail + '.catalog-shuffle').count(), 0);
+  await layout('#podcasts-view');
+  await click(detail + '.chart-order button:last-child');
+  await page.locator(detail + '.track-title:text-is("Episode 10000")').waitFor();
+  await click(detail + '.discover-more');
+  await page.locator(detail + '.track-row').nth(59).waitFor();
+  await page.locator(detail + '.catalog-tracks input').fill('10046');
+  assert.equal(await page.locator(detail + '.track-row').count(), 1);
+  await click(detail + '.track-select');
+  await audio('Episode 10046');
+  assert.deepEqual((await fixture()).streams, ['10046']);
+  await click('#play-toggle');
+  await click(detail + '.row-favorite');
+  assert.equal(await page.getAttribute(detail + '.row-favorite', 'aria-pressed'), 'true');
+  await click(detail + '.catalog-back');
+  await page.locator('.podcast-card strong:text-is("Story")').waitFor();
+  assert.equal(await page.getAttribute('#nav-podcasts', 'aria-current'), 'page');
+  console.log('Podcast categories, search, pagination, order, filter, official stream, like, return and layout passed.');
   assert.deepEqual(errors, []);
 } finally {
   try { await app?.close(); }

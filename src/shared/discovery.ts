@@ -27,7 +27,20 @@ export interface AlbumCard {
   size: number;
 }
 export interface ArtistDetail { artist: ArtistCard; album?: AlbumCard }
+export const podcastCategories = [2, -1, 8, 3, 11, 6, 3080097, 3080098, 3088097, 3088098, 3001] as const;
+export interface Podcast {
+  id: string;
+  name: string;
+  cover?: string;
+  host: string;
+  category: string;
+  summary: string;
+  episodes: number;
+}
+export interface PodcastEpisode extends Song { source: 'podcast'; publishedAt?: number }
 export type DiscoveryQuery =
+  | { kind: 'podcasts'; category: number; query: string; cursor: number }
+  | { kind: 'episodes'; id: string; ascending: boolean; cursor: number }
   | { kind: 'square'; topic: string; order: SquareOrder; cursor: number }
   | { kind: 'artists'; area: number; type: number; initial: string; query: string; cursor: number }
   | { kind: 'artist' | 'album'; id: string }
@@ -35,6 +48,8 @@ export type DiscoveryQuery =
 
 export interface CatalogPage<T> { items: T[]; next?: number }
 export type DiscoveryPage =
+  | ({ kind: 'podcasts' } & CatalogPage<Podcast>)
+  | ({ kind: 'episodes' } & CatalogPage<PodcastEpisode>)
   | ({ kind: 'square' } & CatalogPage<Playlist>)
   | ({ kind: 'artists' } & CatalogPage<ArtistCard>)
   | ({ kind: 'artist' | 'album' } & CatalogPage<Song>)
@@ -47,6 +62,7 @@ function pageOffset(value: number): string {
 
 const pageSize = 24;
 const artistPageSize = 36;
+export const episodePageSize = 30;
 
 function requiredId(id: string) {
   if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) throw new Error('Invalid catalog ID');
@@ -63,6 +79,17 @@ export function discoveryUrl(q: DiscoveryQuery): URL {
   };
   const limit = String(pageSize);
   switch (q?.kind) {
+    case 'podcasts': {
+      const page = { limit, offset: pageOffset(q.cursor) };
+      if (typeof q.query !== 'string' || q.query.length > 80 || /[\u0000-\u001f]/u.test(q.query)) break;
+      if (q.query.trim()) return at('cloudsearch/pc', { s: q.query.trim(), type: '1009', ...page });
+      if (!podcastCategories.some(category => category === q.category)) break;
+      return q.category === -1 ? at('djradio/hot/v1', page) : at('djradio/hot', { cateId: String(q.category), ...page });
+    }
+    case 'episodes':
+      if (typeof q.ascending !== 'boolean') break;
+      return at('dj/program/byradio', { radioId: requiredId(q.id), limit: String(episodePageSize),
+        offset: pageOffset(q.cursor), asc: String(q.ascending) });
     case 'artists': {
       const page = { limit: String(artistPageSize), offset: pageOffset(q.cursor), total: 'true' };
       if (typeof q.query !== 'string' || q.query.length > 80 || /[\u0000-\u001f]/u.test(q.query)) break;
@@ -119,6 +146,32 @@ function playlist(item: Record<string, unknown>): Playlist | undefined {
   };
 }
 
+function podcast(item: Record<string, unknown>): Podcast | undefined {
+  const name = label(item.name);
+  if (!name) return;
+  return { id: identifier(item.id), name, host: label(record(item.dj).nickname, 80),
+    category: label(item.category, 40), summary: label(item.desc, 600), episodes: number(item.programCount),
+    cover: neteaseCdnUrl(item.picUrl)?.href };
+}
+
+function episode(item: Record<string, unknown>, radioId: string): PodcastEpisode | undefined {
+  const radio = record(item.radio);
+  const recording = record(item.mainSong);
+  const title = label(item.name, 240) || label(recording.name, 240);
+  const id = identifier(recording.id);
+  // The program ID and the playable recording ID are different. Do not
+  // substitute an episode title search or a music resolver for a missing ID.
+  if (!id || !title || (radio.id !== undefined && identifier(radio.id) !== radioId) ||
+      (item.mainTrackId !== undefined && identifier(item.mainTrackId) !== id) ||
+      (item.programFeeType !== undefined && item.programFeeType !== 0 && item.buyed !== true) ||
+      item.preview || item.freeTrialInfo || recording.freeTrialInfo) return;
+  const date = number(item.createTime);
+  return { id, title, source: 'podcast', artist: label(record(item.dj).nickname) || label(radio.name),
+    album: label(radio.name), cover: neteaseCdnUrl(item.coverUrl ?? radio.picUrl)?.href,
+    publishedAt: date && date < 8.64e15 ? date : undefined,
+    durationMs: number(recording.duration) || number(item.duration) };
+}
+
 function artist(item: Record<string, unknown>): ArtistCard | undefined {
   const name = label(item.name);
   if (!name) return;
@@ -142,6 +195,22 @@ export function discoveryResult(q: DiscoveryQuery, raw: unknown, parseSong?: (va
     return value.slice(0, max);
   };
   switch (q.kind) {
+    case 'podcasts': {
+      const search = q.query.trim();
+      const result = search ? record(data.result) : data;
+      // Some categories send a few more or fewer rows than the page size.
+      const values = list(search && result.djRadiosCount === 0 ? [] : result.djRadios, 60);
+      const items = rows(values, podcast);
+      const offset = q.cursor + values.length;
+      const more = search ? number(result.djRadiosCount) > offset : data.more === true;
+      return { kind: q.kind, items, next: items.length && more && offset <= 100_000 ? offset : undefined };
+    }
+    case 'episodes': {
+      const values = list(data.programs, episodePageSize);
+      const items = rows(values, value => episode(value, q.id));
+      const offset = q.cursor + values.length;
+      return { kind: q.kind, items, next: values.length && data.more === true && offset <= 100_000 ? offset : undefined };
+    }
     case 'artists': {
       const search = q.query.trim();
       const result = search ? record(data.result) : data;

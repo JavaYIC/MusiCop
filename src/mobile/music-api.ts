@@ -88,6 +88,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     },
     async lyrics(source, id) {
       if (source === 'demo') return demoLyrics(id);
+      if (source === 'podcast') return { primary: '', translated: '' };
       if (source === 'netease') return netease.lyrics(id);
       throw new Error('iOS 版暂不支持桌面音源插件。');
     },
@@ -97,6 +98,13 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
           ((needDuration || failedSources.length) && source !== 'netease')) throw new Error('输入内容无效。');
       if (source !== 'netease') planner.cancel();
       if (source === 'demo') return { ok: true, url: './' + demoAudioPath(id) };
+      if (source === 'podcast') {
+        const stream = await netease.stream(id, false);
+        if (!stream?.url || stream.preview) {
+          return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '该节目暂时无法播放。' };
+        }
+        return { ok: true, url: stream.url.href };
+      }
       if (source !== 'netease' || !/^\d{1,20}$/.test(id)) {
         return { ok: false, code: 'FULL_STREAM_UNAVAILABLE', message: '这首歌在 iOS 版暂无可用音源。' };
       }

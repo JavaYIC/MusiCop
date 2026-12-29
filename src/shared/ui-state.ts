@@ -61,7 +61,7 @@ export function normalizeAppearance(value: unknown): UiAppearance {
     ? Math.round(data.desktopOffsetMs / 100) * 100 : 0;
   const accent = typeof data.accent === 'string' && /^#[a-f\d]{6}$/i.test(data.accent)
     ? data.accent : initialAppearance.accent;
-  const navKeys = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'files', 'plugins', 'local', 'saved'];
+  const navKeys = ['charts', 'square', 'artists', 'podcasts', 'playlists', 'collection', 'recent', 'files', 'plugins', 'local', 'saved'];
   const hidden = data.hiddenNav;
   const hiddenNav = Array.isArray(hidden) ? navKeys.filter(key => hidden.includes(key)) : [];
   return {
@@ -108,7 +108,8 @@ function entries(value: unknown, limit: number, mode: ReadMode): LibraryEntry[] 
     const title = boundedText(song.title, 240);
     if (!id || !title || !/^[\w.:-]+$/.test(id) ||
         (song.source !== 'netease' && song.source !== 'demo' && song.source !== 'plugin' &&
-          !(song.source === 'local' && /^[a-f0-9]{64}$/.test(id)))) {
+          !(song.source === 'local' && /^[a-f0-9]{64}$/.test(id)) &&
+          !(song.source === 'podcast' && /^[1-9]\d{0,19}$/.test(id)))) {
       if (mode === 'stored') throw new Error('Invalid stored track');
       continue;
     }

@@ -42,6 +42,7 @@ interface PlaybackBlock {
 }
 
 const sourceNames: Record<SongSource, MessageKey> = {
+  podcast: 'podcasts.source',
   local: 'localMusic.title',
   netease: 'player.netease',
   demo: 'player.localSample',
@@ -693,7 +694,7 @@ export class Player {
 
     this.downloadToken = media?.downloadToken;
     this.expectedDurationMs = media?.durationMs;
-    if (source === 'netease' && this.current.durationMs > 0) {
+    if ((source === 'netease' || source === 'podcast') && this.current.durationMs > 0) {
       this.expectedDurationMs ??= this.current.durationMs;
     }
     message(this.downloadStatus);

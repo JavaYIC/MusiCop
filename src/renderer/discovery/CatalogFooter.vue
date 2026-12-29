@@ -11,7 +11,7 @@ defineEmits<{ advance: [] }>();
       <span>{{ t(empty ? 'discover.error' : failure === 'more' ? 'discover.moreError' : 'discover.stale') }}</span>
       <button class="text-button" @click="$emit('advance')">{{ t('app.retry') }}</button>
     </template>
-    <span v-else-if="empty">{{ t('discover.empty') }}</span>
+    <span v-else-if="empty && !more">{{ t('discover.empty') }}</span>
     <button v-else class="secondary-button discover-more" @click="$emit('advance')">{{ t('discover.more') }}</button>
   </div>
 </template>

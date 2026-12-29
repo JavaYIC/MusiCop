@@ -25,7 +25,8 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
     private let publicPaths: Set<String> = [
         "/api/login/qrcode/unikey", "/api/login/qrcode/client/login",
         "/api/cloudsearch/pc", "/api/song/lyric", "/api/song/lyric/v1", "/api/toplist/detail",
-        "/api/playlist/list", "/api/playlist/highquality/list", "/api/artist/top", "/api/v1/artist/list"
+        "/api/playlist/list", "/api/playlist/highquality/list", "/api/artist/top", "/api/v1/artist/list",
+        "/api/djradio/hot", "/api/djradio/hot/v1", "/api/dj/program/byradio"
     ]
     private let maxResponseBytes = 3 * 1024 * 1024
     // A QR confirmation is not an authenticated profile yet. Keep its credential

@@ -9,7 +9,8 @@ import ChartBrowser from './components/ChartBrowser.vue';
 import PlaylistSquare from './discovery/PlaylistSquare.vue';
 import ArtistBrowser from './discovery/ArtistBrowser.vue';
 import LocalBrowser from './discovery/LocalBrowser.vue';
-import type { ArtistDetail } from '../shared/discovery.js';
+import type { ArtistDetail, Podcast } from '../shared/discovery.js';
+import PodcastBrowser from './discovery/PodcastBrowser.vue';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
@@ -41,11 +42,12 @@ declare global {
   }
 }
 
-const primaryViews = ['charts', 'square', 'artists', 'playlists', 'collection', 'recent', 'files', 'plugins'] as const;
+const primaryViews = ['charts', 'square', 'artists', 'podcasts', 'playlists', 'collection', 'recent', 'files', 'plugins'] as const;
 type Route =
   | { view: 'home' | typeof primaryViews[number] }
   | { view: 'search'; query: string }
   | { view: 'artist' | 'album'; detail: ArtistDetail }
+  | { view: 'podcast'; show: Podcast }
   | { view: 'remote'; playlist: Playlist; origin?: 'home' | 'charts' | 'square' }
   | { view: 'local'; id: string };
 
@@ -180,6 +182,7 @@ const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
 const discoveryView = shallowRef<Route['view']>('home');
 const artistDetail = shallowRef<ArtistDetail>();
+const podcastDetail = shallowRef<Podcast>();
 const catalogScroll = new Map<string, number>();
 const detailScroll = new WeakMap<Route, number>();
 let displayedRoute = route;
@@ -288,6 +291,14 @@ mountView('artists-view', () => h(ArtistBrowser, {
   },
 }));
 
+mountView('podcasts-view', () => h(PodcastBrowser, {
+  api, active: discoveryView.value === 'podcasts', language: language.value, controls: catalogControls, show: podcastDetail.value,
+  onOpen: show => navigate({ view: 'podcast', show }),
+  onBack: () => {
+    if (routeIndex > 0) stepRoute(-1);
+    else navigate({ view: 'podcasts' });
+  },
+}));
 if (api.localMusic) {
   const load = api.localMusic;
   mountView('files-view', () => h(LocalBrowser, {
@@ -609,9 +620,13 @@ function updateNavigation(): void {
   if (route.view === 'artist' || route.view === 'album') {
     discoveryView.value = 'artists';
     artistDetail.value = route.detail;
+  } else if (route.view === 'podcast') {
+    discoveryView.value = 'podcasts';
+    podcastDetail.value = route.show;
   } else {
     discoveryView.value = route.view;
     if (route.view === 'artists') artistDetail.value = undefined;
+    if (route.view === 'podcasts') podcastDetail.value = undefined;
   }
   get('coast-home').hidden = !api.homeNewSongs || !homeActive.value;
   const catalogOrigin = route.view === 'remote' && route.origin !== 'home' ? route.origin : undefined;
@@ -662,10 +677,10 @@ function renderRoute(): void {
   cancelPlaylistRequest();
   const scroller = get('charts-view').parentElement!;
   const previous = displayedRoute.view;
-  if (previous === 'charts' || previous === 'square' || previous === 'artists' || previous === 'files') {
+  if (previous === 'charts' || previous === 'square' || previous === 'artists' || previous === 'podcasts' || previous === 'files') {
     catalogScroll.set(previous, scroller.scrollTop);
   }
-  if (previous === 'artist' || previous === 'album') detailScroll.set(displayedRoute, scroller.scrollTop);
+  if (previous === 'artist' || previous === 'album' || previous === 'podcast') detailScroll.set(displayedRoute, scroller.scrollTop);
   displayedRoute = route;
   toggleNow(false);
   updateNavigation();
@@ -676,7 +691,7 @@ function renderRoute(): void {
   playlistTracks.removeAttribute('aria-busy');
   const scrollTop = detailScroll.get(route) ?? catalogScroll.get(route.view) ?? 0;
   scroller.scrollTo(0, scrollTop);
-  if (discoveryView.value === 'artists') void nextTick(() => {
+  if (discoveryView.value === 'artists' || discoveryView.value === 'podcasts') void nextTick(() => {
     if (ticket === elapsedRoute) scroller.scrollTo(0, scrollTop);
   });
   if (route.view !== 'remote' && route.view !== 'local' && !get('playlist-detail').hidden) {

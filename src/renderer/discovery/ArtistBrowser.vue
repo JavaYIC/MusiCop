@@ -7,6 +7,7 @@ import { t, type Language } from '../i18n.js';
 import CoverArt from '../components/CoverArt.vue';
 import CatalogTracks from './CatalogTracks.vue';
 import CatalogFooter from './CatalogFooter.vue';
+import CatalogSearch from './CatalogSearch.vue';
 import { useCatalog } from './use-catalog.js';
 
 const props = defineProps<{
@@ -19,15 +20,14 @@ const letters = ['', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'];
 const area = ref(-1);
 const type = ref(-1);
 const initial = ref('');
-const input = ref('');
 const query = ref('');
 const albums = ref(false);
 const artist = computed(() => props.detail?.artist);
 const album = computed(() => props.detail?.album);
 
-function clearSearch() { input.value = query.value = ''; }
-function search() {
-  query.value = input.value.trim();
+function clearSearch() { query.value = ''; }
+function search(value: string) {
+  query.value = value;
   if (query.value) { area.value = type.value = -1; initial.value = ''; }
 }
 
@@ -70,12 +70,7 @@ const { items: songs, busy: reading, failure: trackFailure, refresh: retry } = u
   <div v-show="!artist">
     <header class="discover-top">
       <h1>{{ t('artists.title') }}</h1>
-      <form role="search" class="chart-filter" @submit.prevent="search">
-        <input v-model="input" type="search" :placeholder="t('artists.search')" :aria-label="t('artists.search')"
-          autocomplete="off" maxlength="80" @keydown.esc.stop="clearSearch" @input="!input && clearSearch()" />
-        <button v-if="input || query" type="button" class="icon-button close-button" :aria-label="t('discover.clear')" @click="clearSearch"></button>
-        <button class="icon-button catalog-submit" type="submit" :aria-label="t('artists.search')"></button>
-      </form>
+      <CatalogSearch :key="[area, type, initial].join(':')" :label="t('artists.search')" :query="query" @search="search" />
       <button class="icon-button discover-refresh" :disabled="busy" :title="t('ui.refresh')"
         :aria-label="t('ui.refresh')" @click="refresh"></button>
     </header>

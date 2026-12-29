@@ -92,3 +92,57 @@ test('artist and album tracks are bound to the requested entity and parsed with 
   assert.equal(discoveryResult({ kind: 'artist', id: '5' }, { code: 200, artist: record,
     hotSongs: [track, { id: 'bad' }] }, item => item).items.length, 1);
 });
+
+const radio = { kind: 'podcasts', category: 2, query: '', cursor: 0 };
+const episodes = { kind: 'episodes', id: '42', ascending: false, cursor: 0 };
+const program = { id: 899, mainTrackId: 11, name: ' Episode 01 ', radio: { id: 42, name: 'Radio' },
+  mainSong: { id: 11, duration: 142000 }, dj: { nickname: 'Host' }, createTime: 1738800000000, programFeeType: 0 };
+
+test('podcast categories, keyword search, navigation and order validate each public request', () => {
+  assert.equal(discoveryUrl(radio).searchParams.get('cateId'), '2');
+  assert.equal(discoveryUrl({ ...radio, category: -1 }).pathname, '/api/djradio/hot/v1');
+  const query = { ...radio, query: 'New & old' };
+  assert.equal(discoveryUrl(query).searchParams.get('type'), '1009');
+  assert.equal(discoveryUrl(query).searchParams.get('s'), 'New & old');
+  const list = { djRadios: [{ id: 42, name: 'Radio', programCount: 19, dj: { nickname: 'Host' },
+    picUrl: 'http://p1.music.126.net/cover.jpg' }], djRadiosCount: 23 };
+  const result = discoveryResult(query, { code: 200, result: list });
+  assert.equal(result.items[0].host, 'Host');
+  assert.equal(result.items[0].episodes, 19);
+  assert.equal(result.next, 1);
+  assert.deepEqual(discoveryResult(query, { code: 200, result: { djRadiosCount: 0 } }).items, []);
+  const url = discoveryUrl({ ...episodes, ascending: true, cursor: 30 });
+  assert.equal(url.searchParams.get('asc'), 'true');
+  assert.equal(url.searchParams.get('offset'), '30');
+  for (const q of [{ ...radio, category: 90909 }, { ...radio, query: 'a\nb' }, { ...episodes, ascending: 'true' },
+    { ...episodes, id: '../1' }, { ...episodes, id: '0' }, { ...episodes, cursor: -1 }]) assert.throws(() => discoveryUrl(q));
+});
+
+test('only the matching podcast recording is eligible, even on a page of previews or paid episodes', () => {
+  const skipped = [{ ...program, mainSong: null }, { ...program, mainTrackId: 12 }, { ...program, radio: { id: 40 } },
+    { ...program, preview: true }, { ...program, programFeeType: 1 }, { ...program, freeTrialInfo: {} },
+    { ...program, mainSong: { ...program.mainSong, freeTrialInfo: {} } }];
+  const filtered = discoveryResult(episodes, { code: 200, more: true, programs: skipped });
+  assert.equal(filtered.items.length, 0);
+  assert.equal(filtered.next, skipped.length);
+  const result = discoveryResult(episodes, { code: 200, more: true, programs: [program, program, ...skipped] });
+  assert.equal(result.next, skipped.length + 2);
+  assert.deepEqual(result.items, [{ id: '11', source: 'podcast', title: 'Episode 01', album: 'Radio', artist: 'Host',
+    durationMs: 142000, publishedAt: program.createTime, cover: undefined }]);
+  const { normalizeLibrary } = require('../.test-build/shared/ui-state.js');
+  const saved = normalizeLibrary({ liked: [result.items[0], { ...result.items[0], id: 'invalid' },
+    { ...result.items[0], source: 'netease' }].map(song => ({ addedAt: 1, song })) });
+  assert.deepEqual(saved.liked.map(entry => entry.song.source), ['podcast', 'netease']);
+});
+
+test('desktop program lookup requests a specific public radio without reading a session or searching music', async () => {
+  const { NeteaseProvider } = require('../.test-build/main/netease.js');
+  const calls = [];
+  const provider = new NeteaseProvider('', () => ({
+    dj_program: async options => { calls.push(options); return { status: 200, body: { code: 200, programs: [program] } }; },
+  }));
+  assert.equal((await provider.discover(episodes)).items[0].id, '11');
+  assert.deepEqual(calls, [{ randomCNIP: false, rid: '42', offset: 0, limit: 30, asc: 'false' }]);
+  await assert.rejects(provider.discover({ ...episodes, id: '1&invalid' }));
+  assert.equal(calls.length, 1);
+});

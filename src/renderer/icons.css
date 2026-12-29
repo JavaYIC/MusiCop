@@ -3,6 +3,7 @@
 #nav-charts .nav-icon { --glyph: url('@tabler/icons/outline/trophy.svg?inline'); }
 #nav-square .nav-icon { --glyph: url('@tabler/icons/outline/cards.svg?inline'); }
 #nav-artists .nav-icon { --glyph: url('@tabler/icons/outline/user.svg?inline'); }
+#nav-podcasts .nav-icon { --glyph: url('@tabler/icons/outline/microphone.svg?inline'); }
 #nav-recent .nav-icon { --glyph: url('@tabler/icons/outline/history.svg?inline'); }
 #nav-files .nav-icon { --glyph: url('@tabler/icons/outline/folder.svg?inline'); }
 #nav-plugins .nav-icon { --glyph: url('@tabler/icons/outline/puzzle.svg?inline'); }

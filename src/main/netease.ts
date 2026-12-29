@@ -10,7 +10,7 @@ import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
-import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
+import { discoveryResult, discoveryUrl, episodePageSize, type DiscoveryQuery } from '../shared/discovery.js';
 import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
@@ -297,7 +297,17 @@ export class NeteaseProvider {
   }
 
   async discover(query: DiscoveryQuery) {
-    const { status, data } = await readPublicJson(discoveryUrl(query), {
+    const url = discoveryUrl(query);
+    if (query.kind === 'episodes') {
+      // A first visit can be the first SDK use. Count only the provider call
+      // against the network timeout, not synchronous module initialization.
+      const client = this.client();
+      const { body } = await request(() => client.dj_program({ ...requestOptions,
+        rid: query.id, offset: query.cursor, limit: episodePageSize, asc: query.ascending ? 'true' : 'false',
+      }));
+      return discoveryResult(query, body);
+    }
+    const { status, data } = await readPublicJson(url, {
       discovery: query, maxBytes: 3 * 1024 * 1024, timeoutMs: 7000,
     });
     if (status !== 200) throw requestError({ status });

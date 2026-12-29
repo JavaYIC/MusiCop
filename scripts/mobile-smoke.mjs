@@ -107,6 +107,20 @@ try {
           if (!verified && !signedIn) return { status: 401, data: { code: 401 } };
           return { status: 200, data: { code: 200, profile: { userId: 602, nickname: 'Fixture' } } };
         }
+        if (!options.authenticated) {
+          const ok = body => ({ status: 200, data: { code: 200, ...body } });
+          const id = 900;
+          if (api.pathname === '/api/playlist/list') return ok({ playlists: [{ id, name: 'My playlist', trackCount: 3 }] });
+          if (api.pathname === '/api/artist/top') return ok({ artists: [{ id, name: 'Some artist', musicSize: 12 }] });
+          if (api.pathname === '/api/v1/artist/900') return ok({ artist: { id },
+            hotSongs: [{ id: 9000, name: 'Demo', ar: [{ name: 'Artist' }], dt: 24000 }] });
+          if (api.pathname === '/api/djradio/hot') return ok({ djRadios: [
+            { id, name: 'Music radio '.repeat(6), dj: { nickname: 'Host' }, desc: 'About '.repeat(40), programCount: 42 },
+          ] });
+          if (api.pathname === '/api/dj/program/byradio') return ok({ programs: [
+            { id: 999, name: 'First episode', radio: { id, name: 'Music radio' }, mainSong: { id: 9000, duration: 24000 } },
+          ] });
+        }
         if (api.pathname === '/api/toplist/detail' && !options.authenticated) {
           const tracks = Array.from({ length: 3 }, (_, i) => ({ first: 'Song ' + i, second: 'Artist' }));
           const list = Array.from({ length: 8 }, (_, i) => ({
@@ -152,7 +166,7 @@ try {
         if (node.offsetWidth && node.scrollWidth > node.clientWidth + 2) issues.push((node.id || node.className) + ' width ' + node.scrollWidth + '/' + node.clientWidth);
       }
       const selector = document.querySelector('dialog[open]') ? 'dialog[open] button' :
-        '.titlebar button, .player button, .view-header button, #charts-view button, .track-row button, .playlist-actions button, .playback-actions button';
+        '.titlebar button, .player button, .view-header button, #charts-view button, .discover-view button, .track-row button, .playlist-actions button, .playback-actions button';
       for (const control of document.querySelectorAll(selector)) {
         const bounds = control.getBoundingClientRect();
         if (!bounds.width || !bounds.height) continue;
@@ -232,6 +246,29 @@ try {
   await page.locator('#playlist-back').tap();
   assert.equal(await page.locator('#nav-charts').getAttribute('aria-current'), 'page');
   console.log('Mobile public charts, preserved rank, filters and navigation passed.');
+  assert.ok(await page.locator('#nav-files').isHidden());
+  for (const [tab, card, detail] of [
+    ['square', '.square-card .chart-open', '#playlist-tracks .track-row'],
+    ['artists', '.artist-card', '.artist-detail .track-row'],
+    ['podcasts', '.podcast-card', '.podcast-detail .track-row'],
+  ]) {
+    await page.locator('#nav-' + tab).tap();
+    await page.locator(card).first().waitFor();
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await inspect(tab);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(card).first().tap();
+    await page.locator(detail).first().waitFor();
+    for (const [width, height] of sizes.slice(0, 3)) {
+      await page.setViewportSize({ width, height });
+      await inspect(tab + '-detail');
+    }
+    await page.locator(tab === 'square' ? '#playlist-back' : '#' + tab + '-view .catalog-back').tap();
+    await page.locator(card).first().waitFor();
+  }
+  console.log('Mobile playlist, artist and podcast discovery and details passed.');
   await page.locator('#nav-playlists').tap();
   await page.locator('#playlist-results').getByText('Fixture playlist', { exact: true }).tap();
   await page.locator('#playlist-tracks').getByText('Private track', { exact: true }).waitFor();

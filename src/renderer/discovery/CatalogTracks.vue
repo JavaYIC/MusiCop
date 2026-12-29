@@ -6,7 +6,7 @@ import { t, type Language } from '../i18n.js';
 import TrackList from '../components/TrackList.vue';
 
 const props = defineProps<{
-  songs: readonly Song[]; controls: CatalogControls; language: Language; filterLabel?: string; episodic?: boolean;
+  songs: readonly (Song & { publishedAt?: number })[]; controls: CatalogControls; language: Language; filterLabel?: string; episodic?: boolean;
 }>();
 const term = ref('');
 const limit = ref(100);
@@ -14,7 +14,7 @@ const entries = computed(() => {
   const text = term.value.trim().toLowerCase();
   const filtered = text ? props.songs.filter(song =>
     [song.title, song.artist, song.album].some(value => value.toLowerCase().includes(text))) : props.songs;
-  return filtered.map(song => ({ song, addedAt: 0 }));
+  return filtered.map(song => ({ song, addedAt: props.episodic ? song.publishedAt ?? 0 : 0 }));
 });
 watch(term, () => { limit.value = 100; });
 </script>
@@ -32,7 +32,7 @@ watch(term, () => { limit.value = 100; });
         <button v-if="term" class="icon-button close-button" :aria-label="t('discover.clear')" @click="term = ''"></button>
       </div>
     </div>
-    <div v-if="entries.length" class="track-list" role="list">
+    <div v-if="entries.length" class="track-list" role="list" :data-dates="String(!!episodic)">
       <TrackList :entries="entries" :limit="limit" :start="0" :queue="false"
         :current-key="controls.current().key" :current-index="-1" :liked-keys="controls.liked()" :language="language"
         @select="controls.select($event, entries, false)" @enqueue="controls.enqueue"

@@ -302,6 +302,7 @@ function connectWindow(
     switch (source) {
       case 'netease': lyrics = await netease.lyrics(key); break;
       case 'local': return player.library.lyrics(key);
+      case 'podcast': return { primary: '', translated: '' };
       case 'demo': lyrics = demoLyrics(key); break;
       case 'plugin': {
         const track = await catalog.find(key);
@@ -330,6 +331,12 @@ function connectWindow(
     if (source !== 'netease') planner.cancel();
     switch (source) {
       case 'netease': return planner.play(key, failedSources, needDuration);
+      case 'podcast': {
+        // Only the official stream for this episode is eligible. The music
+        // planner can match a similarly named song, which is never correct here.
+        const audio = await netease.stream(key);
+        return { ok: true, url: player.allowMedia(audio) };
+      }
       case 'local': {
         const url = await player.library.stream(key).catch(() => undefined);
         if (!url) throw new UserError(language() === 'en'

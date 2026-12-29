@@ -34,6 +34,7 @@ const sidebarLabels: Readonly<Record<string, MessageKey>> = {
   charts: 'charts.title',
   square: 'square.title',
   artists: 'artists.title',
+  podcasts: 'podcasts.title',
   files: 'localMusic.title',
   recent: 'ui.recent', plugins: 'ui.plugins', collection: 'ui.favorites', playlists: 'ui.browsePlaylists',
   saved: 'ui.savedPlaylists', local: 'app.localLists',

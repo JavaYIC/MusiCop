@@ -28,7 +28,9 @@ export function useCatalog<T extends { id: string }>(
       const existing = new Set(append ? items.value.map(item => item.id) : []);
       const batch = page.items.filter(item => !existing.has(item.id));
       items.value = append ? items.value.concat(batch) : batch;
-      next.value = batch.length && page.next !== cursor ? page.next : undefined;
+      // A page of paid episodes may contain no public items. If the server
+      // advanced, the listener can still request the following page.
+      next.value = (batch.length || !page.items.length) && page.next !== cursor ? page.next : undefined;
       expires = Date.now() + 10 * 60_000;
     } catch {
       if (ticket === generation) failure.value = append ? 'more' : 'refresh';
