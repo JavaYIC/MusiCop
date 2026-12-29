@@ -169,6 +169,31 @@ test('exit restore is opt-in, independent of the disable preference and survives
   assert.equal(screens[0].current, screen(1).current);
 });
 
+test('a manual override survives unplugging, exit restore, startup and the next song', windows, async t => {
+  const { service, host, root, start, act, screens, writes } = await fixture(t);
+  await start();
+  await act('target', 'all');
+  await act('restoreExit', true);
+  service.frame({ sequence: 1, playing: true, colors: blue });
+  await until(() => writes.length === 3);
+  screens[2].current = 'D:\\manual.jpg';
+  await act('shuffle');
+  const removed = screens.pop();
+  await act('match', 'dominant');
+  screens[1].current = 'D:\\second.jpg';
+  await service.close();
+  assert.equal(screens[0].current, screen(1).current);
+  screens.push(removed);
+  const reopened = new WallpaperService(root, host, () => {});
+  const view = await reopened.command({ action: 'status' });
+  assert.deepEqual(view.screens.map(m => m.state), ['idle', 'protected', 'protected']);
+  reopened.frame({ sequence: 1, playing: true, colors: red });
+  await until(() => screens[0].current === path.join(root, 'red.jpg'));
+  assert.equal(screens[1].current, 'D:\\second.jpg');
+  assert.equal(screens[2].current, 'D:\\manual.jpg');
+  await reopened.close();
+});
+
 test('a malformed restore journal blocks writes without replacing the journal', windows, async t => {
   const { service, host, root, writes } = await fixture(t);
   await service.close();

@@ -176,15 +176,16 @@ export class WallpaperService {
       const snapshot = await this.host.desktop();
       snapshot.screens.sort(screenOrder);
       this.desktop = snapshot;
-      const list = exit ? [] : this.active();
+      const list = this.active();
       const scope = new Set(list.map(m => m.id));
       let desired = new Map<string, string>();
-      if (!snapshot.blocked && !this.scan && this.play.playing && this.play.colors.length && list.length && valid()) {
+      if (!exit && !snapshot.blocked && !this.scan && this.play.playing && this.play.colors.length && list.length && valid()) {
         desired = this.variation === 0 && this.ahead?.key === this.key(list, this.play.colors) ?
           this.ahead.choices : this.pick(list, this.play.colors, this.variation);
         this.ahead = undefined;
       }
-      this.desktop = await this.owner.synchronize(snapshot, scope, desired, exit || this.settings.restore, valid);
+      const session = exit ? 'exit' : this.settings.enabled ? 'active' : 'off';
+      this.desktop = await this.owner.synchronize(snapshot, scope, desired, exit || this.settings.restore, valid, session);
       this.desktop.screens.sort(screenOrder);
       if (valid() && !exit) this.prepare();
     } catch {

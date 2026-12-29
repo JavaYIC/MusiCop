@@ -51,7 +51,7 @@ export class WallpaperOwnership {
     this.stored = serialized;
   }
 
-  private observe(snapshot: DesktopSnapshot, scope: Set<string>, restore: boolean): void {
+  private observe(snapshot: DesktopSnapshot, scope: Set<string>, restore: boolean, retainDetached: boolean): void {
     for (const m of snapshot.screens) {
       const row = this.records.get(m.id);
       const active = scope.has(m.id);
@@ -75,7 +75,9 @@ export class WallpaperOwnership {
         this.records.delete(m.id);
       }
     }
-    // Forget intentionally retained backgrounds even for screens currently unplugged.
+    // Unplugging a display while the feature is enabled doesn't revoke a manual override.
+    if (retainDetached) return;
+    // Explicitly disabling the feature releases even disconnected displays.
     for (const [id, row] of this.records) {
       if (!scope.has(id) && (!restore || row === 'protected')) this.records.delete(id);
     }
@@ -83,14 +85,15 @@ export class WallpaperOwnership {
   }
 
   async synchronize(snapshot: DesktopSnapshot, scope: Set<string>, desired: Map<string, string>,
-                    restore: boolean, valid: () => boolean): Promise<DesktopSnapshot> {
+                    restore: boolean, valid: () => boolean, session: 'active' | 'off' | 'exit' = 'off'): Promise<DesktopSnapshot> {
     if (snapshot.blocked) return snapshot;
-    this.observe(snapshot, scope, restore);
+    this.observe(snapshot, scope, restore, session !== 'off');
     const changes: WallpaperChange[] = [];
     for (const m of snapshot.screens) {
       const record = this.records.get(m.id);
       if (record === 'protected' || !m.available || !localPath(m.current)) continue;
-      const target = scope.has(m.id) ? desired.get(m.id) : restore && record?.original;
+      // Exiting with restore enabled keeps the user's opt-outs for the next launch.
+      const target = session !== 'exit' && scope.has(m.id) ? desired.get(m.id) : restore && record?.original;
       if (!target || !localPath(target) || same(target, m.current)) continue;
       this.records.set(m.id, {
         original: record?.original ?? m.current, last: m.current, pending: target,
@@ -101,7 +104,7 @@ export class WallpaperOwnership {
     if (!changes.length || !valid()) return snapshot;
     const after = await this.host.desktop(changes);
     if (!after.blocked) {
-      this.observe(after, scope, restore);
+      this.observe(after, scope, restore, session !== 'off');
       await this.save();
     }
     return after;
