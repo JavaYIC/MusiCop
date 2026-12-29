@@ -48,6 +48,11 @@ try {
     };
     provider.homeNewSongs = async () => data.mode === 'offline' ? [] : songs(53000, 'News', 12);
     provider.homePlaylists = async () => {
+      // The initial renderer can still be issuing its first three reads
+      // while reload() starts. Count requests for the new shelf only.
+      data.releasePreview?.();
+      data.releasePreview = undefined;
+      data.previews.length = 0;
       if (data.mode === 'offline') throw new Error('Offline fixture');
       const plays = [8462, 3684915, 127865320, 0, -1, undefined, 10000, 1000000000, 100000000];
       return Array.from({ length: 24 }, (_, i) => ({
@@ -106,10 +111,7 @@ try {
   const fixture = mode => app.evaluate(({ app }, mode) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     const data = load('./dist/main/netease.js').NeteaseProvider.prototype.fixture;
-    if (mode) {
-      data.mode = mode;
-      data.previews.length = 0;
-    }
+    if (mode) data.mode = mode;
     return data.privateCalls;
   }, mode);
   async function reload(mode) {
