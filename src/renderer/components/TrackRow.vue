@@ -6,7 +6,7 @@ import { t } from '../i18n.js';
 import CoverArt from './CoverArt.vue';
 
 const props = defineProps<{
-  entry: LibraryEntry;
+  entry: LibraryEntry & { chartRank?: number };
   index: number;
   active: boolean;
   liked: boolean;
@@ -36,6 +36,7 @@ const labels = computed(() => {
     role="listitem"
     :class="{ playing: active }"
     :data-song-id="entry.song.id"
+    :data-rank="entry.chartRank"
     :data-source="entry.song.source"
     :data-queue-index="queue ? index : undefined"
   >
@@ -47,8 +48,9 @@ const labels = computed(() => {
       @click="emit('select')"
     >
       <span class="sr-only">{{ t(queueState?.playing ? 'ui.pause' : 'ui.play') }}</span>
+      <span v-if="entry.chartRank" class="sr-only">{{ t('charts.rank', { rank: entry.chartRank }) }}</span>
       <span class="track-number" aria-hidden="true">
-        <span class="track-digit">{{ index + 1 }}</span>
+        <span class="track-digit">{{ entry.chartRank ?? index + 1 }}</span>
         <span class="track-wave" aria-hidden="true"><i></i><i></i><i></i></span>
       </span>
       <CoverArt class="track-art" :url="coverFor(entry.song)" />

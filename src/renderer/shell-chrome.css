@@ -106,6 +106,7 @@
       color: color-mix(in srgb, var(--rail-ink) 88%, var(--muted));
     }
     #nav-search .nav-icon { --glyph: url("./sidebar-icons/house-simple-fill.svg?inline"); }
+    #nav-charts .nav-icon { --glyph: url('@tabler/icons/filled/trophy.svg?inline'); }
     #nav-recent .nav-icon { --glyph: url("./sidebar-icons/clock-fill.svg?inline"); }
     #nav-plugins .nav-icon { --glyph: url("./sidebar-icons/puzzle-piece-fill.svg?inline"); }
     #nav-collection .nav-icon { --glyph: url("./sidebar-icons/heart-straight-fill.svg?inline"); }

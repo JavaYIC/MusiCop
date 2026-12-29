@@ -1,5 +1,6 @@
 /* Tabler's SVGs are inlined at build time; masks inherit all theme and focus colors. */
 #nav-search .nav-icon { --glyph: url('@tabler/icons/outline/home.svg?inline'); }
+#nav-charts .nav-icon { --glyph: url('@tabler/icons/outline/trophy.svg?inline'); }
 #nav-recent .nav-icon { --glyph: url('@tabler/icons/outline/history.svg?inline'); }
 #nav-plugins .nav-icon { --glyph: url('@tabler/icons/outline/puzzle.svg?inline'); }
 #nav-collection .nav-icon, .row-favorite, .favorite-button { --glyph: url('@tabler/icons/outline/heart.svg?inline'); }

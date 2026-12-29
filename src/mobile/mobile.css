@@ -116,12 +116,15 @@
   [data-platform="ios"] .sidebar-playlists { order: 2; }
   [data-platform="ios"] .sidebar .nav-button:not(.sidebar-list-button) {
     justify-content: center;
-    width: calc((100vw - 72px) / 4);
+    width: max(49px, (100vw - 76px) / 5);
     padding-inline: 3px;
     gap: 4px;
   }
   [data-platform="ios"] .sidebar .nav-button:has(.mobile-nav-text) span:nth-child(2) { display: none; }
   [data-platform="ios"] .mobile-nav-text { display: inline; }
+  @media (max-width: 470px) {
+    [data-platform="ios"] .sidebar .nav-button:has(.mobile-nav-text) .nav-icon { display: none; }
+  }
   [data-platform="ios"] #new-playlist { min-width: 38px; min-height: 40px; }
   [data-platform="ios"] .nav .sidebar-playlists { margin-inline-start: 14px; }
 

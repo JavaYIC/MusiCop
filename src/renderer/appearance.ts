@@ -31,6 +31,7 @@ const presets = [
 const hexColor = /^#[a-f0-9]{6}$/i;
 const fallbackAccent = '#dc5932';
 const sidebarLabels: Readonly<Record<string, MessageKey>> = {
+  charts: 'charts.title',
   recent: 'ui.recent', plugins: 'ui.plugins', collection: 'ui.favorites', playlists: 'ui.browsePlaylists',
   saved: 'ui.savedPlaylists', local: 'app.localLists',
 };

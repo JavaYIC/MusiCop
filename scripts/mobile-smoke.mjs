@@ -107,6 +107,18 @@ try {
           if (!verified && !signedIn) return { status: 401, data: { code: 401 } };
           return { status: 200, data: { code: 200, profile: { userId: 602, nickname: 'Fixture' } } };
         }
+        if (api.pathname === '/api/toplist/detail' && !options.authenticated) {
+          const tracks = Array.from({ length: 3 }, (_, i) => ({ first: 'Song ' + i, second: 'Artist' }));
+          const list = Array.from({ length: 8 }, (_, i) => ({
+            id: 900 + i, name: i === 4 ? 'Long chart '.repeat(8) : 'Chart ' + i, playCount: 1482700,
+            updateFrequency: '每周五更新', trackCount: 3, tracks: i < 4 ? tracks : [],
+          }));
+          return { status: 200, data: { code: 200, list } };
+        }
+        if (api.pathname === '/api/v6/playlist/detail' && api.searchParams.get('id') === '900') {
+          const tracks = Array.from({ length: 3 }, (_, i) => ({ id: 9000 + i, name: 'Song ' + i, ar: [{ name: 'Artist' }], dt: 24000 }));
+          return { status: 200, data: { code: 200, playlist: { tracks } } };
+        }
         if (api.pathname === '/api/user/playlist' && options.authenticated && signedIn) {
           return { status: 200, data: { code: 200, playlist: [{ id: 601, name: 'Fixture playlist', trackCount: 1 }], more: false } };
         }
@@ -140,7 +152,7 @@ try {
         if (node.offsetWidth && node.scrollWidth > node.clientWidth + 2) issues.push((node.id || node.className) + ' width ' + node.scrollWidth + '/' + node.clientWidth);
       }
       const selector = document.querySelector('dialog[open]') ? 'dialog[open] button' :
-        '.titlebar button, .player button, .view-header button, .track-row button, .playlist-actions button, .playback-actions button';
+        '.titlebar button, .player button, .view-header button, #charts-view button, .track-row button, .playlist-actions button, .playback-actions button';
       for (const control of document.querySelectorAll(selector)) {
         const bounds = control.getBoundingClientRect();
         if (!bounds.width || !bounds.height) continue;
@@ -199,6 +211,27 @@ try {
   await page.waitForFunction(() => document.querySelector('#qr-image').naturalWidth > 0);
   await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#account-name').textContent(), 'Fixture');
+  await page.locator('#nav-charts').tap();
+  await page.locator('.chart-card').first().waitFor();
+  assert.equal(await page.locator('.chart-card').count(), 8);
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('charts');
+    assert.ok(await page.locator('.chart-open').first().evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return el.contains(center);
+    }), 'Chart cover center reachable at ' + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.chart-open').first().tap();
+  await page.locator('#playlist-tracks [data-rank="3"]').waitFor();
+  await page.locator('#playlist-filter').fill('Song 2');
+  assert.equal(await page.locator('#playlist-tracks .track-digit').innerText(), '3');
+  await inspect('chart-detail');
+  await page.locator('#playlist-back').tap();
+  assert.equal(await page.locator('#nav-charts').getAttribute('aria-current'), 'page');
+  console.log('Mobile public charts, preserved rank, filters and navigation passed.');
   await page.locator('#nav-playlists').tap();
   await page.locator('#playlist-results').getByText('Fixture playlist', { exact: true }).tap();
   await page.locator('#playlist-tracks').getByText('Private track', { exact: true }).waitFor();

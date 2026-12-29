@@ -1,0 +1,247 @@
+#charts-view {
+  --chart-gap: clamp(14px, 1.75cqi, 26px);
+  --chart-ink: color-mix(in srgb, var(--my-primary, var(--accent)) 36%, var(--text));
+  max-width: 1600px;
+  padding: 20px clamp(16px, 2.35cqi, 36px) 42px;
+}
+.charts-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.charts-toolbar h1 { margin-right: 6px; flex: none; }
+.chart-order, .chart-filter {
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.chart-order { padding: 3px; flex: none; }
+.chart-card button, .chart-order button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  min-width: 0;
+  text-align: start;
+}
+.chart-order button {
+  padding: 0 14px;
+  min-height: 29px;
+  border-radius: inherit;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.chart-order button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0001;
+  font-weight: 600;
+  color: var(--chart-ink);
+}
+.chart-filter {
+  margin-left: auto;
+  width: clamp(145px, 22cqi, 248px);
+  padding: 0 6px 0 13px;
+  height: 36px;
+  gap: 7px;
+  color: var(--muted);
+}
+.chart-filter::before {
+  content: '';
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url('@tabler/icons/outline/search.svg?inline') center / contain no-repeat;
+}
+.chart-filter input {
+  width: 100%;
+  min-width: 0;
+  background: none;
+  color: var(--text);
+  outline: none;
+  border: none;
+  font-size: 13px;
+  padding: 0;
+  height: 100%;
+}
+.chart-filter input::placeholder { color: var(--muted); }
+.chart-filter input::-webkit-search-cancel-button { display: none; }
+.chart-filter:focus-within { outline: 2px solid var(--chart-ink); }
+.chart-filter .close-button { width: 26px; height: 26px; --icon-size: 15px; }
+#chart-refresh { --glyph: url('@tabler/icons/outline/refresh.svg?inline'); --icon-size: 19px; border-radius: 50%; }
+.chart-feedback {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.chart-section + .chart-section { margin-top: clamp(23px, 3cqi, 38px); }
+.chart-section h2:not(.sr-only) {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-bottom: 15px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.chart-section h2 span { color: var(--muted); font-size: 13px; font-weight: 500; }
+.chart-grid, .chart-wait {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 23px var(--chart-gap);
+}
+.chart-card, .chart-caption, .chart-caption h3, .chart-art, .chart-body { min-width: 0; }
+.chart-art { position: relative; }
+.chart-open { width: 100%; }
+.chart-card .chart-start {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border-radius: 50%;
+  color: #16242f;
+  background: #fff;
+  box-shadow: 0 2px 12px #0003;
+}
+.chart-start .play { margin-left: 2px; }
+.chart-start:disabled { opacity: .95; }
+@media (hover: hover) and (pointer: fine) {
+  .chart-card:not(:hover, :focus-within) .chart-start:not(:disabled) { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chart-card .chart-start { transition: opacity .16s ease-out; }
+  .chart-start .refresh, #chart-refresh:disabled::before { animation: chart-spin .9s linear infinite; }
+}
+@keyframes chart-spin { to { transform: rotate(1turn); } }
+.chart-caption { margin-top: 9px; display: grid; gap: 3px; }
+.chart-caption h3 { font-size: 14px; font-weight: 600; }
+.chart-caption h3 button, .chart-caption span, .chart-song, .chart-artist {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chart-caption h3 button { width: 100%; line-height: 1.5; }
+.chart-caption span, .chart-artist { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+/* A feature card keeps its three songs visible. The rest use the same
+   compact covers and listening counts as the home playlist shelf. */
+.featured .chart-grid, .chart-wait { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--chart-gap); }
+.featured .chart-card, .chart-wait > span:not(.sr-only) {
+  --chart-hue: #ef8079;
+  --chart-color: color-mix(in srgb, var(--chart-hue) 72%, var(--my-primary, var(--accent)));
+  display: grid;
+  grid-template-columns: clamp(112px, 12.2cqi, 156px) minmax(0, 1fr);
+  gap: clamp(14px, 1.8cqi, 24px);
+  align-items: center;
+  padding: clamp(14px, 1.6cqi, 21px);
+  border-radius: clamp(17px, 2cqi, 23px);
+  background: linear-gradient(112deg, color-mix(in srgb, var(--chart-color) 17%, var(--surface)),
+    color-mix(in srgb, var(--chart-color) 4%, var(--surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chart-color) 14%, transparent);
+}
+.featured .chart-card:nth-child(2) { --chart-hue: #57bdb0; }
+.featured .chart-card:nth-child(3) { --chart-hue: #a092e2; }
+.featured .chart-card:nth-child(4) { --chart-hue: #f2a85d; }
+.chart-wait > span:not(.sr-only) { min-height: 160px; background: var(--wash); box-shadow: none; }
+.featured .chart-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 9px;
+  margin: 0 4px 6px;
+}
+.featured .chart-caption span { flex: 0 0 auto; max-width: 46%; }
+.featured :is(.chart-artist, .chart-caption span) { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
+.featured h3 { font-size: clamp(16px, 1.65cqi, 21px); font-weight: 650; }
+.chart-leaders { list-style: none; padding: 0; margin: 0; }
+.chart-leaders button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  gap: 9px;
+  padding: 0 5px;
+  min-height: clamp(29px, 3cqi, 38px);
+  font-size: 14px;
+}
+.chart-leaders button:hover:not(:disabled) { background: color-mix(in srgb, var(--chart-color) 14%, transparent); }
+.chart-place {
+  flex: none;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-style: italic;
+  color: color-mix(in srgb, var(--chart-color) 36%, var(--text));
+}
+.chart-song { flex: 1; font-weight: 500; }
+.chart-artist { max-width: 40%; }
+
+/* Filtering changes visible row indexes but not a song's rank. */
+#playlist-detail[data-chart] .track-number { font-weight: 600; }
+#playlist-detail[data-chart] :is([data-rank="1"], [data-rank="2"], [data-rank="3"]) .track-number {
+  color: color-mix(in srgb, var(--my-primary, var(--accent)) 36%, var(--text));
+  font-weight: 750;
+}
+#playlist-detail[data-chart] .track-row.playing .track-digit { display: inline; }
+#playlist-detail[data-chart] .track-row.playing .track-wave { display: none; }
+@container library (min-width: 1260px) {
+  .chart-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@container library (max-width: 930px) {
+  .chart-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .featured .chart-card { padding: 12px; gap: 10px; grid-template-columns: 102px minmax(0, 1fr); }
+  .chart-leaders button { gap: 6px; font-size: 13px; }
+}
+@container library (max-width: 735px) {
+  .chart-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .featured .chart-grid, .chart-wait { grid-template-columns: minmax(0, 1fr); }
+  .featured .chart-card { grid-template-columns: clamp(96px, 24cqi, 130px) minmax(0, 1fr); gap: 14px; }
+}
+@container library (max-width: 575px) {
+  .charts-toolbar { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; margin-bottom: 14px; }
+  .chart-filter { grid-row: 2; grid-column: 1 / -1; width: 100%; }
+  .chart-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chart-order button { padding-inline: 10px; }
+  .chart-caption { margin-top: 7px; }
+}
+@media (max-width: 740px) {
+  #playlist-detail[data-chart] .track-row[data-rank] .track-number {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 1;
+    border-radius: 5px;
+    min-width: 20px;
+    height: 18px;
+    padding-inline: 3px;
+    margin: 0;
+    left: var(--row-inset);
+    bottom: calc(50% - var(--art-size) / 2);
+    color: white;
+    background: #121721de;
+    font-size: 11px;
+  }
+  #playlist-detail[data-chart] .track-select { position: relative; }
+}
+@container library (max-width: 415px) {
+  .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .featured .chart-card { padding: 10px; gap: 8px; grid-template-columns: 82px minmax(0, 1fr); }
+  .featured .chart-start { right: -4px; bottom: -4px; }
+  .featured .chart-caption span { max-width: 44%; }
+  .chart-order button { font-size: 12px; padding-inline: 8px; }
+  .chart-leaders button { gap: 5px; }
+}
+@media (pointer: coarse) {
+  .chart-leaders button { min-height: 38px; }
+  .chart-card .chart-start { width: 38px; height: 38px; }
+}
