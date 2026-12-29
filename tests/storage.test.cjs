@@ -11,6 +11,22 @@ const { parseUiState, normalizeUiState, libraryLimits } = require('../.test-buil
 const { demoSongs } = require('../.test-build/shared/demo.js');
 const defaults = normalizeUiState({});
 
+test('palette sharing is explicit and independent of simultaneous appearance and library saves', async t => {
+  const file = await profile(t);
+  const store = new UiStore(file);
+  for (const value of [false, 1, 'true', null, {}]) {
+    assert.equal(parseUiState(JSON.stringify({ paletteBridge: value })).paletteBridge, undefined);
+  }
+  assert.equal(store.read().paletteBridge, undefined);
+  const dark = { ...defaults.appearance, theme: 'dark' };
+  const shuffle = { ...defaults.library, playbackMode: 'shuffle' };
+  await Promise.all([store.saveAppearance(dark), store.savePaletteBridge(true), store.saveLibrary(shuffle)]);
+  const reopened = new UiStore(file);
+  assert.deepEqual(reopened.read(), { appearance: dark, library: shuffle, paletteBridge: true });
+  await Promise.all([reopened.savePaletteBridge(false), reopened.saveLibrary(shuffle)]);
+  assert.deepEqual(new UiStore(file).read(), { appearance: dark, library: shuffle });
+});
+
 test('personal FM is explicit, account-only and independent of the previous playback mode', async t => {
   const file = await profile(t);
   const item = id => ({ song: { ...demoSongs[0], source: 'netease', id }, fromAccount: true });

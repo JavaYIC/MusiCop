@@ -136,6 +136,8 @@ export interface UserLibrary {
 export interface UiState {
   appearance: UiAppearance;
   library: UserLibrary;
+  /** Desktop opt-in. Absent on existing profiles and when disabled. */
+  paletteBridge?: boolean;
   /** Transient read status. Never persisted as part of the profile. */
   storageStatus?: 'recovered' | 'unavailable';
 }
@@ -252,6 +254,8 @@ export interface MusicApi {
 
 interface DesktopPlugins {
   setPluginEnabled(id: string, enabled: boolean): Promise<boolean>;
+  paletteBridge(command: import('./palette.js').PaletteCommand): Promise<import('./palette.js').PaletteStatus>;
+  publishPalette(colors: import('./palette.js').PaletteColor[], trackChanged: boolean): Promise<void>;
 }
 
 interface DesktopDiscovery {
@@ -266,6 +270,7 @@ interface DesktopDiscovery {
 export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery {}
 
 export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery> {
+  onPaletteStatus?(listener: (state: import('./palette.js').PaletteStatus) => void): () => void;
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;

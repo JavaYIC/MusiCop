@@ -27,6 +27,7 @@ import { migrateLegacyProfile } from './profile-migration.js';
 import { launchFromDesktop, redirectedProfile } from './profile-launch.js';
 import { AudioSourceError, RemoteAudio } from './remote-audio.js';
 import { UiStore } from './ui-store.js';
+import { PaletteService } from './palette-service.js';
 import { createUpdates } from './updates.js';
 
 class UserError extends Error {}
@@ -192,6 +193,13 @@ function connectWindow(
     'fullscreen', 'exit-fullscreen', 'cover-move', 'cover-resize', 'cover-drag', 'cover-release',
   ]);
   let window: BrowserWindow | null = null;
+  const palette = new PaletteService(status => {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+        window.webContents.getURL() === playerUrl) {
+      window.webContents.send('music:palette-status', status);
+    }
+  });
+  app.on('will-quit', () => palette.stop());
   let desktop: DesktopWindows | null = null;
   let installDialogOpen = false;
   let prepareRestart: (() => Promise<boolean>) | undefined;
@@ -212,10 +220,13 @@ function connectWindow(
       return;
     }
     window = player.createWindow();
+    if (ui.read().paletteBridge) palette.start();
+    window.webContents.on('render-process-gone', () => palette.publish([], false));
     prepareRestart = guardWindowClose(window, language, remoteAudio);
     desktop = new DesktopWindows(window, window.webContents.session, userData);
     desktop.setLanguage(language());
     window.once('closed', () => {
+      palette.stop();
       planner.resetSession();
       sandbox.dispose();
       prepareRestart = undefined;
@@ -408,6 +419,25 @@ function connectWindow(
   });
   handle('uninstallPlugin', id => validateId(id).startsWith('lx:') ? lx.uninstall(id) : catalog.uninstall(id));
   handle('uiState', async () => ui.read());
+  handle('paletteBridge', async command => {
+    if (command === 'status') return palette.status;
+    if (command === 'retry') {
+      if (ui.read().paletteBridge && palette.status !== 'off') palette.start();
+      return palette.status;
+    }
+    if (command !== 'enable' && command !== 'disable') throw new UserError('无效的配色联动操作。');
+    const enabled = command === 'enable';
+    // Stop immediately, even if the profile cannot currently be written.
+    if (!enabled) palette.stop();
+    const owner = window;
+    await ui.savePaletteBridge(enabled);
+    if (owner === window && owner && !owner.isDestroyed()) {
+      if (enabled) palette.start();
+      else palette.stop();
+    }
+    return palette.status;
+  });
+  handle('publishPalette', async (colors, changed) => palette.publish(colors, changed));
   handle('updateStatus', async () => updates.status());
   handle('installUpdate', async () => updates.install());
   handle('saveAppearance', async (appearance) => {

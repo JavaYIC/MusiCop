@@ -261,9 +261,16 @@ export function librarySnapshot(value: UserLibrary): UserLibrary {
   return clean;
 }
 
+function readSections(data: Record<string, unknown>, mode: ReadMode): UiState {
+  return {
+    appearance: normalizeAppearance(data.appearance),
+    library: normalizeLibrary(data.library, mode),
+    ...(data.paletteBridge === true && { paletteBridge: true }),
+  };
+}
+
 export function normalizeUiState(value: unknown): UiState {
-  const data = record(value);
-  return { appearance: normalizeAppearance(data.appearance), library: normalizeLibrary(data.library) };
+  return readSections(record(value), 'normalize');
 }
 
 // Missing fields are valid in older profiles. A malformed container must never
@@ -276,5 +283,5 @@ export function parseUiState(raw: string): UiState {
   for (const key of ['appearance', 'library']) {
     if (key in profile && !validRecord(profile[key])) throw new Error('Invalid profile section');
   }
-  return { appearance: normalizeAppearance(profile.appearance), library: normalizeLibrary(profile.library, 'stored') };
+  return readSections(profile, 'stored');
 }

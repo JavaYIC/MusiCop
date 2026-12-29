@@ -52,6 +52,13 @@ const music: RendererMusicApi = {
   playlistTracks: (source, id, mode) => call('playlistTracks', source, id, mode),
   plugins: () => call('plugins'),
   setPluginEnabled: (id, enabled) => call('setPluginEnabled', id, enabled),
+  paletteBridge: command => call('paletteBridge', command),
+  publishPalette: (colors, changed) => call('publishPalette', colors, changed),
+  onPaletteStatus: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, state: import('../shared/palette.js').PaletteStatus) => listener(state);
+    ipcRenderer.on('music:palette-status', receive);
+    return () => ipcRenderer.removeListener('music:palette-status', receive);
+  },
   installPlugin: () => call('installPlugin'),
   uninstallPlugin: (id) => call('uninstallPlugin', id),
   uiState: () => call('uiState'),
