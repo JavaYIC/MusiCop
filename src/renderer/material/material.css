@@ -246,12 +246,6 @@
   border-radius: 28px;
   background: var(--panel);
 }
-:root.my-floating[data-presentation="library"][data-window-mode="normal"]:not([data-platform="ios"]) .player {
-  margin: 0 12px 9px;
-  border: 1px solid color-mix(in srgb, var(--my-ink) 12%, transparent);
-  border-radius: 32px;
-  box-shadow: 0 3px 9px #0001;
-}
 :root.my-transparent[data-presentation="library"][data-window-mode="normal"] .app-shell::before {
   content: "";
   position: absolute;

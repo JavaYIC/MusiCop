@@ -3,7 +3,8 @@
 
 /* Keep the transport centered even as titles, timers and download access change. */
 :root[data-presentation="library"][data-window-mode="normal"]:not([data-platform="ios"]) {
-  --footer-height: 80px;
+  --player-height: 80px;
+  --footer-height: var(--player-height);
   --rail-offset: 0px;
 
   .player {
@@ -16,14 +17,22 @@
   }
   &[data-skin="material"]:not(.my-transparent) .player { background-color: var(--my-background); }
   &.my-floating {
-    --footer-height: 92px;
-    --rail-offset: 12px;
+    --player-inset: 12px;
+    --player-radius: 18px;
+    --footer-height: calc(var(--player-height) + var(--player-inset));
+    /* The rail ends one thumb radius beyond each straight corner tangent. */
+    --rail-offset: calc(var(--player-radius) - 6px);
     .player {
-      margin: 0 12px 12px;
-      border-radius: 18px;
-      box-shadow: 0 3px 9px #0001;
+      margin: 0 var(--player-inset) var(--player-inset);
+      border-radius: var(--player-radius);
+      box-shadow: 0 4px 18px #0003;
     }
-    .inline-lyric:not(.bar-attached) { --bar-gap: 12px; }
+    /* Leave the shadow clear of scrolling rows. Lyrics use the actual bar top. */
+    .workspace { margin-block-end: 20px; }
+    .inline-lyric { --bar-edge: calc(var(--player-inset) + var(--player-radius)); }
+    @media (prefers-reduced-motion: no-preference) {
+      #seek::-webkit-slider-thumb { transition: opacity 200ms ease; }
+    }
   }
 
   .player-leading {

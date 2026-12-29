@@ -510,7 +510,6 @@ button.lyric-line:hover { color: var(--text); background: var(--surface-hover); 
 .inline-lyric[data-y="center"] { align-items: center; }
 .inline-lyric[data-y="bottom"] { align-items: flex-end; }
 .inline-lyric.bar-interactive .mc-bar-surface { pointer-events: auto; }
-.my-floating .inline-lyric { --bar-gap: 24px; --bar-edge: 30px; }
 .inline-lyric.bar-attached { --bar-gap: 0px; }
 .inline-lyric.bar-docked { left: var(--bar-edge); right: var(--bar-edge); }
 @media (max-width: 900px) {

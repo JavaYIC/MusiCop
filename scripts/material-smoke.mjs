@@ -29,12 +29,21 @@ const changed = before => page.waitForFunction(previous => {
 async function launch(expected) {
   app = await _electron.launch({
     executablePath: exe, timeout: 15000,
-    args: [...(exe ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN'],
+    args: [...(exe ? [] : [project]), '--user-data-dir=' + profile, '--mute-audio', '--lang=zh-CN',
+      '--host-resolver-rules=MAP * ~NOTFOUND'],
     env: { ...process.env, PORTABLE_EXECUTABLE_DIR: profile },
   });
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
+  // Keep the cover and playback fixtures independent of online recommendations.
+  await app.evaluate(({ app }) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const provider = load('./dist/main/netease.js').NeteaseProvider.prototype;
+    provider.account = async () => null;
+    provider.homeNewSongs = provider.homePlaylists = provider.playlists = async () => [];
+    provider.searchHint = async () => ({ display: 'Search', query: 'Search' });
+  });
   page = await app.firstWindow();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(12000);
   page.on('pageerror', error => errors.push(error.name));
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   await skin(expected);
@@ -72,7 +81,8 @@ async function inputHex(selector, value) {
 }
 
 async function playSample(id) {
-  await click('#search-results [data-song-id="' + id + '"] .track-select');
+  if (!await page.locator('#coast-track-rows').isVisible()) await click('#coast-list');
+  await click('#coast-track-rows [data-song-id="' + id + '"] .track-select');
   await page.waitForFunction(name => {
     const cover = document.querySelector('#player-cover');
     const audio = document.querySelector('#audio');
@@ -81,6 +91,46 @@ async function playSample(id) {
   }, id);
   await click('#play-toggle');
   await page.waitForFunction(() => document.querySelector('#audio').paused);
+}
+
+async function checkFloatingBar() {
+  const cdp = await page.context().newCDPSession(page);
+  for (const [width, height] of [[820, 560], [1280, 800], [1920, 1080]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await page.waitForFunction(w => innerWidth === w, width);
+    const layout = await page.evaluate(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const bar = rect('.player'), rail = rect('#seek'), play = rect('#play-toggle');
+      const style = getComputedStyle(document.querySelector('.player'));
+      return {
+        inset: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom], height: bar.height,
+        radius: style.borderRadius, shadow: style.boxShadow, border: style.borderTopWidth,
+        matchesTheme: style.backgroundColor === getComputedStyle(document.querySelector('.app-shell')).backgroundColor,
+        rail: [rail.left - bar.left, bar.right - rail.right, rail.top - bar.top, rail.height],
+        centered: Math.abs(play.left + play.width / 2 - innerWidth / 2) < 1,
+        gap: bar.top - rect('.library').bottom,
+      };
+    });
+    assert.deepEqual(layout.inset, [12, 12, 12]);
+    assert.equal(layout.height, 80);
+    assert.equal(layout.radius, '18px');
+    assert.equal(layout.border, '0px');
+    assert.match(layout.shadow, /0px 4px 18px/);
+    assert.deepEqual(layout.rail, [12, 12, -5, 14]);
+    assert.ok(layout.centered && layout.matchesTheme && layout.gap >= 20, JSON.stringify(layout));
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await cdp.detach();
+  const rail = await page.locator('#seek').boundingBox();
+  await page.mouse.move(rail.x + 7, rail.y + 7);
+  await page.mouse.down();
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + 7, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#audio');
+    return audio.paused && !audio.seeking && Math.abs(audio.currentTime - audio.duration / 2) < .2;
+  });
+  console.log('Floating bar geometry, theme, clearance and seek dragging passed.');
 }
 
 async function measurePalette() {
@@ -251,19 +301,28 @@ try {
   assert.equal(await logoFill(), 'rgb(191, 84, 247)');
   const floating = page.locator('#my-floating');
   const original = await floating.isChecked();
+  assert.equal(original, false);
   await floating.evaluate(input => input.click());
   assert.equal(await floating.isChecked(), !original);
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('my-floating')), !original);
   await escape(panel);
+  await checkFloatingBar();
   await click('#show-now');
   await page.locator('#now-settings').waitFor();
+  assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).marginBottom), '0px');
   await click('#close-now');
+  await click('#window-mini');
+  await page.locator('#mini-restore').waitFor();
+  assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).marginBottom), '0px');
+  await click('#mini-restore');
+  await page.locator('html[data-window-mode="normal"]').waitFor();
   await exit();
 
   await launch('material');
   await waitColor('#bf54f7');
   assert.equal(await page.locator('html').getAttribute('data-scheme'), 'custom');
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('my-floating')), !original);
+  assert.equal(await page.locator('.player').evaluate(el => getComputedStyle(el).marginBottom), '12px');
   await openPalette();
   assert.equal(await page.locator('#my-floating').isChecked(), !original);
   assert.equal((await page.locator('#my-primary-hex').inputValue()).toLowerCase(), '#bf54f7');
