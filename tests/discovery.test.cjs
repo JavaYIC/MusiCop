@@ -118,6 +118,19 @@ test('podcast categories, keyword search, navigation and order validate each pub
     { ...episodes, id: '../1' }, { ...episodes, id: '0' }, { ...episodes, cursor: -1 }]) assert.throws(() => discoveryUrl(q));
 });
 
+test('podcast directory offsets follow the requested slots even if featured shows change the number of results', () => {
+  for (const length of [23, 27]) {
+    const djRadios = Array.from({ length }, (_, i) => ({ id: 1 + i, name: 'Radio ' + i }));
+    const raw = { code: 200, djRadios, hasMore: true };
+    const page = discoveryResult(radio, raw);
+    assert.equal(page.items.length, length);
+    assert.equal(page.next, 24);
+    assert.equal(discoveryResult({ ...radio, cursor: page.next }, raw).next, 48);
+    assert.equal(discoveryResult(radio, { ...raw, hasMore: false }).next, undefined);
+    assert.equal(discoveryResult(radio, { ...raw, djRadios: [] }).next, undefined);
+  }
+});
+
 test('only the matching podcast recording is eligible, even on a page of previews or paid episodes', () => {
   const skipped = [{ ...program, mainSong: null }, { ...program, mainTrackId: 12 }, { ...program, radio: { id: 40 } },
     { ...program, preview: true }, { ...program, programFeeType: 1 }, { ...program, freeTrialInfo: {} },

@@ -198,11 +198,12 @@ export function discoveryResult(q: DiscoveryQuery, raw: unknown, parseSong?: (va
     case 'podcasts': {
       const search = q.query.trim();
       const result = search ? record(data.result) : data;
-      // Some categories send a few more or fewer rows than the page size.
+      // The directory can feature extra radios or omit positions. Its offset
+      // counts requested slots, while search counts actual results.
       const values = list(search && result.djRadiosCount === 0 ? [] : result.djRadios, 60);
       const items = rows(values, podcast);
-      const offset = q.cursor + values.length;
-      const more = search ? number(result.djRadiosCount) > offset : data.more === true;
+      const offset = q.cursor + (search ? values.length : pageSize);
+      const more = search ? number(result.djRadiosCount) > offset : (data.hasMore ?? data.more) === true;
       return { kind: q.kind, items, next: items.length && more && offset <= 100_000 ? offset : undefined };
     }
     case 'episodes': {
