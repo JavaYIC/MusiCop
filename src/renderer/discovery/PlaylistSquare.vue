@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { premiumTopics, squareFilters, type SquareOrder } from '../../shared/discovery.js';
+import { premiumTopics, squareFilters, type SquareOrder, type SquarePlaylist } from '../../shared/discovery.js';
 import type { Playlist, RendererMusicApi } from '../../shared/contracts.js';
 import CoverArt from '../components/CoverArt.vue';
 import { t, type Language } from '../i18n.js';
@@ -15,10 +15,13 @@ const props = defineProps<{
   active: boolean; language: Language; api: RendererMusicApi; opening?: string; session: number;
 }>();
 const emit = defineEmits<{ open: [playlist: Playlist]; start: [playlist: Playlist] }>();
-const orders = ['hot', 'new', 'quality'] as const;
-const orderKeys = { hot: 'square.hot', new: 'square.new', quality: 'square.quality' } as const;
+const orders = ['hot', 'updated', 'quality'] as const;
+const orderKeys = { hot: 'square.hot', updated: 'square.updated', quality: 'square.quality' } as const;
 const groups = ['square.language', 'square.genre', 'square.scene', 'square.mood'] as const;
-const order = ref<SquareOrder>('hot');
+const order = ref<SquareOrder | 'updated'>('hot');
+// NetEase's "new" directory can be empty even for the all category. Offer
+// a local sort of the loaded playlists, without requesting the same pages again.
+const directory = computed<SquareOrder>(() => order.value === 'quality' ? 'quality' : 'hot');
 const topic = ref('全部');
 const expanded = ref(false);
 const grid = ref<HTMLElement>();
@@ -27,17 +30,25 @@ const frequent = computed(() => {
   return topic.value === '全部' || defaults.includes(topic.value) ? defaults : [topic.value, ...defaults.slice(0, -1)];
 });
 const filters = computed(() => squareFilters.map(row => row.filter(tag => order.value !== 'quality' || premiumTopics.has(tag))));
-const { items, busy, failure, more, refresh, advance } = useCatalog<Playlist>(
-  () => props.active, () => order.value + ':' + topic.value,
+const { items, busy, failure, more, refresh, advance } = useCatalog<SquarePlaylist>(
+  () => props.active, () => directory.value + ':' + topic.value,
   async cursor => {
-    const page = await props.api.discover({ kind: 'square', order: order.value, topic: topic.value, cursor });
+    const page = await props.api.discover({ kind: 'square', order: directory.value, topic: topic.value, cursor });
     if (page.kind !== 'square') throw new Error('Unexpected catalog');
     return page;
   },
 );
-const cards = computed(() => items.value.map(list => ({ list, count: playCountLabel(list.playCount, props.language) })));
+const ordered = computed(() => order.value === 'updated'
+  ? [...items.value].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)) : items.value);
+const cards = computed(() => {
+  const dates = new Intl.DateTimeFormat(props.language === 'en' ? 'en-GB' : 'zh-CN');
+  return ordered.value.map(list => ({
+    list, count: playCountLabel(list.playCount, props.language),
+    date: order.value === 'updated' && list.updatedAt ? dates.format(list.updatedAt) : undefined,
+  }));
+});
 
-function chooseOrder(value: SquareOrder) {
+function chooseOrder(value: typeof orders[number]) {
   if (value === 'quality' && !premiumTopics.has(topic.value)) topic.value = '全部';
   order.value = value;
 }
@@ -48,12 +59,12 @@ function chooseTopic(value: string) {
 
 // Warm only the actual viewport, plus a row ahead. The shared cache limits
 // parallel reads and discards queued work on navigation or account changes.
-watch([items, grid, () => props.active, () => props.session], ([lists, host, active], _, cleanup) => {
+watch([ordered, grid, () => props.active, () => props.session], ([lists, host, active], _, cleanup) => {
   if (!host || !active || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
   const visible = new Set<Element>();
   const byCard = new Map(Array.from(host.children, (card, i) => [card, lists[i]]));
   const observer = new IntersectionObserver(events => {
-    if (!props.active || lists !== items.value) return;
+    if (!props.active || lists !== ordered.value) return;
     for (const event of events) {
       if (event.isIntersecting) visible.add(event.target);
       else visible.delete(event.target);
@@ -71,6 +82,7 @@ watch([items, grid, () => props.active, () => props.session], ([lists, host, act
     <h1>{{ t('square.title') }}</h1>
     <div class="chart-order" role="group" :aria-label="t('square.sort')">
       <button v-for="value in orders" :key="value" :aria-pressed="order === value"
+        :title="value === 'updated' ? t('square.updateOrder') : undefined"
         @click="chooseOrder(value)">{{ t(orderKeys[value]) }}</button>
     </div>
     <button class="icon-button discover-refresh" :disabled="busy" :title="t('ui.refresh')"
@@ -93,7 +105,7 @@ watch([items, grid, () => props.active, () => props.session], ([lists, host, act
     </div>
   </div>
   <div ref="grid" class="discover-grid" :aria-busy="busy">
-    <article v-for="{ list, count } in cards" :key="list.id" class="chart-card square-card"
+    <article v-for="{ list, count, date } in cards" :key="list.id" class="chart-card square-card"
       :data-playlist-id="list.id" v-playlist-preview="list">
       <div class="chart-art">
         <button class="coast-cover chart-open" :title="list.name" :aria-label="list.name" @click="emit('open', list)">
@@ -108,7 +120,8 @@ watch([items, grid, () => props.active, () => props.session], ([lists, host, act
         </button>
       </div>
       <button class="discover-name" :title="list.name" @click="emit('open', list)">{{ list.name }}</button>
-      <p class="discover-meta"><span v-if="list.creator">{{ list.creator }}</span>
+      <p class="discover-meta"><span v-if="date">{{ t('square.updateDate', { date }) }}</span>
+        <span v-else-if="list.creator">{{ list.creator }}</span>
         <span v-if="list.trackCount">{{ t(list.trackCount === 1 ? 'app.oneTrack' : 'app.trackCount', { count: list.trackCount }) }}</span></p>
     </article>
   </div>

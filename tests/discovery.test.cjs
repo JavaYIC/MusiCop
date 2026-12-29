@@ -15,7 +15,10 @@ test('playlist catalog uses only explicit categories and stable offset or timest
   assert.equal(url.searchParams.get('order'), 'hot');
   const result = discoveryResult(square, { code: 200, more: true, playlists: [row, {}, row] });
   assert.deepEqual(result.items, [{ id: '42', name: '歌单', cover: 'https://p1.music.126.net/a.jpg',
-    creator: '作者', playCount: 92345, trackCount: 40, source: 'netease' }]);
+    creator: '作者', playCount: 92345, trackCount: 40, source: 'netease', updatedAt: row.updateTime }]);
+  assert.throws(() => discoveryUrl({ ...square, order: 'new' }));
+  assert.equal(discoveryResult(square, { code: 200, playlists: [{ ...row, trackUpdateTime: 1710000000000 }] })
+    .items[0].updatedAt, 1710000000000);
   assert.equal(result.next, 3);
   const quality = { ...square, order: 'quality' };
   const premium = { code: 200, more: true, playlists: [row] };

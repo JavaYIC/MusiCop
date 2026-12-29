@@ -9,7 +9,8 @@ export const squareFilters = [
 ] as const;
 export const premiumTopics = new Set(['全部', ...squareFilters[0], ...squareFilters[1].filter(x => x !== 'R&B/Soul'), '运动']);
 const topics = new Set<string>(['全部', ...squareFilters.flat()]);
-export type SquareOrder = 'hot' | 'new' | 'quality';
+export type SquareOrder = 'hot' | 'quality';
+export interface SquarePlaylist extends Playlist { updatedAt?: number }
 export const artistAreas = [-1, 7, 96, 8, 16, 0] as const;
 export const artistTypes = [-1, 1, 2, 3] as const;
 export interface ArtistCard {
@@ -50,7 +51,7 @@ export interface CatalogPage<T> { items: T[]; next?: number }
 export type DiscoveryPage =
   | ({ kind: 'podcasts' } & CatalogPage<Podcast>)
   | ({ kind: 'episodes' } & CatalogPage<PodcastEpisode>)
-  | ({ kind: 'square' } & CatalogPage<Playlist>)
+  | ({ kind: 'square' } & CatalogPage<SquarePlaylist>)
   | ({ kind: 'artists' } & CatalogPage<ArtistCard>)
   | ({ kind: 'artist' | 'album' } & CatalogPage<Song>)
   | ({ kind: 'albums' } & CatalogPage<AlbumCard>);
@@ -109,7 +110,7 @@ export function discoveryUrl(q: DiscoveryQuery): URL {
         if (!premiumTopics.has(q.topic) || !Number.isSafeInteger(q.cursor) || q.cursor < 0 || q.cursor > 9_999_999_999_999) break;
         return at('playlist/highquality/list', { cat: q.topic, limit, lasttime: String(q.cursor), total: 'true' });
       }
-      if (q.order !== 'new' && q.order !== 'hot') break;
+      if (q.order !== 'hot') break;
       return at('playlist/list', { cat: q.topic, order: q.order, limit, offset: pageOffset(q.cursor), total: 'true' });
     }
   }
@@ -135,11 +136,13 @@ function rows<T extends { id: string }>(values: unknown[], convert: (item: Recor
   return [...result.values()];
 }
 
-function playlist(item: Record<string, unknown>): Playlist | undefined {
+function playlist(item: Record<string, unknown>): SquarePlaylist | undefined {
   const name = label(item.name);
   if (!name) return;
+  const updated = number(item.trackUpdateTime) || number(item.updateTime);
   return {
     id: identifier(item.id), name, source: 'netease',
+    updatedAt: updated && updated < 8.64e15 ? updated : undefined,
     cover: neteaseCdnUrl(item.coverImgUrl)?.href,
     creator: label(record(item.creator).nickname, 80) || undefined,
     trackCount: number(item.trackCount), playCount: number(item.playCount) || undefined,

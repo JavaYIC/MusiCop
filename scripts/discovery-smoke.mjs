@@ -87,6 +87,7 @@ try {
         if (q.topic === '日语') await new Promise(resolve => { fixture.release = resolve; });
         return { kind: q.kind, items: Array.from({ length: 24 }, (_, i) => ({
           id: String(i + 1 + q.cursor), name: q.topic + q.order + (i + 1),
+          updatedAt: 1700000000000 + (q.cursor + i) * 86400000,
           creator: i === 0 ? 'Long name '.repeat(14) : 'Creator', source: 'netease', trackCount: 12, playCount: 175000,
         })), next: q.cursor === 0 ? 24 : undefined };
       }
@@ -138,6 +139,13 @@ try {
   assert.ok((await fixture()).previews > 0);
   await click(square + '.discover-more');
   await page.locator('[data-playlist-id="48"]').waitFor();
+  const beforeSort = (await fixture()).reads;
+  await click(square + '.chart-order button:text-is("最近更新")');
+  assert.equal(await page.locator('.square-card').first().getAttribute('data-playlist-id'), '48');
+  assert.match(await page.locator('.square-card .discover-meta').first().innerText(), /^202[34].*更新/);
+  await click(square + '.chart-order button:text-is("热门")');
+  assert.equal(await page.locator('.square-card').first().getAttribute('data-playlist-id'), '1');
+  assert.equal((await fixture()).reads, beforeSort);
   await click('.square-expand');
   await click('#square-topics button:text-is("治愈")');
   await page.locator('.square-card .discover-name:text-is("治愈hot1")').waitFor();
