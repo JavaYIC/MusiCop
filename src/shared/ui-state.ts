@@ -266,6 +266,7 @@ function readSections(data: Record<string, unknown>, mode: ReadMode): UiState {
     appearance: normalizeAppearance(data.appearance),
     library: normalizeLibrary(data.library, mode),
     ...(data.paletteBridge === true && { paletteBridge: true }),
+    ...(data.paletteHud === true && { paletteHud: true }),
   };
 }
 

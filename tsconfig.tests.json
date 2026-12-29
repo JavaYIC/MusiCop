@@ -8,6 +8,7 @@
     "src/shared/**/*.ts",
     "src/main/ui-store.ts",
     "src/main/palette-service.ts",
+    "src/main/palette-layout.ts",
     "src/main/mapping-store.ts",
     "src/main/netease.ts",
     "src/main/update-session.ts",

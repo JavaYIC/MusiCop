@@ -13,9 +13,11 @@ export interface PaletteColor {
 
 export type PaletteStatus = 'off' | 'starting' | 'waiting' | 'occupied' | 'unavailable' | 'listening';
 export type PaletteCommand = 'status' | 'enable' | 'disable' | 'retry';
+export type PaletteHudCommand = 'status' | 'enable' | 'disable' | 'reset';
+export type PaletteHudStatus = 'off' | 'on' | 'failed';
 
 /** Build the wire object from a narrow allowlist, never serialize the IPC input verbatim. */
-export function paletteJson(value: unknown): string | undefined {
+export function paletteColors(value: unknown): PaletteColor[] | undefined {
   if (!Array.isArray(value) || value.length > 5) return;
   const colors: PaletteColor[] = [];
   let sum = 0;
@@ -32,5 +34,33 @@ export function paletteJson(value: unknown): string | undefined {
     sum += weight;
   }
   if (colors.length && Math.abs(sum - 1) > 0.0001) return;
-  return JSON.stringify({ version: 1, colors });
+  return colors;
+}
+
+export function paletteJson(value: unknown): string | undefined {
+  const colors = paletteColors(value);
+  if (colors) return JSON.stringify({ version: 1, colors });
+}
+
+/** Share the exact same tenths across the plugin preview and the floating cards. */
+export function paletteCards(colors: readonly PaletteColor[]) {
+  const sum = colors.reduce((total, color) => total + color.weight, 0);
+  if (!sum) return [];
+  const units = colors.map(color => color.weight / sum * 1000);
+  const rounded = units.map(Math.floor);
+  const left = 1000 - rounded.reduce((total, value) => total + value, 0);
+  const tails = units.map((value, index) => ({ index, tail: value - rounded[index] }));
+  for (const { index } of tails.sort((a, b) => b.tail - a.tail).slice(0, left)) rounded[index]++;
+  return colors.map(({ hex }, index) => ({
+    hex, percent: rounded[index] / 10 + '%', ink: cardInk(hex),
+  }));
+}
+
+function cardInk(hex: string): string {
+  const linear = (start: number) => {
+    const component = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return component <= 0.04045 ? component / 12.92 : ((component + 0.055) / 1.055) ** 2.4;
+  };
+  const light = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+  return (light + 0.05) ** 2 >= 0.0525 ? '#000000' : '#FFFFFF';
 }

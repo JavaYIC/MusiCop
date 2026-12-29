@@ -54,6 +54,10 @@ export class UiStore {
     return this.enqueue({ paletteBridge: enabled });
   }
 
+  async savePaletteHud(enabled: boolean): Promise<void> {
+    return this.enqueue({ paletteHud: enabled });
+  }
+
   // Compose against the last successful commit, not against a stale IPC snapshot.
   private enqueue(patch: Partial<UiState>): Promise<void> {
     if (this.state.storageStatus === 'unavailable') return Promise.reject(new Error('Profile is read-only'));
@@ -62,6 +66,7 @@ export class UiStore {
       appearance: patch.appearance ?? this.state.appearance,
       library: patch.library ?? this.state.library,
       ...((patch.paletteBridge ?? this.state.paletteBridge) === true && { paletteBridge: true }),
+      ...((patch.paletteHud ?? this.state.paletteHud) === true && { paletteHud: true }),
     }));
     this.pending = write.catch(() => {}).finally(() => { this.writes--; });
     return write;

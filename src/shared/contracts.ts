@@ -138,6 +138,7 @@ export interface UiState {
   library: UserLibrary;
   /** Desktop opt-in. Absent on existing profiles and when disabled. */
   paletteBridge?: boolean;
+  paletteHud?: boolean;
   /** Transient read status. Never persisted as part of the profile. */
   storageStatus?: 'recovered' | 'unavailable';
 }

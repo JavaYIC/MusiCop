@@ -27,6 +27,24 @@ test('palette sharing is explicit and independent of simultaneous appearance and
   assert.deepEqual(new UiStore(file).read(), { appearance: dark, library: shuffle });
 });
 
+test('a floating palette can run by itself and changing it preserves every other preference', async t => {
+  const file = await profile(t);
+  for (const value of [false, 1, 'on', null, {}]) {
+    assert.equal(parseUiState(JSON.stringify({ paletteHud: value })).paletteHud, undefined);
+  }
+  const store = new UiStore(file);
+  const dark = { ...defaults.appearance, theme: 'dark' };
+  const shuffle = { ...defaults.library, playbackMode: 'shuffle' };
+  await Promise.all([store.savePaletteHud(true), store.saveAppearance(dark), store.saveLibrary(shuffle)]);
+  const reopened = new UiStore(file);
+  assert.deepEqual(reopened.read(), { appearance: dark, library: shuffle, paletteHud: true });
+  await Promise.all([reopened.savePaletteBridge(true), reopened.savePaletteHud(false)]);
+  assert.deepEqual(new UiStore(file).read(), { appearance: dark, library: shuffle, paletteBridge: true });
+  await Promise.all([reopened.savePaletteHud(true), reopened.saveLibrary(shuffle)]);
+  assert.equal(new UiStore(file).read().paletteBridge, true);
+  assert.equal(new UiStore(file).read().paletteHud, true);
+});
+
 test('personal FM is explicit, account-only and independent of the previous playback mode', async t => {
   const file = await profile(t);
   const item = id => ({ song: { ...demoSongs[0], source: 'netease', id }, fromAccount: true });

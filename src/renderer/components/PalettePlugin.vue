@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { paletteAddress, type PaletteCommand } from '../../shared/palette.js';
+import { paletteAddress, paletteCards, type PaletteCommand } from '../../shared/palette.js';
 import type { PaletteView } from '../palette/controller.js';
 import { copyText } from '../clipboard.js';
 import { t } from '../i18n.js';
@@ -9,14 +9,7 @@ const props = defineProps<{ view: PaletteView; language: string }>();
 const emit = defineEmits<{ command: [action: PaletteCommand]; notice: [message: string] }>();
 const enabled = computed(() => props.view.status !== 'off');
 const retryable = computed(() => ['occupied', 'unavailable'].includes(props.view.status));
-const swatches = computed(() => {
-  const values = props.view.colors.map(({ weight }) => weight * 1000);
-  const units = values.map(Math.floor);
-  const remaining = 1000 - units.reduce((sum, value) => sum + value, 0);
-  const order = values.map((value, index) => ({ index, tail: value - units[index] }));
-  for (const { index } of order.sort((a, b) => b.tail - a.tail).slice(0, remaining)) units[index]++;
-  return props.view.colors.map(({ hex }, i) => ({ hex, percent: units[i] / 10 + '%' }));
-});
+const swatches = computed(() => paletteCards(props.view.colors));
 async function copyAddress() {
   emit('notice', t(await copyText(paletteAddress) ? 'palette.copied' : 'palette.copyFailed'));
 }
