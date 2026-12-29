@@ -144,9 +144,18 @@ export class LyricsPanel {
   private onStudyError = () => {};
 
   update(settings: LyricPreferences): void {
+    const previous = this.settings;
     this.settings = settings;
-    if (this.current) this.show(this.current.lyrics, this.position, this.current.song);
-    else this.updateToggles();
+    if (this.current && (previous.timedLyrics !== settings.timedLyrics ||
+        previous.wordLyrics !== settings.wordLyrics || previous.studyMode !== settings.studyMode ||
+        previous.automaticLyrics !== settings.automaticLyrics)) {
+      this.show(this.current.lyrics, this.position, this.current.song);
+      return;
+    }
+    // Both annotation layers belong to the same analysis. Rebuilding here
+    // would expose the plain lyric and reset the active word and line loop.
+    this.updateToggles();
+    this.centerActive(false);
   }
 
   constructor(
@@ -313,11 +322,9 @@ export class LyricsPanel {
     this.updateToggles();
     this.sync(currentTime);
     if (this.japanese && this.settings.studyMode) {
-      this.study.render(this.originals, this.lines, song.source === 'netease' ? song.id : '', {
-        readings: this.settings.studyReadings, glosses: this.settings.studyGlosses,
-      }, () => {
+      this.study.render(this.originals, this.lines, song.source === 'netease' ? song.id : '', () => {
         this.sync(this.position);
-        this.centerActive();
+        this.centerActive(false);
       }, this.onStudyError);
     }
   }
@@ -380,6 +387,8 @@ export class LyricsPanel {
     get('study-toggle').setAttribute('aria-pressed', String(studying));
     this.scroll.dataset.translation = String(this.translated);
     this.scroll.dataset.pronunciation = String(this.pronunciation);
+    this.scroll.dataset.studyReadings = String(studying && this.settings.studyReadings);
+    this.scroll.dataset.studyGlosses = String(studying && this.settings.studyGlosses);
     const translation = get<HTMLButtonElement>('lyric-translation-toggle');
     const pronunciation = get<HTMLButtonElement>('lyric-pronunciation-toggle');
     translation.hidden = !this.lines.some(line => line.translation && line.translation !== line.text);

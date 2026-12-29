@@ -6,7 +6,6 @@ import './study.css';
 export { hasStudyJapanese } from './language.js';
 
 type Line = StudyInput & { words?: readonly TimedWord[] };
-type Options = { readings: boolean; glosses: boolean };
 
 function span(name: string, text?: string): HTMLSpanElement {
   const element = document.createElement('span');
@@ -15,7 +14,7 @@ function span(name: string, text?: string): HTMLSpanElement {
   return element;
 }
 
-function layout(blocks: StudyBlock[], line: Line, options: Options): DocumentFragment {
+function layout(blocks: StudyBlock[], line: Line): DocumentFragment {
   const content = document.createDocumentFragment();
   const timed = line.words?.map(word => word.text).join('') === line.text ? line.words : undefined;
   let offset = 0;
@@ -27,7 +26,7 @@ function layout(blocks: StudyBlock[], line: Line, options: Options): DocumentFra
       group.dataset.studyWord = block.text;
       group.dataset.studyLookup = block.lookup;
     }
-    const showReading = options.readings && block.units.some(unit => unit.romaji);
+    const showReading = block.units.some(unit => unit.romaji);
     for (const unit of block.units) {
       const part = span('study-unit');
       if (showReading) {
@@ -42,7 +41,7 @@ function layout(blocks: StudyBlock[], line: Line, options: Options): DocumentFra
       part.append(glyph);
       surface.append(part);
     }
-    if (options.glosses && block.gloss) {
+    if (block.gloss) {
       const gloss = span('study-gloss', block.gloss);
       gloss.lang = 'zh-CN';
       group.append(gloss);
@@ -125,7 +124,7 @@ export class LyricsStudy {
     if (!this.worker) return;
     this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
     window.clearTimeout(this.timer);
-    // Fast song switches and reading/gloss toggles can reuse the index.
+    // Fast song switches can reuse the index.
     this.timer = window.setTimeout(() => this.dispose(), 15_000);
   }
 
@@ -137,7 +136,7 @@ export class LyricsStudy {
 
   render(
     originals: readonly HTMLElement[], lines: readonly Line[], songId: string,
-    options: Options, onReady: () => void, onError: () => void,
+    onReady: () => void, onError: () => void,
   ): void {
     this.clear();
     // Lyrics can come from an untrusted catalogue. Keep oversized payloads in
@@ -163,7 +162,7 @@ export class LyricsStudy {
         const rows = event.data.rows;
         if (!rows || !rows.some(row => row?.length)) return fail();
         window.clearTimeout(this.timer);
-        const cells = rows.map((blocks, i) => blocks && layout(blocks, lines[i], options));
+        const cells = rows.map((blocks, i) => blocks && layout(blocks, lines[i]));
         cells.forEach((cell, i) => {
           if (!cell) return;
           originals[i].replaceChildren(cell);

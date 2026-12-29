@@ -1,4 +1,6 @@
 .is-studying ~ .lyric-pronunciation { display: none; }
+#lyrics-scroll[data-study-readings="false"] .study-reading,
+#lyrics-scroll[data-study-glosses="false"] .study-gloss { display: none; }
 
 .study-block {
   display: inline-flex;

@@ -151,9 +151,39 @@ async function checkStudyRail(page) {
   assert.equal(await page.locator('#study-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.study-rail').evaluate(el => el.offsetHeight), 148);
   assert.equal(await page.locator('#study-glosses').getAttribute('aria-pressed'), 'false');
-  assert.equal(await page.locator('#lyrics-scroll .active .study-gloss').count(), 0);
+  assert.equal(await page.locator('#lyrics-scroll .active .study-gloss:visible').count(), 0);
   await toggle('study-glosses');
   await page.locator('#lyrics-scroll .active .study-gloss').first().waitFor();
+}
+
+async function checkStudyLayers(page) {
+  const line = page.locator('#lyrics-scroll .lyric-line.active');
+  await line.click({ modifiers: ['Shift'] });
+  await page.waitForFunction(() => document.querySelector('.lyric-line.looping') && !document.querySelector('#audio').paused);
+  await page.locator('#play-toggle').click();
+  await seek(page, 1);
+  await halfSung(page, '#lyrics-scroll .lyric-line.active');
+  const glyph = await line.locator('.singing').elementHandle();
+  const word = line.locator('[data-study-word="僕"]');
+  for (const [id, name] of [['study-readings', 'reading'], ['study-glosses', 'gloss']]) {
+    for (const enabled of [false, true]) {
+      const control = page.locator('#' + id);
+      await control.click();
+      assert.equal(await control.getAttribute('aria-pressed'), String(enabled));
+      assert.equal(await word.locator('.study-' + name).isVisible(), enabled);
+      // Waiting for a new annotation would miss the short plain-lyric flash.
+      // The exact highlighted node and loop must survive every switch.
+      assert.ok(await glyph.evaluate(node => node.isConnected && node.matches(
+        '.lyric-line.active.looping .is-studying .study-glyph .singing') &&
+        Math.abs(parseFloat(node.style.getPropertyValue('--word-progress')) - 50) < 1));
+      assert.ok(await line.locator('.lyric-pronunciation').isHidden());
+    }
+  }
+  await glyph.dispose();
+  await line.click();
+  await page.waitForFunction(() => !document.querySelector('#audio').paused);
+  await page.locator('#play-toggle').click();
+  await seek(page, 1);
 }
 
 try {
@@ -190,13 +220,8 @@ try {
   assert.match(await page.locator('#study-tooltip').textContent(), /ぼく.*boku\n我/);
   await page.keyboard.up('Shift');
   await page.locator('#study-tooltip').waitFor({ state: 'detached' });
-  for (const [id, name] of [['study-readings', 'reading'], ['study-glosses', 'gloss']]) {
-    await page.locator('#' + id).click();
-    await word.waitFor();
-    assert.equal(await word.locator('.study-' + name).count(), 0);
-    await page.locator('#' + id).click();
-    await word.locator('.study-' + name).waitFor();
-  }
+  await checkStudyLayers(page);
+  console.log('Reading and gloss switches preserve the highlighted glyph and active line loop');
   await page.locator('#close-now').click();
   const desktopReady = app.waitForEvent('window', { timeout: 12000 });
   await page.locator('#desktop-lyrics-toggle').click();
