@@ -217,12 +217,12 @@
   .coast-fm-label { font-size: 14px; }
   .coast-caption b { font-size: 14px; }
   .coast-shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .coast-card:nth-child(n+6) { display: none; }
+  .coast-card:nth-child(n+11) { display: none; }
 }
 @container library (max-width: 680px) {
   .coast-top { grid-template-columns: minmax(0, 1fr) 190px; height: 210px; }
   .coast-shelf { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .coast-card:nth-child(n+5) { display: none; }
+  .coast-card:nth-child(n+9) { display: none; }
   .coast-releases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container library (max-width: 530px) {
@@ -232,5 +232,6 @@
   .coast-radio .coast-controls:last-child { flex: 1; }
   .coast-sleeves, #coast-fm-swap { display: none; }
   .coast-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .coast-card:nth-child(n+5) { display: none; }
   .coast-releases { grid-template-columns: 1fr; }
 }

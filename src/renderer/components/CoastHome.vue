@@ -5,6 +5,7 @@ import { coverFor } from '../dom.js';
 import { useHomeFeed } from '../home-feed.js';
 import { t, type Language } from '../i18n.js';
 import { songKey } from '../library.js';
+import { trackCache } from '../playlist-cache.js';
 import { vPlaylistPreview } from '../playlist-hover.js';
 import { playCountLabel } from '../playlist-info.js';
 import CoverArt from './CoverArt.vue';
@@ -61,9 +62,31 @@ watch(() => props.currentKey, key => {
   if (index >= 0) fmIndex.value = index;
 });
 
+// The same container queries that lay out the shelf decide how many cards
+// to warm and how far "换一批" advances. Skip cards hidden on narrow screens.
+function visibleCount() {
+  return [...(shelf.value?.querySelectorAll('.coast-card') ?? [])].filter(el => el.clientWidth).length;
+}
+const visible = ref(0);
+function measureShelf() {
+  visible.value = props.active ? visibleCount() : 0;
+}
+const resize = new ResizeObserver(measureShelf);
+watch(shelf, el => {
+  resize.disconnect();
+  if (el) resize.observe(el);
+}, { flush: 'post' });
+watch([cards, () => props.active], measureShelf, { flush: 'post' });
+watch([cards, visible], () => {
+  trackCache.warmShelf(cards.value.slice(0, visible.value), list =>
+    props.api.playlistTracks(list.source, list.id, 'preview'));
+}, { flush: 'post' });
+onUnmounted(() => {
+  resize.disconnect();
+  trackCache.stopWarming();
+});
 function rotateCards(): void {
-  const visible = [...(shelf.value?.querySelectorAll('.coast-card') ?? [])].filter(el => el.clientWidth).length;
-  rotate(visible);
+  rotate(visibleCount());
 }
 function playRadio(): void {
   if (!fmSong.value) return;

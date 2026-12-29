@@ -7,7 +7,7 @@ const albumColors = shallowReactive(new WeakMap<Song, string | undefined>());
 </script>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { playlistPreviewSize, type LocalPlaylist, type Playlist } from '../../shared/contracts.js';
 import { coverFor } from '../dom.js';
 import { t } from '../i18n.js';
@@ -20,8 +20,9 @@ const total = 'entries' in item ? item.entries.length : item.trackCount;
 const panel = ref<HTMLElement>();
 const songs = shallowRef<Song[] | undefined>('entries' in item
   ? item.entries.slice(0, playlistPreviewSize).map(entry => entry.song)
-  : undefined);
+  : trackCache.readyPreview(item.source + ':' + item.id));
 const unavailable = ref(false);
+let active = true;
 
 function sampleAlbum(image: HTMLImageElement) {
   const first = songs.value?.[0];
@@ -34,14 +35,15 @@ async function loadPreview() {
   const { source, id } = item;
   try {
     const result = await trackCache.preview(source + ':' + id, () => window.music.playlistTracks(source, id, 'preview'));
-    if (panel.value) songs.value = result;
+    if (active) songs.value = result;
   } catch {
-    if (panel.value) unavailable.value = true;
+    if (active && !songs.value) unavailable.value = true;
   }
 }
 
 function place() {
-  const el = panel.value!;
+  const el = panel.value;
+  if (!el) return;
   const rect = anchor.getBoundingClientRect();
   const gap = 8;
   // Keep the wider first row beside the card when the window is narrow.
@@ -62,18 +64,22 @@ function place() {
   el.style.top = Math.max(gap, Math.min(y, maxY)) + 'px';
 }
 
-// The row count can change when a remote playlist finishes loading.
+// A cold request has no popup until the songs (or a real error) arrive.
 const resize = new ResizeObserver(place);
-onMounted(() => {
+watch(panel, el => {
+  if (!el) return;
   place();
-  resize.observe(panel.value!);
-  void loadPreview();
+  resize.observe(el);
+}, { flush: 'post' });
+onMounted(loadPreview);
+onUnmounted(() => {
+  active = false;
+  resize.disconnect();
 });
-onUnmounted(() => resize.disconnect());
 </script>
 
 <template>
-  <div id="playlist-preview" ref="panel" class="playlist-preview" role="tooltip" aria-live="polite">
+  <div v-if="songs || unavailable" id="playlist-preview" ref="panel" class="playlist-preview" role="tooltip" aria-live="polite">
     <ol v-if="songs?.length" class="preview-tracks" :style="{ '--album-color': albumColors.get(songs[0]) }">
       <li v-for="(song, index) in songs" :key="index" class="preview-track">
         <CoverArt v-if="index === 0" class="track-art preview-album" :url="coverFor(song)" :sample="sampleAlbum" />
@@ -85,10 +91,7 @@ onUnmounted(() => resize.disconnect());
       </li>
     </ol>
     <p v-else-if="unavailable || (songs && total)" class="preview-message">{{ t('app.playlistFailed') }}</p>
-    <p v-else-if="songs" class="preview-message">{{ t('app.playlistEmpty') }}</p>
-    <p v-else class="preview-message preview-loading" :style="{ '--rows': Math.min(total || playlistPreviewSize, playlistPreviewSize) }">
-      {{ t('app.tracksLoading') }}
-    </p>
+    <p v-else class="preview-message">{{ t('app.playlistEmpty') }}</p>
   </div>
 </template>
 
@@ -160,15 +163,10 @@ onUnmounted(() => resize.disconnect());
   letter-spacing: -1px;
 }
 .preview-message { display: grid; place-items: center; height: calc(var(--row) * 2); padding-inline: 12px; color: var(--muted); font-size: 13px; }
-.preview-loading { height: calc(var(--lead-row) + var(--row) * (var(--rows) - 1)); }
 @media (min-width: 1100px) and (max-height: 805px) {
   .playlist-preview { --row: 50px; }
 }
 @media (min-width: 1100px) and (max-height: 775px) {
   .playlist-preview { --row: 48px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .playlist-preview { animation: playlist-appear .16s ease-out; }
-}
-@keyframes playlist-appear { from { opacity: 0; transform: translateY(5px); } }
 </style>

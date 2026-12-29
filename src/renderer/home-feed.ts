@@ -74,7 +74,7 @@ export function useHomeFeed(session: HomeSession) {
   const cards = computed(() => {
     const list = playlists.items.value;
     const start = page.value % (list.length || 1);
-    return list.slice(start).concat(list.slice(0, start)).slice(0, 6);
+    return list.slice(start).concat(list.slice(0, start)).slice(0, 12);
   });
   function rotate(visible: number) {
     const count = playlists.items.value.length;

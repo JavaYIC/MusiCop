@@ -405,6 +405,74 @@ test('playlist previews share requests, stay separate from playback, and expire 
   assert.deepEqual(await cache.preview('b', async () => []), []);
 });
 
+test('visible shelves warm three at a time, prioritize a hovered card and discard obsolete jobs', async () => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  const shelf = Array.from({ length: 12 }, (_, i) => ({ source: 'netease', id: String(i) }));
+  const songs = Array.from({ length: 9 }, (_, i) => ({ ...demoSongs[0], id: String(i) }));
+  const gates = shelf.map(() => Promise.withResolvers());
+  const calls = [];
+  const request = ({ id }) => { calls.push(id); return gates[id].promise; };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  cache.warmShelf(shelf, request);
+  await flush();
+  assert.deepEqual(calls, ['0', '1', '2']);
+  const joined = cache.preview('netease:0', () => assert.fail('duplicate read'));
+  const urgent = cache.preview('netease:10', () => request(shelf[10]));
+  await flush();
+  assert.deepEqual(calls, ['0', '1', '2', '10']);
+  gates[10].resolve(songs);
+  assert.deepEqual(await urgent, songs.slice(0, 5));
+  assert.deepEqual(cache.readyPreview('netease:10'), songs.slice(0, 5));
+  assert.equal(cache.get('netease:10'), undefined);
+  cache.warmShelf(shelf.slice(9), request);
+  gates[0].resolve(songs);
+  await joined;
+  await flush();
+  assert.deepEqual(calls, ['0', '1', '2', '10', '9']);
+  cache.stopWarming();
+  for (const gate of gates) gate.resolve(songs);
+  await flush();
+  assert.equal(calls.length, 5);
+});
+
+test('an account change frees warmup slots and late previews cannot reach the next account', async () => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  const shelf = Array.from({ length: 6 }, (_, i) => ({ source: 'netease', id: String(i) }));
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  cache.warmShelf(shelf, () => { calls++; return gate.promise; });
+  await new Promise(resolve => setImmediate(resolve));
+  cache.clear();
+  cache.warmShelf(shelf.slice(0, 1), async () => [demoSongs[1]]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cache.readyPreview('netease:0'), [demoSongs[1]]);
+  gate.resolve([demoSongs[0]]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 3);
+  assert.deepEqual(cache.readyPreview('netease:0'), [demoSongs[1]]);
+  assert.equal(cache.readyPreview('netease:1'), undefined);
+});
+
+test('preview refresh keeps the last good first five visible and allows retry on failure', async t => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  const clock = t.mock.method(Date, 'now', () => 1000);
+  await cache.preview('k', async () => [demoSongs[0]]);
+  clock.mock.mockImplementation(() => 122000);
+  const gate = Promise.withResolvers();
+  const refresh = cache.preview('k', () => gate.promise);
+  assert.deepEqual(cache.readyPreview('k'), [demoSongs[0]]);
+  gate.reject(new Error('offline'));
+  await assert.rejects(refresh, /offline/);
+  assert.deepEqual(cache.readyPreview('k'), [demoSongs[0]]);
+  await cache.preview('k', async () => [demoSongs[1]]);
+  assert.deepEqual(cache.readyPreview('k'), [demoSongs[1]]);
+  cache.clear();
+  assert.equal(cache.readyPreview('k'), undefined);
+});
+
 test('structurally valid JSON cannot silently discard unreadable tracks or playlists', async t => {
   const file = await profile(t);
   const backup = JSON.stringify({ library: { liked: [{ song: demoSongs[0] }] } });

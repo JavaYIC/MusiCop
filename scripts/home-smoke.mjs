@@ -50,7 +50,7 @@ try {
     provider.homePlaylists = async () => {
       if (data.mode === 'offline') throw new Error('Offline fixture');
       const plays = [8462, 3684915, 127865320, 0, -1, undefined, 10000, 1000000000, 100000000];
-      return Array.from({ length: 18 }, (_, i) => ({
+      return Array.from({ length: 24 }, (_, i) => ({
         source: 'netease', id: String(61000 + i), name: 'List ' + (i + 1) + ' 长歌单名称'.repeat(12),
         cover: i % 2 ? './demo-shore.webp' : './demo-morning.webp', creator: 'Creator', trackCount: 8,
         ...(plays[i] === undefined ? {} : { playCount: plays[i] }),
@@ -60,7 +60,7 @@ try {
     provider.playlistTracks = async (id, mode) => {
       if (mode === 'preview') {
         data.previews.push(id);
-        if (id === '61001') await new Promise(resolve => { data.releasePreview = resolve; });
+        if (id === '61001' && !data.released) await new Promise(resolve => { data.releasePreview = resolve; });
       } else data.playlistCalls++;
       const length = id === '913' ? 3 : mode === 'preview' ? 5 : 8;
       return songs(54000 + Number(id) * 10, 'List track ' + id, length)
@@ -106,7 +106,10 @@ try {
   const fixture = mode => app.evaluate(({ app }, mode) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     const data = load('./dist/main/netease.js').NeteaseProvider.prototype.fixture;
-    if (mode) data.mode = mode;
+    if (mode) {
+      data.mode = mode;
+      data.previews.length = 0;
+    }
     return data.privateCalls;
   }, mode);
   async function reload(mode) {
@@ -152,16 +155,26 @@ try {
       });
       return {
         width: innerWidth, visible, overflow: root.scrollWidth - root.clientWidth, count: boxes.length,
+        rows: new Set(boxes.map(box => box.top)).size,
+        columns: new Set(boxes.map(box => box.left)).size,
         inside: boxes.every(box => box.left >= library.left - 1 && box.right <= library.right + 1),
       };
     });
     assert.ok(layout.visible && layout.inside && layout.overflow <= 1 && layout.count > 0, JSON.stringify(layout));
-    if (width === 1290) assert.equal(layout.count, 6);
-    const counts = await checkCounts(['8462', '368.4万', '1.2亿', null, null, null]);
+    assert.equal(layout.rows, 2, JSON.stringify(layout));
+    assert.equal(layout.count, 2 * layout.columns);
+    if (width === 1290) assert.equal(layout.count, 12);
+    const counts = await checkCounts(['8462', '368.4万', '1.2亿', null, null, null, '1万', '10亿', '1亿', null, null, null]);
     assert.match(counts[1].label, /3,684,915/);
   }
   const first = page.locator(cards).first();
   const preview = page.locator('.playlist-preview[role="tooltip"]');
+  const previewCalls = () => app.evaluate(({ app }) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    return load('./dist/main/netease.js').NeteaseProvider.prototype.fixture.previews;
+  });
+  const expectedIds = Array.from({ length: 12 }, (_, i) => String(61000 + i));
+  assert.deepEqual((await previewCalls()).sort(), expectedIds, 'Both rows start loading before hover');
   const anchorStyles = anchor => anchor.evaluate(el => {
     const nodes = [el, ...el.querySelectorAll('.coast-open, b, small, img, .track-title, .nav-icon')];
     return nodes.map(node => {
@@ -263,14 +276,23 @@ try {
   await page.waitForTimeout(220);
   assert.equal(await preview.count(), 0, 'Passing over a card must cancel the pending preview');
   await first.evaluate(card => {
-    card.addEventListener('pointerenter', () => performance.mark('coast-enter'), { once: true });
+    card.addEventListener('pointerenter', () => {
+      performance.mark('coast-enter');
+      const observer = new MutationObserver(() => {
+        if (document.querySelectorAll('#playlist-preview .preview-track').length !== 5) return;
+        performance.mark('coast-tracks-ready');
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }, { once: true });
   });
   const playButton = first.locator('.coast-start');
   assert.equal(await playButton.evaluate(el => getComputedStyle(el).opacity), '0');
   await hoverPlaylist(first);
   assert.equal(await playButton.evaluate(el => getComputedStyle(el).opacity), '1');
-  const delay = await page.evaluate(() => performance.measure('coast-preview', 'coast-enter').duration);
-  assert.ok(delay >= 150, `Preview opened too soon (${delay}ms)`);
+  const delay = await page.evaluate(() => performance.measure('coast-preview', 'coast-enter', 'coast-tracks-ready').duration);
+  assert.ok(delay < 150, 'Warm preview delayed ' + delay + 'ms');
+  console.log('Warm preview rendered five tracks in ' + Math.round(delay) + ' ms');
   await checkPreview(first, '61000');
   const firstColors = await leadColors();
   assert.match(await first.locator('.coast-count').getAttribute('aria-label'), /8,462 次播放/);
@@ -278,20 +300,22 @@ try {
   // Hold the second response until the pointer has already landed on the last card.
   const second = page.locator(cards).nth(1);
   await second.hover();
-  await preview.locator('.preview-loading').waitFor();
-  assert.equal(await preview.locator('.preview-track').count(), 0);
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await preview.count(), 0, 'Never flash an empty loading panel on a cold hover');
   const last = page.locator(cards).last();
   await last.hover();
-  await checkPreview(last, '61005');
+  await checkPreview(last, '61011');
   const lastColors = await leadColors();
   assert.notEqual(firstColors.background, lastColors.background, 'Different lead covers should tint the gradient');
   assert.notEqual(firstColors.rank, lastColors.rank, 'The rank should follow the lead cover');
   await app.evaluate(({ app }) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
-    load('./dist/main/netease.js').NeteaseProvider.prototype.fixture.releasePreview();
+    const fixture = load('./dist/main/netease.js').NeteaseProvider.prototype.fixture;
+    fixture.released = true;
+    fixture.releasePreview();
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await checkPreview(last, '61005');
+  await checkPreview(last, '61011');
   assert.deepEqual(await leadColors(), lastColors, 'A late response must not recolor another preview');
   await page.locator('.library').evaluate(el => { el.scrollTop += el.scrollTop > 0 ? -20 : 20; });
   await preview.waitFor({ state: 'hidden' });
@@ -311,18 +335,18 @@ try {
     return { playlistCalls, previews };
   });
   assert.equal(requests.playlistCalls, 0, 'Hover never requests the full playlist');
-  assert.deepEqual(requests.previews, ['61000', '61001', '61005'], 'Fast passes are skipped and repeat visits use the cache');
+  assert.deepEqual(requests.previews.sort(), expectedIds, 'One request per visible playlist, including a pending hover');
   assert.ok(await page.locator('#audio').evaluate(audio => audio.paused));
-  console.log('First five tracks, late response isolation, hover delay, edge placement, scroll and keyboard preview passed.');
+  console.log('Two rows, first five tracks, late responses, prefetch, edge placement, scroll and keyboard preview passed.');
 
   const before = await first.innerText();
   await click('#coast-rotate');
   await page.waitForFunction(before => document.querySelector('.coast-card').innerText !== before, before);
-  await checkCounts(['1万', '10亿', '1亿', null, null, null]);
+  await checkCounts(Array(12).fill(null));
   const name = (await first.innerText()).match(/List \d+/)?.[0];
   assert.ok(name);
   await first.hover();
-  await checkPreview(first, '61006');
+  await checkPreview(first, '61012');
   await first.locator('.coast-open').click();
   await heading('#playlist-title', name);
   await preview.waitFor({ state: 'hidden' });
@@ -332,9 +356,9 @@ try {
   await click('#playlist-back');
   await heading(title, '新歌推荐');
   await second.hover();
-  await checkPreview(second, '61007');
+  await checkPreview(second, '61013');
   await second.locator('.coast-start').click();
-  await playing('List track 61007 1');
+  await playing('List track 61013 1');
   await preview.waitFor({ state: 'hidden' });
   await click('#play-toggle');
   await click('#show-queue');
@@ -399,10 +423,10 @@ try {
   await heading(station, 'Offline radio');
   await reload('guest');
   await first.waitFor();
-  await checkCounts(['8.4K', '3.6M', '127.8M', null, null, null]);
+  await checkCounts(['8.4K', '3.6M', '127.8M', null, null, null, '10K', '1B', '100M', null, null, null]);
   await click('#coast-rotate');
-  await first.filter({ hasText: 'List 7 ' }).waitFor();
-  await checkCounts(['10K', '1B', '100M', null, null, null]);
+  await first.filter({ hasText: 'List 13 ' }).waitFor();
+  await checkCounts(Array(12).fill(null));
   await click('#nav-playlists');
   const entry = page.locator('.playlist-select').filter({ hasText: 'Catalog fixture' });
   await hoverPlaylist(entry);

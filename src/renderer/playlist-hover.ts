@@ -30,7 +30,13 @@ function enter(event: PointerEvent | FocusEvent) {
   card.addEventListener('focusout', e => {
     if (!card.contains(e.relatedTarget as Node | null)) dismiss();
   }, { signal });
-  window.addEventListener('scroll', dismiss, { signal, capture: true, passive: true });
+  // Scroll events can arrive after the pointer has already landed on a
+  // newly exposed row. Dismiss only when the anchor actually moved.
+  const entered = card.getBoundingClientRect();
+  window.addEventListener('scroll', () => {
+    const now = card.getBoundingClientRect();
+    if (now.top !== entered.top || now.left !== entered.left) dismiss();
+  }, { signal, capture: true, passive: true });
   window.addEventListener('resize', dismiss, { signal });
   window.addEventListener('blur', dismiss, { signal });
   document.addEventListener('pointerdown', dismiss, { signal, capture: true });
@@ -41,7 +47,8 @@ function enter(event: PointerEvent | FocusEvent) {
   // Routes hide existing views instead of unmounting them.
   const observer = new ResizeObserver(() => { if (!card.getClientRects().length) dismiss(); });
   observer.observe(card);
-  const timer = window.setTimeout(() => {
+  // Skip a pointer that merely crossed the card within this frame.
+  const frame = requestAnimationFrame(() => {
     const item = items.get(card);
     if (!item || !card.isConnected || !card.getClientRects().length) return dismiss();
     const host = document.createElement('div');
@@ -54,9 +61,9 @@ function enter(event: PointerEvent | FocusEvent) {
       render(null, host);
       host.remove();
     });
-  }, 180);
+  });
   signal.addEventListener('abort', () => {
-    window.clearTimeout(timer);
+    cancelAnimationFrame(frame);
     observer.disconnect();
   });
 }
