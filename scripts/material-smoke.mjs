@@ -126,7 +126,7 @@ async function checkFloatingBar() {
       return {
         inset: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom],
         height: bar.height, lyricEdges,
-        radius: style.borderRadius, shadow: style.boxShadow, border: style.borderTopWidth,
+        radius: style.borderRadius, sweepRadius: sweep.borderRadius, shadow: style.boxShadow, border: style.borderTopWidth,
         gradient: style.backgroundImage, played: sweep.backgroundImage,
         mask: sweep.maskImage, events: sweep.pointerEvents,
         distinct: style.backgroundColor !== getComputedStyle(document.querySelector('.app-shell')).backgroundColor,
@@ -144,9 +144,10 @@ async function checkFloatingBar() {
       };
     });
     assert.deepEqual(layout.inset, [16, 16, 16], 'Floating player insets at ' + width);
-    assert.deepEqual(layout.lyricEdges, ['54px', '54px']);
+    assert.deepEqual(layout.lyricEdges, ['28px', '28px']);
     assert.equal(layout.height, 72);
-    assert.equal(layout.radius, '50px');
+    assert.equal(layout.radius, '18px');
+    assert.equal(layout.sweepRadius, layout.radius);
     assert.equal(layout.border, '0px');
     assert.match(layout.shadow, /0px 14px 20px -9px/);
     assert.match(layout.gradient, /linear-gradient\(112deg/);
@@ -156,7 +157,7 @@ async function checkFloatingBar() {
     assert.equal(layout.controls, 'rgba(0, 0, 0, 0)');
     assert.deepEqual(layout.play, width <= 820 ? [37, 37] : [39, 39]);
     assert.deepEqual(layout.cover, [47, 47, '50%']);
-    assert.deepEqual(layout.rail, [38, 38, -6, 14]);
+    assert.deepEqual(layout.rail, [12, 12, -6, 14]);
     assert.ok(layout.topSeek && !layout.bottomSeek, 'Top seek hit area at ' + width);
     assert.ok(layout.gaps.every(gap => gap >= 6), JSON.stringify(layout));
     assert.ok(layout.centered && layout.distinct && layout.gap >= 20, JSON.stringify(layout));

@@ -27,8 +27,10 @@
   &.my-floating {
     --player-height: 72px;
     --player-inset: 16px;
+    --player-radius: 18px;
     --footer-height: calc(var(--player-height) + var(--player-inset));
-    --rail-offset: 38px;
+    /* At either end the 12px thumb centers on the start of the straight edge. */
+    --rail-offset: calc(var(--player-radius) - 6px);
     .player {
       --accent: var(--bar-accent);
       --muted: var(--bar-muted);
@@ -39,7 +41,7 @@
       height: var(--player-height);
       margin: 0 var(--player-inset) var(--player-inset);
       padding-inline: 10px 21px;
-      border-radius: 50px;
+      border-radius: var(--player-radius);
       color: var(--bar-text);
       background-color: var(--bar-middle);
       background-image: linear-gradient(112deg,
@@ -91,7 +93,7 @@
     }
     .player-options { gap: 4px; }
 
-    /* Keep the full 14px seek target on the upper rim, clear of the round end caps. */
+    /* Keep the full 14px seek target on the upper rim. */
     #seek {
       top: -6px;
       --progress-fill: var(--bar-tip);
