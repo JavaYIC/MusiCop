@@ -209,6 +209,7 @@ try {
   assert.ok(await page.locator('.now-playing').isHidden());
   assert.ok(await page.locator('#lyrics-panel').isHidden());
   await click('#show-queue');
+  await page.locator('#queue-dialog').evaluate(el => Promise.all(el.getAnimations().map(slide => slide.finished)));
   await inspect('queue');
   await click('#queue-results .row-remove');
   assert.equal(await attr('#queue-results .playing', 'data-queue-index'), '0');

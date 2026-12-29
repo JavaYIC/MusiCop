@@ -5,6 +5,7 @@ import TrackList from './components/TrackList.vue';
 
 interface TrackControls {
   current: () => { key?: string; index: number };
+  queueState: () => { playing: boolean; words: boolean };
   liked: () => ReadonlySet<string>;
   language: () => string;
   select: (index: number, entries: readonly LibraryEntry[], queue: boolean) => void;
@@ -30,6 +31,7 @@ export function trackLists(actions: TrackControls) {
       limit: end.value,
       currentKey: actions.current().key,
       currentIndex: queue ? actions.current().index : -1,
+      queueState: queue ? actions.queueState() : undefined,
       likedKeys: actions.liked(),
       language: actions.language(),
       queue,

@@ -141,6 +141,11 @@ export const messages = {
   'ui.unmute': ['恢复声音', 'Unmute'],
   'ui.volume': ['音量', 'Volume'],
   'ui.queue': ['播放队列', 'Play queue'],
+  'ui.queueTitle': ['播放列表', 'Play queue'],
+  'ui.clearQueue': ['清空播放队列', 'Clear play queue'],
+  'ui.clearQueueHint': ['将停止播放并清空当前队列，收藏和歌单会保留。', 'Playback will stop and the queue will be cleared. Your favorites and playlists will stay intact.'],
+  'ui.confirmClear': ['确认清空', 'Clear queue'],
+  'ui.queueWords': ['逐字', 'Synced'],
   'ui.emptyQueue': ['添加歌曲后显示播放队列。', 'Add tracks to start a play queue.'],
   'ui.downloadTrack': ['下载歌曲', 'Download track'],
 

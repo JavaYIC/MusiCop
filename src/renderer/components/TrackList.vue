@@ -10,6 +10,7 @@ const props = defineProps<{
   limit: number;
   start: number;
   queue: boolean;
+  queueState?: { playing: boolean; words: boolean };
   currentKey: string | undefined;
   currentIndex: number;
   likedKeys: ReadonlySet<string>;
@@ -41,6 +42,7 @@ const visible = computed(() => {
     :entry="row.entry"
     :index="row.index"
     :queue="queue"
+    :queue-state="row.index === currentIndex ? queueState : undefined"
     :active="row.identity === currentKey && (!queue || row.index === currentIndex)"
     :liked="likedKeys.has(row.identity)"
     :date-format="dateFormat"

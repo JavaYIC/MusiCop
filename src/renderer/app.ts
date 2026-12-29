@@ -17,6 +17,7 @@ import { trackLists } from './track-list.js';
 import { trackCache } from './playlist-cache.js';
 import { dismissPlaylistPreview } from './playlist-hover.js';
 import { bindSearch } from './search-history.js';
+import { bindQueuePanel } from './queue-panel.js';
 import './shell-chrome.css';
 import './library-player.css';
 import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
@@ -124,6 +125,8 @@ const library = new Library(state.library, value => {
 const likedEntries = shallowRef(library.value.liked);
 const likedKeys = computed(() => new Set(likedEntries.value.map(({ song }) => songKey(song))));
 const playhead = shallowRef<{ key?: string; index: number }>({ index: -1 });
+const playbackActive = shallowRef(false);
+const queueWords = shallowRef(false);
 const fmTracks = shallowRef<readonly Song[]>();
 const localPlaylists = shallowRef(library.value.lists);
 const pinnedPlaylists = shallowRef(library.value.pinned);
@@ -167,7 +170,6 @@ const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.sourc
 const fromAccount = () => login.connected && remote(route);
 const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
-const homePlaying = shallowRef(false);
 const samples = shallowRef<readonly Song[]>([]);
 const openingPlaylist = shallowRef<string>();
 let homeActionSong: Song | undefined;
@@ -191,10 +193,12 @@ const login = new Login(api, () => {
 const searchHistory = bindSearch(library, query => navigate({ view: 'search', query }));
 const mountTrackList = trackLists({
   current: () => playhead.value,
+  queueState: () => ({ playing: playbackActive.value, words: queueWords.value }),
   liked: () => likedKeys.value,
   language: () => language.value,
   select: (index, entries, queue) => {
-    if (queue) player.select(index);
+    if (queue && index === player.currentIndex) player.toggle();
+    else if (queue) player.select(index);
     else player.playFrom(entries.map(({ song }) => song), index, fromAccount());
   },
   favorite: song => library.toggleLiked(song),
@@ -210,16 +214,16 @@ const playlistRows = mountTrackList('playlist-tracks');
 const favoriteRows = mountTrackList('collection-results');
 const recentRows = mountTrackList('recent-results');
 const queueRows = mountTrackList('queue-results', true);
+for (const type of ['playing', 'pause', 'ended', 'emptied']) {
+  audio.addEventListener(type, () => { playbackActive.value = player.isPlaying; });
+}
 if (api.homeNewSongs) {
-  for (const type of ['playing', 'pause', 'ended', 'emptied']) {
-    audio.addEventListener(type, () => { homePlaying.value = player.isPlaying; });
-  }
   mountView('coast-home', () => h(CoastHome, {
     key: homeSession.value,
     api, connected: login.connected, active: homeActive.value && homeSession.value > 0,
     samples: samples.value, language: language.value, currentKey: playhead.value.key,
     fmTracks: fmTracks.value,
-    playing: homePlaying.value, likedKeys: likedKeys.value, opening: openingPlaylist.value,
+    playing: playbackActive.value, likedKeys: likedKeys.value, opening: openingPlaylist.value,
     onLogin: () => login.open(),
     onOpen: playlist => navigate({ view: 'remote', playlist, fromHome: true }),
     onStart: startHomePlaylist,
@@ -420,6 +424,7 @@ function publishTimeline(): void {
   const song = player.current;
   nowPage.timeline();
   const playing = player.isPlaying;
+  queueWords.value = player.lyricsPanel.hasWordTiming;
   if (!playing || root.dataset.presentation !== 'now') player.lyricsPanel.cancelApproach();
   if (root.dataset.playbackActive !== String(playing)) root.dataset.playbackActive = String(playing);
   const elapsed = player.elapsed;
@@ -513,6 +518,12 @@ function trackChanged(keepHistory = false): void {
   nowPage.onTrack(song);
   root.dataset.hasTrack = 'true';
   playhead.value = { key: songKey(song), index: player.currentIndex };
+  if (queueDialog.open && player.currentIndex >= 0) {
+    // Natural advance and shuffle can leave the window of mounted queue rows.
+    const rows = get('queue-results');
+    if (!rows.querySelector('[data-queue-index="' + player.currentIndex + '"]')) renderQueue();
+    void nextTick(() => rows.querySelector('.playing')?.scrollIntoView({ block: 'nearest' }));
+  }
   fmTracks.value = player.fmTracks;
   updateFavorite();
   updateLocator();
@@ -534,6 +545,7 @@ function updateFavorite(): void {
 function renderQueue(): void {
   if (!queueDialog.open) return;
   const count = player.queue.length;
+  get<HTMLButtonElement>('clear-queue').disabled = !count;
   showText('queue-message', count ? undefined : 'app.queueEmpty');
   const label = get('queue-count');
   label.hidden = !count;
@@ -1073,14 +1085,7 @@ installButton.addEventListener('click', () => {
     }
   });
 });
-get('show-queue').addEventListener('click', async () => {
-  queueDialog.showModal();
-  renderQueue();
-  await nextTick();
-  get('queue-results').querySelector('.playing')?.scrollIntoView({ block: 'center' });
-});
-queueDialog.addEventListener('close', () => queueRows([]));
-get('close-queue').addEventListener('click', () => queueDialog.close());
+bindQueuePanel(renderQueue, () => queueRows([]), () => player.clearQueue());
 document.addEventListener('keydown', event => {
   if (event.isComposing || event.defaultPrevented) return;
   const modal = document.querySelector('dialog[open]');

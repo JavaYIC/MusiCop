@@ -55,7 +55,8 @@
 :is(#action-back, #nav-back, #nav-forward, #playlist-back, #new-playlist, #playlist-locate, #playlist-pin, #window-mini,
   #now-mini, #app-settings, #now-settings, #app-theme, #mini-layout, #mini-restore, #mini-close, #close-now,
   #play-mode, #previous-track, #next-track, #play-toggle, #play-samples, #play-playlist, #playlist-shuffle,
-  #mute, #main-add-playlist, #download-track, #install-plugin, #refresh-playlists, #refresh-stream)::before,
+  #mute, #main-add-playlist, #download-track, #install-plugin, #refresh-playlists, #refresh-stream,
+  #clear-queue, .queue-toggle)::before,
 .empty-state::before, #open-recent::after {
   content: "";
   display: block;

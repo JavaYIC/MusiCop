@@ -425,20 +425,26 @@ export class Player {
     this.queueChanged();
   }
 
+  clearQueue(): void {
+    if (!this.entries.length) return;
+    this.cancelPreparation();
+    this.fm = undefined;
+    this.standby = this.selected;
+    this.entries = [];
+    this.reset();
+    this.syncControls();
+    this.queueChanged();
+  }
+
   removeAt(index: number): void {
     if (!this.entries[index]) return;
+    if (this.entries.length === 1) return this.clearQueue();
     this.cancelPreparation();
-    const [removed] = this.entries.splice(index, 1);
-    if (!this.entries.length) this.fm = undefined;
+    this.entries.splice(index, 1);
     if (index === this.index) {
       this.restoredAt = 0;
-      if (this.entries.length) {
-        const next = Math.min(index, this.entries.length - 1);
-        this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
-      } else {
-        this.standby = removed;
-        this.reset();
-      }
+      const next = Math.min(index, this.entries.length - 1);
+      this.load(this.entries[next].song, next, this.desiredPlaying || this.isPlaying);
     } else if (index < this.index) {
       this.index--;
       this.trackChanged(true);

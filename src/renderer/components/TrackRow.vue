@@ -11,6 +11,7 @@ const props = defineProps<{
   active: boolean;
   liked: boolean;
   queue: boolean;
+  queueState?: { playing: boolean; words: boolean };
   dateFormat: Intl.DateTimeFormat;
 }>();
 const emit = defineEmits<{ select: []; favorite: []; enqueue: []; options: [trigger: HTMLElement]; remove: [] }>();
@@ -19,7 +20,7 @@ const labels = computed(() => {
   const { song, addedAt } = props.entry;
   const dateFormat = props.dateFormat;
   return {
-    play: t('app.playTrack', { title: song.title, artist: song.artist }),
+    play: t(props.queueState?.playing ? 'app.pauseTrack' : 'app.playTrack', { title: song.title, artist: song.artist }),
     favorite: t(props.liked ? 'app.unfavoriteTrack' : 'app.favoriteTrack', { title: song.title }),
     enqueue: t('app.enqueueTrack', { title: song.title }),
     options: t('app.trackActions', { title: song.title }),
@@ -45,29 +46,35 @@ const labels = computed(() => {
       :aria-current="active ? 'true' : undefined"
       @click="emit('select')"
     >
-      <span class="sr-only">{{ t('ui.play') }}</span>
+      <span class="sr-only">{{ t(queueState?.playing ? 'ui.pause' : 'ui.play') }}</span>
       <span class="track-number" aria-hidden="true">
         <span class="track-digit">{{ index + 1 }}</span>
         <span class="track-wave" aria-hidden="true"><i></i><i></i><i></i></span>
       </span>
       <CoverArt class="track-art" :url="coverFor(entry.song)" />
       <span class="track-text">
-        <span class="track-title">{{ entry.song.title }}</span>
+        <span v-if="queue" class="queue-caption">
+          <span class="track-title">{{ entry.song.title }}</span>
+          <span v-if="entry.song.durationMs" class="queue-extra queue-badge">{{ formatTime(entry.song.durationMs / 1000) }}</span>
+          <span v-if="queueState?.words" class="queue-extra queue-badge queue-words">{{ t('ui.queueWords') }}</span>
+        </span>
+        <span v-else class="track-title">{{ entry.song.title }}</span>
         <span class="track-subtitle">{{ entry.song.artist }}</span>
       </span>
       <span class="track-album">{{ entry.song.source === 'demo' ? t('app.demoTracks') : entry.song.album }}</span>
       <span class="track-date">{{ labels.date }}</span>
       <span class="track-duration">{{ entry.song.durationMs ? formatTime(entry.song.durationMs / 1000) : '' }}</span>
     </button>
+    <button
+      type="button"
+      class="icon-button row-favorite"
+      :class="{ 'queue-extra': queue }"
+      :title="labels.favorite"
+      :aria-label="labels.favorite"
+      :aria-pressed="liked"
+      @click="emit('favorite')"
+    ></button>
     <template v-if="!queue">
-      <button
-        type="button"
-        class="icon-button row-favorite"
-        :title="labels.favorite"
-        :aria-label="labels.favorite"
-        :aria-pressed="liked"
-        @click="emit('favorite')"
-      ></button>
       <button
         type="button"
         class="icon-button add-queue"
@@ -85,7 +92,16 @@ const labels = computed(() => {
       ></button>
     </template>
     <button
-      v-else
+      v-if="queue"
+      type="button"
+      class="icon-button queue-extra queue-toggle"
+      :data-playing="!!queueState?.playing"
+      :title="labels.play"
+      :aria-label="labels.play"
+      @click="emit('select')"
+    ></button>
+    <button
+      v-if="queue"
       type="button"
       class="icon-button row-remove"
       :title="labels.remove"

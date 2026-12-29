@@ -273,7 +273,7 @@
             <div class="volume-popover"><input id="volume" class="volume-slider" type="range" min="0" max="1" step="0.01" value="0.75" aria-label="音量"  data-i18n-aria-label="ui.volume"/></div>
           </div>
           <button type="button" class="icon-button" id="refresh-stream" title="重新解析" aria-label="重新解析" data-i18n-aria-label="player.refreshStream" data-i18n-title="player.refreshStream"></button>
-          <button type="button" class="icon-button queue-button" id="show-queue" aria-haspopup="dialog" title="播放队列" aria-label="播放队列" data-i18n-aria-label="ui.queue" data-i18n-title="ui.queue"></button>
+          <button type="button" class="icon-button queue-button" id="show-queue" aria-haspopup="dialog" aria-controls="queue-dialog" aria-expanded="false" title="播放队列" aria-label="播放队列" data-i18n-aria-label="ui.queue" data-i18n-title="ui.queue"></button>
         </div>
         <audio id="audio" preload="metadata"></audio>
         <span id="mini-resize" aria-hidden="true"></span>
@@ -305,10 +305,23 @@
       <dl id="source-details"></dl>
     </dialog>
 
-    <dialog id="queue-dialog" class="dialog queue-dialog" aria-labelledby="queue-heading">
-      <div class="dialog-header"><h2 id="queue-heading" data-i18n="ui.queue">播放队列</h2><span id="queue-count" class="queue-count"></span><button type="button" class="icon-button close-button" id="close-queue" aria-label="关闭" data-i18n-aria-label="ui.close"></button></div>
+    <dialog id="queue-dialog" class="dialog queue-dialog" aria-labelledby="queue-heading" aria-describedby="queue-count">
+      <div class="dialog-header">
+        <h2 id="queue-heading" data-i18n="ui.queueTitle">播放列表</h2>
+        <span id="queue-count" class="queue-count"></span>
+        <button type="button" class="icon-button queue-extra" id="clear-queue" aria-haspopup="dialog" aria-label="清空播放队列" title="清空播放队列" data-i18n-aria-label="ui.clearQueue" data-i18n-title="ui.clearQueue"></button>
+        <button type="button" class="icon-button close-button" id="close-queue" autofocus aria-label="关闭" data-i18n-aria-label="ui.close" data-i18n-title="ui.close"></button>
+      </div>
       <p class="view-message" id="queue-message" data-i18n="ui.emptyQueue">添加歌曲后显示播放队列。</p>
       <div class="track-list" id="queue-results"></div>
+    </dialog>
+    <dialog id="queue-confirm" class="dialog" aria-labelledby="queue-confirm-heading" aria-describedby="queue-confirm-text">
+      <h2 id="queue-confirm-heading" data-i18n="ui.clearQueue">清空播放队列</h2>
+      <p id="queue-confirm-text" class="dialog-copy" data-i18n="ui.clearQueueHint">将停止播放并清空当前队列，收藏和歌单会保留。</p>
+      <form method="dialog" class="confirmation-actions">
+        <button type="submit" class="secondary-button" value="cancel" autofocus data-i18n="ui.cancel">取消</button>
+        <button type="submit" class="secondary-button action-danger" value="clear" data-i18n="ui.confirmClear">确认清空</button>
+      </form>
     </dialog>
 
     <div id="playlist-actions-dialog"></div>

@@ -25,6 +25,7 @@ export const appMessages = {
   'app.favorite': ['收藏', 'Favorite'],
   'app.unfavorite': ['取消收藏', 'Remove from favorites'],
   'app.playTrack': ['播放 {title}，{artist}', 'Play {title}, {artist}'],
+  'app.pauseTrack': ['暂停 {title}，{artist}', 'Pause {title}, {artist}'],
   'app.favoriteTrack': ['收藏 {title}', 'Add {title} to favorites'],
   'app.unfavoriteTrack': ['取消收藏 {title}', 'Remove {title} from favorites'],
   'app.enqueueTrack': ['将 {title} 加入队列', 'Add {title} to the queue'],
