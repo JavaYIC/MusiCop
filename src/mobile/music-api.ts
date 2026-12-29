@@ -108,6 +108,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     async qrCancel(id) { netease.qrCancel(id); },
     account: () => netease.account(),
     logout: () => netease.logout(),
+    charts: () => netease.charts(),
     async playlists() {
       try { return { items: [demoPlaylist, ...await netease.playlists()] }; }
       catch { return { items: [demoPlaylist], onlineNotice: '暂时无法读取网易云歌单。' }; }

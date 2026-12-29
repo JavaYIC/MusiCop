@@ -9,6 +9,7 @@ import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatu
 import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { musicCharts } from '../shared/charts.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
@@ -291,6 +292,11 @@ export class NeteaseProvider {
     }
     const { body } = await job;
     return session === this.metadata ? record(body) : {};
+  }
+
+  async charts() {
+    const { body } = await request(() => this.client().toplist_detail({ ...requestOptions }));
+    return musicCharts(record(body).list);
   }
 
   async homePlaylists(): Promise<Playlist[]> {

@@ -2,6 +2,7 @@ import { toDataURL } from 'qrcode';
 import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import { playlistPreviewSize, type Account, type Lyrics, type Playlist, type QrSession, type QrStatus, type Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { musicCharts } from '../shared/charts.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
@@ -324,6 +325,10 @@ export class MobileNetease {
       offset += rows.length;
     }
     return [...result.values()];
+  }
+
+  async charts() {
+    return musicCharts((await this.json('/api/toplist/detail', {})).list);
   }
 
   async playlistTracks(id: string, mode?: 'preview'): Promise<Song[]> {

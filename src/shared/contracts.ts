@@ -235,6 +235,7 @@ export interface MusicApi {
   account(): Promise<Account | null>;
   logout(): Promise<void>;
   playlists(): Promise<PlaylistResult>;
+  charts(): Promise<import('./charts.js').MusicChart[]>;
   playlistTracks(source: PlaylistSource, id: string, mode?: 'preview'): Promise<Song[]>;
   plugins(): Promise<PluginInfo[]>;
   installPlugin(): Promise<PluginInfo | null>;

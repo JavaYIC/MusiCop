@@ -29,6 +29,7 @@ const music: RendererMusicApi = {
   onBeforeClose: listener => { flush = listener; },
   search: (query) => call('search', query),
   searchHint: () => call('searchHint'),
+  charts: () => call('charts'),
   homeDaily: () => call('homeDaily'),
   homePlaylists: () => call('homePlaylists'),
   homeNewSongs: () => call('homeNewSongs'),
