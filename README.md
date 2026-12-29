@@ -48,12 +48,14 @@ MusiCop 是一款独立开发的音乐播放器。桌面端提供 Windows 和 ma
 
 ### Windows 本机维护
 
-在现有 PowerShell 构建会话里调用 `scripts/windows-desktop.ps1`。脚本通过资源管理器启动一次性 Windows GUI 助手，使用当前桌面用户的正式配置，避免播放器继承构建终端。它只负责启动、备份和核对，程序文件的替换及回滚仍由本机更新流程负责。
+在现有 PowerShell 构建会话里调用 `scripts/windows-desktop.ps1`。脚本通过资源管理器启动一次性 Windows GUI 助手，使用当前桌面用户的正式配置，避免播放器继承构建终端。程序文件的替换及回滚仍由本机更新流程负责。
 
 1. 用 `-Action Inspect` 检查正式版是否正在运行。按用户要求安排正常退出，保留关窗时的存档流程。
-2. 在 `%LOCALAPPDATA%\MusiCop-LocalBackups` 下准备本次更新的私有备份目录，仅向当前用户及 SYSTEM 授权并关闭权限继承。用 `-Action Backup -BackupName <目录名>` 备份设置、歌单、音源插件和歌词资料，程序文件另行备份。
-3. 替换程序文件并校验后，在播放器仍关闭时用 `-Action Verify -BackupName <目录名>` 核对资料。播放器重新打开后可能正常更新播放进度和窗口状态。
-4. 如播放器原先处于打开状态，执行 `-Action Start`，核对返回的进程和窗口。启动助手不会启动新的命令行窗口，也不会给播放器传入其他配置目录。
+2. 关闭播放器后用 `-Action Backup -BackupName <新目录名>`。助手在 `D:\MusiCop-Backups\History` 下自动创建仅当前用户和 SYSTEM 可访问的目录，保存并核对原有 `MusiCop.exe`、`resources\app.asar` 和 `profile` 中的设置、歌单、音源插件与歌词资料。不要预建同名目录。如果 D 盘不可用或备份失败，停止更新。
+3. 仅在其他运行时文件兼容时替换上述两个程序文件。Windows 的原子替换需要同卷文件。先将新文件复制到正式安装目录旁的唯一临时文件，校验后再替换。需要回滚时同样从 D 盘的 `original-MusiCop.exe`、`original-app.asar` 复制到目标卷并核验。保留 D 盘原件，禁止用旧配置覆盖现有资料。
+4. 在播放器仍关闭时，校验新程序与已验证的构建文件一致，再用 `-Action Verify -BackupName <目录名>` 核对资料。更新失败时保留待确认的备份，先恢复原程序。
+5. 仅在确认安装成功后执行 `-Action Complete -BackupName <目录名>`。助手重新核对资料，按原程序文件对的 SHA-256 去重，保留最近 3 个不同的历史程序版本。仅轮换已登记的两个程序文件，保留所有资料快照及核验清单。旧版资料目录 `D:\MusiCop-Backups\Legacy` 不参与轮换。此流程用于本机手动覆盖更新，不改变应用内升级逻辑。
+6. 如播放器原先处于打开状态，执行 `-Action Start`，核对返回的进程和窗口。启动助手不会启动新的命令行窗口，也不会给播放器传入其他配置目录。
 
 运行 `./scripts/windows-desktop-smoke.ps1` 可在临时目录用测试播放器验证以上流程。该检查不会关闭正式版。
 

@@ -2,7 +2,7 @@
 # Explorer's desktop session, so neither PowerShell nor a terminal is launched.
 [CmdletBinding()]
 param(
-  [ValidateSet('Inspect', 'Backup', 'Verify', 'Start')]
+  [ValidateSet('Inspect', 'Backup', 'Verify', 'Complete', 'Start')]
   [string] $Action = 'Inspect',
   [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$')]
   [string] $BackupName
@@ -10,8 +10,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows is required.' }
-if (($Action -in 'Backup', 'Verify') -ne [bool]$BackupName) {
-  throw 'Specify a local backup name only for Backup and Verify.'
+if (($Action -in 'Backup', 'Verify', 'Complete') -ne [bool]$BackupName) {
+  throw 'Specify a local backup name only for Backup, Verify and Complete.'
 }
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $source = Join-Path $PSScriptRoot 'WindowsDesktop.cs'
@@ -25,7 +25,7 @@ $result = Join-Path $scratch 'result.txt'
 try {
   $compilerInfo = New-Object Diagnostics.ProcessStartInfo
   $compilerInfo.FileName = $compiler
-  $compilerInfo.Arguments = '/nologo /noconfig /target:winexe /reference:System.dll /out:"' + $helper + '" "' + $source + '"'
+  $compilerInfo.Arguments = '/nologo /noconfig /target:winexe /reference:System.dll /reference:System.Core.dll /out:"' + $helper + '" "' + $source + '"'
   $compilerInfo.UseShellExecute = $false
   $compilerInfo.CreateNoWindow = $true
   $build = [Diagnostics.Process]::Start($compilerInfo)

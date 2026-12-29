@@ -2,20 +2,11 @@
 # Do not use the installed executable or the real Roaming directory.
 $ErrorActionPreference = 'Stop'
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('musicop-desktop-test-' + [guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $sandbox
 $player = Join-Path $sandbox 'Programs\musicop'
 $profile = Join-Path $sandbox 'MusiCop'
-$backup = Join-Path $sandbox 'MusiCop-LocalBackups\test'
-$null = New-Item -ItemType Directory -Path $player, "$profile\plugins", $backup
-$acl = Get-Acl -LiteralPath $backup
-$acl.SetAccessRuleProtection($true, $false)
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-  $user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-Set-Acl -LiteralPath $backup -AclObject $acl
-Set-Content -LiteralPath "$profile\ui-state.json" -Value '{}'
-Set-Content -LiteralPath "$profile\plugins\catalog-test.json" -Value '{}'
-Set-Content -LiteralPath "$profile\excluded.bin" -Value 'test'
+$backupRoot = Join-Path $sandbox 'MusiCop-Backups'
+$history = Join-Path $backupRoot 'History'
+$asar = Join-Path $player 'resources\app.asar'
 
 $source = [IO.File]::ReadAllText("$PSScriptRoot\WindowsDesktop.cs")
 foreach ($folder in 'LocalApplicationData', 'ApplicationData') {
@@ -24,6 +15,18 @@ foreach ($folder in 'LocalApplicationData', 'ApplicationData') {
   $source = $source.Replace($needle, ('@"' + $sandbox + '"'))
 }
 if ($source.Contains('Environment.GetFolderPath')) { throw 'Unmapped desktop path.' }
+$needle = 'static readonly string BackupRoot = @"D:\MusiCop-Backups";'
+if (!$source.Contains($needle)) { throw 'Fixture no longer matches the backup root.' }
+$source = $source.Replace($needle, ('static readonly string BackupRoot = @"' + $backupRoot + '";'))
+if ($source -match [regex]::Escape('D:\MusiCop-Backups')) { throw 'Unmapped backup path.' }
+
+# Let Backup create its own private hierarchy, just as on a first install.
+$null = New-Item -ItemType Directory -Path $sandbox
+$null = New-Item -ItemType Directory -Path "$player\resources", "$profile\plugins"
+[IO.File]::WriteAllText($asar, 'build-1')
+[IO.File]::WriteAllText("$profile\ui-state.json", '{}')
+[IO.File]::WriteAllText("$profile\plugins\catalog-test.json", '{}')
+[IO.File]::WriteAllText("$profile\excluded.bin", 'test')
 [IO.File]::WriteAllText("$sandbox\WindowsDesktop.cs", $source, [Text.Encoding]::UTF8)
 Copy-Item -LiteralPath "$PSScriptRoot\windows-desktop.ps1" -Destination $sandbox
 
@@ -57,8 +60,8 @@ $before = Get-Date
 function Assert-DesktopResult([string] $result, [string] $expected) {
   if (!$result.StartsWith("OK console=False $expected")) { throw "Unexpected result $result" }
 }
-function Assert-DesktopRejection([string] $action, [string] $reason) {
-  try { & $run -Action $action -BackupName test | Out-Null }
+function Assert-DesktopRejection([string] $action, [string] $name, [string] $reason) {
+  try { & $run -Action $action -BackupName $name | Out-Null }
   catch {
     if ($_.Exception.Message.Contains($reason)) { return }
     throw
@@ -66,12 +69,61 @@ function Assert-DesktopRejection([string] $action, [string] $reason) {
   throw "Expected $action to stop."
 }
 Assert-DesktopResult (& $run -Action Inspect) 'running=False files=2'
-Assert-DesktopResult (& $run -Action Backup -BackupName test) 'matched=2'
-if (Test-Path -LiteralPath "$backup\profile\excluded.bin") { throw 'Unexpected backup entry.' }
-Assert-DesktopRejection 'Backup' 'overwrite'
-Assert-DesktopResult (& $run -Action Verify -BackupName test) 'matched=2'
-Set-Content -LiteralPath "$profile\ui-state.json" -Value '{"changed":true}'
-Assert-DesktopRejection 'Verify' 'data changed'
+$exeHash = (Get-FileHash -LiteralPath "$player\MusiCop.exe").Hash
+# The last update starts from the same binaries as round 3. Its new
+# snapshot should replace that pair without displacing round 2.
+foreach ($round in 1..5) {
+  $name = "test-$round"
+  $revision = if ($round -eq 5) { 3 } else { $round }
+  if ($round -eq 5) { [IO.File]::WriteAllText($asar, "build-$revision") }
+  $backup = Join-Path $history $name
+  $state = '{"revision":' + $round + '}'
+  [IO.File]::WriteAllText("$profile\ui-state.json", $state)
+  Assert-DesktopResult (& $run -Action Backup -BackupName $name) 'matched=2'
+  if (Test-Path -LiteralPath "$backup\profile\excluded.bin") { throw 'Unexpected backup entry.' }
+  if (!(Get-Acl -LiteralPath $backup).AreAccessRulesProtected) { throw 'Backup inherited its ACL.' }
+  if ((Get-FileHash -LiteralPath "$backup\original-MusiCop.exe").Hash -ne $exeHash -or
+      [IO.File]::ReadAllText("$backup\original-app.asar") -ne "build-$revision") {
+    throw 'Wrong original program pair.'
+  }
+  if ($round -eq 1) { Assert-DesktopRejection 'Complete' $name 'No program update' }
+  [IO.File]::WriteAllText($asar, ('build-' + ($round + 1)))
+  if ($round -eq 4) {
+    Assert-DesktopRejection 'Backup' $name 'overwrite'
+    [IO.File]::WriteAllText("$profile\ui-state.json", '{"changed":true}')
+    Assert-DesktopRejection 'Verify' $name 'data changed'
+    Assert-DesktopRejection 'Complete' $name 'data changed'
+    [IO.File]::WriteAllText("$profile\ui-state.json", $state)
+    $previous = Join-Path $history 'test-2\original-app.asar'
+    [IO.File]::WriteAllText($previous, 'tampered')
+    Assert-DesktopRejection 'Complete' $name 'integrity check failed'
+    [IO.File]::WriteAllText($previous, 'build-2')
+    if (!(Test-Path -LiteralPath "$history\test-1\original-MusiCop.exe") -or
+        !(Test-Path -LiteralPath "$history\test-1\original-app.asar")) {
+      throw 'Retired an original program before the new installation was confirmed.'
+    }
+  }
+  Assert-DesktopResult (& $run -Action Verify -BackupName $name) 'matched=2'
+  Assert-DesktopResult (& $run -Action Complete -BackupName $name) ('retained=' + [Math]::Min(3, $round))
+}
+foreach ($round in 1..5) {
+  $backup = Join-Path $history "test-$round"
+  $revision = if ($round -eq 5) { 3 } else { $round }
+  if (!(Test-Path -LiteralPath "$backup\rollback-v1.txt" -PathType Leaf) -or
+      [IO.File]::ReadAllText("$backup\profile\ui-state.json") -ne ('{"revision":' + $round + '}') -or
+      [IO.File]::ReadAllText("$backup\profile\plugins\catalog-test.json") -ne '{}') {
+    throw "Missing manifest or changed profile in test-$round."
+  }
+  if ($round -in 1, 3) {
+    if ((Test-Path -LiteralPath "$backup\original-MusiCop.exe") -or
+        (Test-Path -LiteralPath "$backup\original-app.asar")) {
+      throw 'An expired or duplicate program pair was not retired.'
+    }
+  } elseif ((Get-FileHash -LiteralPath "$backup\original-MusiCop.exe").Hash -ne $exeHash -or
+            [IO.File]::ReadAllText("$backup\original-app.asar") -ne "build-$revision") {
+    throw "Retained program pair changed in test-$round."
+  }
+}
 Assert-DesktopResult (& $run -Action Start) 'pid='
 if ([IO.File]::ReadAllText("$player\status.txt") -ne 'detached') { throw 'Player inherited a console.' }
 Get-Process -Name MusiCop -ErrorAction SilentlyContinue |
@@ -88,13 +140,22 @@ if ((Resolve-Path -LiteralPath $sandbox).ProviderPath -ne $sandbox -or
 }
 foreach ($file in @(
     "$sandbox\Player.cs", "$sandbox\WindowsDesktop.cs", "$sandbox\windows-desktop.ps1",
-    "$player\MusiCop.exe", "$player\status.txt", "$profile\excluded.bin",
-    "$profile\ui-state.json", "$profile\plugins\catalog-test.json",
-    "$backup\profile\ui-state.json", "$backup\profile\plugins\catalog-test.json")) {
+    "$player\MusiCop.exe", "$player\status.txt", $asar, "$profile\excluded.bin",
+    "$profile\ui-state.json", "$profile\plugins\catalog-test.json")) {
   Remove-Item -LiteralPath $file
 }
-foreach ($folder in @("$backup\profile\plugins", "$backup\profile", $backup,
-    "$sandbox\MusiCop-LocalBackups", "$profile\plugins", $profile, $player, "$sandbox\Programs", $sandbox)) {
+foreach ($round in 1..5) {
+  $backup = Join-Path $history "test-$round"
+  Remove-Item -LiteralPath "$backup\rollback-v1.txt", "$backup\profile\ui-state.json", "$backup\profile\plugins\catalog-test.json"
+  if ($round -notin 1, 3) {
+    Remove-Item -LiteralPath "$backup\original-MusiCop.exe", "$backup\original-app.asar"
+  }
+  foreach ($folder in @("$backup\profile\plugins", "$backup\profile", $backup)) {
+    [IO.Directory]::Delete($folder, $false)
+  }
+}
+foreach ($folder in @($history, $backupRoot, "$profile\plugins", $profile,
+    "$player\resources", $player, "$sandbox\Programs", $sandbox)) {
   [IO.Directory]::Delete($folder, $false)
 }
-Write-Output 'Desktop inspection, scoped backup, verification, overwrite protection and console-free start passed.'
+Write-Output 'Desktop inspection, five profiles, three distinct rollback pairs, verification, overwrite protection and console-free start passed.'
