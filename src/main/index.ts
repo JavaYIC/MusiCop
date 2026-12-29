@@ -226,7 +226,7 @@ function connectWindow(
       palette.publish([], false);
       desktop?.paletteHud.publish([]);
     });
-    prepareRestart = guardWindowClose(window, language, remoteAudio);
+    prepareRestart = guardWindowClose(window, language, remoteAudio, quitting => desktop?.paletteHud.setQuitting(quitting));
     desktop = new DesktopWindows(window, window.webContents.session, userData, () => {
       void ui.savePaletteHud(false).catch(() => {});
     });

@@ -78,7 +78,15 @@ async function findHud() {
 
 async function stop(application = false) {
   const closed = app.waitForEvent('close', { timeout: 15000 });
-  if (application) await app.evaluate(({ app }) => app.quit());
+  if (application) await app.evaluate(({ app, BrowserWindow }) => {
+    const strip = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/palette-hud.html'));
+    if (!strip) throw Error('Missing active palette at quit');
+    // Guarantee an auxiliary-first shutdown even on systems with a different native window order.
+    app.once('before-quit', () => {
+      if (!strip.isDestroyed()) strip.close();
+    });
+    app.quit();
+  });
   else await mainWin.evaluate(win => win.close());
   await closed;
   app = undefined;
@@ -253,6 +261,31 @@ try {
   await page.waitForFunction(() => window.innerWidth >= 820);
   assert.deepEqual(await copies(), [first[0]]);
   console.log('Drag without accidental copy, docking, narrow layout, automatic flip and detaching passed.');
+  await app.evaluate(({app, BrowserWindow, dialog}) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const audio = load('./dist/main/remote-audio.js').RemoteAudio.prototype;
+    const property = Object.getOwnPropertyDescriptor(audio, 'activeDownload');
+    const show = dialog.showMessageBox;
+    // A simulated transfer lets the real close guard cancel shutdown without prompting the user.
+    Object.defineProperty(audio, 'activeDownload', { configurable: true, get: () => ({}) });
+    dialog.showMessageBox = async () => {
+      Object.defineProperty(audio, 'activeDownload', property);
+      dialog.showMessageBox = show;
+      globalThis.testQuitCancelled = true;
+      return { response: 0 };
+    };
+    const strip = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/palette-hud.html'));
+    app.once('before-quit', () => {
+      if (!strip.isDestroyed()) strip.close();
+    });
+    app.quit();
+  });
+  await waitFor(() => hud.isClosed(), 'first strip closed before cancel');
+  await waitFor(() => app.evaluate(() => globalThis.testQuitCancelled), 'cancel in download prompt');
+  await findHud();
+  assert.equal((await read()).paletteHud, true);
+  assert.deepEqual(await getCodes(), second);
+  console.log('Cancelling application quit restores colors after an auxiliary-first close.');
   await stop(true);
   assert.equal((await read()).paletteHud, true);
   assert.equal((await read()).paletteBridge, undefined);

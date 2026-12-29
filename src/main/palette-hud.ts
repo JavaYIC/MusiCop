@@ -28,6 +28,7 @@ export class PaletteHud {
   private colors: PaletteColor[] = [];
   private language: Language = 'zh-CN';
   private ready = false;
+  private quitting = false;
   private side: Side = 'free';
   private drag?: Drag;
   private playerSnap?: 'above' | 'below';
@@ -81,6 +82,16 @@ export class PaletteHud {
     this.setStatus('off');
   }
 
+  // Electron can close auxiliary windows before the main window finishes its save prompt.
+  setQuitting(quitting: boolean): void {
+    if (quitting === this.quitting) return;
+    this.quitting = quitting;
+    // Detach the old native window synchronously. Its eventual "closed" can race
+    // a cancelled quit and must never dismiss the replacement or clear the switch.
+    if (quitting) this.detachWindow();
+    else this.publish(this.colors);
+  }
+
   setLanguage(language: Language): void {
     if (language === this.language) return;
     this.language = language;
@@ -98,6 +109,7 @@ export class PaletteHud {
   publish(colors: PaletteColor[]): void {
     if (this.phase !== 'on') return;
     this.colors = colors;
+    if (this.quitting) return;
     if (!colors.length) {
       this.drag = undefined;
       this.playerSnap = undefined;
@@ -254,9 +266,13 @@ export class PaletteHud {
   }
 
   private release(): void {
+    this.colors = [];
+    this.detachWindow();
+  }
+
+  private detachWindow(): void {
     const win = this.window;
     this.window = undefined;
-    this.colors = [];
     this.drag = undefined;
     this.playerSnap = undefined;
     this.ready = false;

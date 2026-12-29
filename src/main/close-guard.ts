@@ -8,13 +8,21 @@ import { playerUrl } from './player-window.js';
 // writing the previous one. Let both queues settle before destroying the page.
 export function guardWindowClose(
   window: BrowserWindow, language: () => Language, audio: Pick<RemoteAudio, 'activeDownload'>,
+  onQuitChange: (quitting: boolean) => void,
 ): () => Promise<boolean> {
   const contents = window.webContents;
   let quitting = false;
   let closing = false;
   let approved = false;
   let pending: { id: string; result: Promise<boolean>; finish: (saved: boolean) => void } | undefined;
-  const beforeQuit = () => { quitting = true; };
+  const beforeQuit = () => {
+    quitting = true;
+    onQuitChange(true);
+  };
+  const cancel = () => {
+    closing = quitting = false;
+    onQuitChange(false);
+  };
   app.on('before-quit', beforeQuit);
   window.once('closed', () => {
     app.removeListener('before-quit', beforeQuit);
@@ -52,7 +60,7 @@ export function guardWindowClose(
         buttons: english ? ['Keep open', 'Close anyway'] : ['返回应用', '仍然关闭'],
         defaultId: 0, cancelId: 0,
       }).catch(() => ({ response: 0 }));
-      if (choice.response !== 1) { closing = quitting = false; return; }
+      if (choice.response !== 1) return cancel();
     }
     while (audio.activeDownload && !window.isDestroyed()) {
       const transfer = audio.activeDownload;
@@ -63,7 +71,7 @@ export function guardWindowClose(
         buttons: english ? ['Keep downloading', 'Cancel download and close'] : ['继续下载', '取消下载并关闭'],
         defaultId: 0, cancelId: 0,
       }).catch(() => ({ response: 0 }));
-      if (choice.response !== 1) { closing = quitting = false; return; }
+      if (choice.response !== 1) return cancel();
       await transfer.cancel();
     }
     if (window.isDestroyed()) return;
