@@ -16,6 +16,11 @@ export interface Song {
   durationMs: number;
 }
 
+/** A date belongs to one occurrence in a playlist, never to the recording. */
+export interface PlaylistTrack extends Song {
+  playlistAddedAt?: number;
+}
+
 export interface Playlist {
   id: string;
   source: PlaylistSource;
@@ -254,7 +259,7 @@ export interface MusicApi {
   playlists(): Promise<PlaylistResult>;
   charts(): Promise<import('./charts.js').MusicChart[]>;
   discover(query: import('./discovery.js').DiscoveryQuery): Promise<import('./discovery.js').DiscoveryPage>;
-  playlistTracks(source: PlaylistSource, id: string, mode?: 'preview'): Promise<Song[]>;
+  playlistTracks(source: PlaylistSource, id: string, mode?: 'preview'): Promise<PlaylistTrack[]>;
   plugins(): Promise<PluginInfo[]>;
   installPlugin(): Promise<PluginInfo | null>;
   uninstallPlugin(id: string): Promise<boolean>;

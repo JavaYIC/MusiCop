@@ -6,6 +6,7 @@ import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
 import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
+import { attachPlaylistDates } from '../shared/playlist-detail.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 
@@ -385,6 +386,7 @@ export class MobileNetease {
       return songRows(detail.songs);
     });
     if (version !== this.sessionVersion) throw new Error('登录状态已变更，请重新打开歌单。');
-    return mode === 'preview' ? tracks : this.remember(tracks);
+    if (mode === 'preview') return tracks;
+    return attachPlaylistDates(this.remember(tracks), list(playlist.trackIds), idOf);
   }
 }

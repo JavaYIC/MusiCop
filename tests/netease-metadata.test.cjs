@@ -24,6 +24,19 @@ function fixture(overrides = {}) {
   return { provider: new NeteaseProvider(session, () => client), requests };
 }
 
+test('playlist dates survive missing tracks but stay out of previews and trusted playback metadata', async () => {
+  const at = 1750000000000;
+  const { provider } = fixture({
+    async playlist_detail() {
+      return ok({ playlist: { trackIds: [{ id: 11, at }, { id: 12, at: at + 1 }], tracks: [row(12)] } });
+    },
+  });
+  const list = await provider.playlistTracks('1');
+  assert.deepEqual(list.map(s => [s.id, s.playlistAddedAt]), [['11', at], ['12', at + 1]]);
+  assert.equal((await provider.song('11')).playlistAddedAt, undefined);
+  assert.ok((await provider.playlistTracks('1', 'preview')).every(s => s.playlistAddedAt === undefined));
+});
+
 test('desktop search warms metadata but every playback still checks NetEase rights', async () => {
   let checks = 0;
   const { provider, requests } = fixture({

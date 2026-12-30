@@ -14,6 +14,7 @@ import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
 import { discoveryResult, discoveryUrl, episodePageSize, type DiscoveryQuery } from '../shared/discovery.js';
 import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
+import { attachPlaylistDates } from '../shared/playlist-detail.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, releaseKeywords, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
@@ -802,7 +803,8 @@ export class NeteaseProvider {
       return songs(record(reply.body).songs);
     });
     checkSession();
-    if (mode !== 'preview') metadata.remember(result);
-    return result;
+    if (mode === 'preview') return result;
+    metadata.remember(result);
+    return attachPlaylistDates(result, array(detail.trackIds), idOf);
   }
 }
