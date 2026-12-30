@@ -2,7 +2,7 @@ import type { Point, Rectangle } from 'electron';
 
 // All coordinates here and in desktop-windows are work-area DIPs, including negative origins.
 const margin = 24;
-const stripHeight = 86;
+export const stripHeight = 86;
 const edge = 12;
 const snap = 26;
 const release = 42;

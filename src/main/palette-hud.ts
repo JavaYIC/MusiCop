@@ -3,6 +3,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, Point, Rectangle } from 'electro
 import path from 'node:path';
 import type { Language } from '../shared/contracts.js';
 import type { PaletteColor, PaletteDrag, PaletteHudFrame, PaletteHudStatus } from '../shared/palette.js';
+import { MiniFrame } from './mini-frame.js';
 import { attachPalette, attachPlayer, freePalette, type PalettePlacement } from './palette-layout.js';
 import { playerUrl, restrictWindowNavigation } from './player-window.js';
 
@@ -32,6 +33,7 @@ export class PaletteHud {
   private side: Side = 'free';
   private drag?: Drag;
   private playerSnap?: 'above' | 'below';
+  private readonly frame: MiniFrame;
 
   constructor(
     private readonly primary: BrowserWindow,
@@ -40,6 +42,7 @@ export class PaletteHud {
     private readonly save: () => void,
     private readonly dismiss: () => void,
   ) {
+    this.frame = new MiniFrame(primary);
     ipcMain.handle(copyChannel, (event, hex: unknown) => {
       if (!this.owns(event) || typeof hex !== 'string' || !this.colors.some(item => item.hex === hex)) return false;
       try { clipboard.writeText(hex); return true; }
@@ -89,7 +92,10 @@ export class PaletteHud {
     // Detach the old native window synchronously. Its eventual "closed" can race
     // a cancelled quit and must never dismiss the replacement or clear the switch.
     if (quitting) this.detachWindow();
-    else this.publish(this.colors);
+    else {
+      this.publish(this.colors);
+      this.syncFrame();
+    }
   }
 
   setLanguage(language: Language): void {
@@ -114,6 +120,7 @@ export class PaletteHud {
       this.drag = undefined;
       this.playerSnap = undefined;
       this.window?.hide();
+      this.syncFrame();
       this.send();
       return;
     }
@@ -126,7 +133,7 @@ export class PaletteHud {
     const win = this.window = new BrowserWindow({
       ...this.placement().bounds,
       show: false, alwaysOnTop: true, skipTaskbar: true,
-      frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+      frame: false, thickFrame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       resizable: false, fullscreenable: false, maximizable: false, minimizable: false,
       title: 'MusiCop',
       webPreferences: {
@@ -160,6 +167,7 @@ export class PaletteHud {
     if (!this.drag) this.place(this.placement(), false);
     this.send();
     if (!win.isVisible()) win.showInactive();
+    this.syncFrame();
   }
 
   private send(): void {
@@ -189,6 +197,11 @@ export class PaletteHud {
   private place(placement: PalettePlacement, notify = true): void {
     const win = this.window;
     if (!win) return;
+    // A fixed native minimum/maximum rounds the docked width back to whole DIPs.
+    // The strip still has no resize frame. Restore its fixed size on detachment.
+    if (process.platform === 'win32' && win.isResizable() !== (placement.side !== 'free')) {
+      win.setResizable(placement.side !== 'free');
+    }
     const old = win.getBounds();
     const { x, y, width, height } = placement.bounds;
     if (x !== old.x || y !== old.y || width !== old.width || height !== old.height) win.setBounds(placement.bounds);
@@ -196,10 +209,17 @@ export class PaletteHud {
       this.side = placement.side;
       if (notify) this.send();
     }
+    this.syncFrame();
+  }
+
+  private syncFrame(): void {
+    this.frame.sync(this.isMini() && !this.quitting, this.window, this.side);
   }
 
   readonly reflow = (): void => {
-    if (!this.window || !this.ready || this.drag || !this.colors.length || this.primary.isDestroyed()) return;
+    if (!this.window || !this.ready || this.drag || !this.colors.length || this.primary.isDestroyed()) {
+      return this.syncFrame();
+    }
     this.place(this.placement());
   };
 
@@ -278,10 +298,12 @@ export class PaletteHud {
     this.ready = false;
     this.side = 'free';
     if (win && !win.isDestroyed()) win.destroy();
+    this.syncFrame();
   }
 
   dispose(): void {
     this.release();
+    this.frame.stop();
     ipcMain.removeHandler(copyChannel);
     ipcMain.removeListener(dragChannel, this.receiveDrag);
     screen.removeListener('display-removed', this.reflow);

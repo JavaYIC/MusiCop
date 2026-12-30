@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -123,6 +124,44 @@ async function dragTo(destination) {
   await delay(150);
 }
 
+// Electron's rounded DIP bounds cannot establish whether a non-client frame
+// is still visible or whether two native edges meet on a fractional-DPI screen.
+async function checkWindowsDock(displays, original) {
+  const probe = path.join(profile, 'MiniFrameProbe.exe');
+  const options = { windowsHide: true, timeout: 10000 };
+  execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
+    '/nologo', '/platform:x64', '/main:MiniFrameProbe', '/out:' + probe,
+    path.join(root, 'scripts', 'MiniFrame.cs'), path.join(root, 'scripts', 'MiniFrameProbe.cs'),
+  ], options);
+  const id = win => win.evaluate(w => String(w.getNativeWindowHandle().readUInt32LE()));
+  const handles = [await id(mainWin), await id(hudWin)];
+  const check = side => execFileSync(probe, [...handles, side], options);
+  const command = value => page.evaluate(cmd => window.music.desktopCommand(cmd), value);
+  const move = async point => {
+    const before = await box(mainWin);
+    await cursor({ x:before.x+30, y:before.y+12 });
+    await command('cover-move');
+    await cursor({ x:point.x+30, y:point.y+12 });
+    await command('cover-drag');
+    await command('cover-release');
+  };
+  for (const { area, scale } of displays) {
+    for (let step = 0; step < 4; step++) {
+      await move({ x:area.x+126+step, y:area.y+148+step });
+      check('above');
+      const [width, height] = await mainWin.evaluate(w => w.getContentSize());
+      assert.ok(Math.abs(width-original.width) <= 1 && Math.abs(height-original.height) <= 1,
+        'Repeated dragging changed the mini size at scale ' + scale);
+    }
+    await move({ x:area.x+102, y:area.y+3 });
+    check('below');
+  }
+  await move(original);
+  check('above');
+  console.log('Physical client clip, no size drift, both seamless edges passed on', displays.length, 'displays.');
+  return () => check('normal');
+}
+
 try {
   const queue = ['morning','shore','lantern'].map(id => ({
     song: { id, source: 'demo', title: id, artist: 'MusiCop', album: '', durationMs: 24000 }, fromAccount: false,
@@ -244,6 +283,7 @@ try {
   assert.equal(stuck.y + stuck.height, mini.y);
   assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderBottomLeftRadius), '0px');
   await layout(280);
+  const checkRestored = process.platform === 'win32' ? await checkWindowsDock(displays, mini) : undefined;
   const top = { ...mini, y:firstArea.y+5, x:mini.x+30, width:356 };
   await mainWin.evaluate((w,b) => w.setBounds(b), top);
   await waitFor(async () => {
@@ -260,6 +300,7 @@ try {
   assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderTopLeftRadius), '18px');
   await page.evaluate(() => window.music.desktopCommand('normal'));
   await page.waitForFunction(() => window.innerWidth >= 820);
+  checkRestored?.();
   assert.deepEqual(await copies(), [first[0]]);
   console.log('Drag without accidental copy, docking, narrow layout, automatic flip and detaching passed.');
   await app.evaluate(({app, BrowserWindow, dialog}) => {
