@@ -157,9 +157,10 @@ try {
     NeteaseProvider.prototype.playlists = async () => [
       { source: 'netease', id: '905', name: 'Test · ' + '长歌单名称'.repeat(12), trackCount: 211 },
     ];
-    NeteaseProvider.prototype.playlistTracks = async () => {
-      if (lists++ === 0) throw new Error('Offline');
-      return Array.from({ length: 211 }, (_, i) => song(55000 + i, 'Track ' + (i + 1)));
+    NeteaseProvider.prototype.playlistTracks = async (id, mode) => {
+      // Background hover previews must not consume the full playlist retry fixture.
+      if (id === '905' && mode !== 'preview' && lists++ === 0) throw new Error('Offline');
+      return Array.from({ length: mode === 'preview' ? 5 : 211 }, (_, i) => song(55000 + i, 'Track ' + (i + 1)));
     };
   });
   console.log('Renderer ready, covers and icon resources passed');
