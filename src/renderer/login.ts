@@ -12,6 +12,7 @@ export class Login {
   private account: Account | null = null;
   private accountVersion = 0;
   private restoring = true;
+  private lookupFailed = false;
   private sessionId: string | undefined;
   private qrVersion = 0;
   private pollTimer: number | undefined;
@@ -32,6 +33,8 @@ export class Login {
   }
 
   get connected(): boolean { return Boolean(this.account); }
+  get current(): Readonly<Account> | null { return this.account ?? null; }
+  get unavailable(): boolean { return this.lookupFailed; }
 
   async initialize(): Promise<void> {
     this.restoring = true;
@@ -41,7 +44,10 @@ export class Login {
       const account = await this.api.account();
       if (version === this.accountVersion) this.updateAccount(account);
     } catch (error) {
-      if (version === this.accountVersion) this.notify(errorMessage(error, t('login.loadingAccountFailed')));
+      if (version === this.accountVersion) {
+        this.lookupFailed = true;
+        this.notify(errorMessage(error, t('login.loadingAccountFailed')));
+      }
     } finally {
       this.restoring = false;
       this.resetPrompt();
@@ -68,6 +74,7 @@ export class Login {
   }
 
   private updateAccount(account: Account | null): void {
+    this.lookupFailed = false;
     const previousId = this.account?.id;
     this.account = account;
     const name = get('account-name');

@@ -5,6 +5,8 @@ import { coverFor } from '../dom.js';
 import { useHomeFeed } from '../home-feed.js';
 import { t, type Language } from '../i18n.js';
 import { songKey } from '../library.js';
+import type { HeartLookup } from '../favorites.js';
+import { heartAttributes } from '../heart.js';
 import { trackCache } from '../playlist-cache.js';
 import { vPlaylistPreview } from '../playlist-hover.js';
 import { playCountLabel } from '../playlist-info.js';
@@ -21,7 +23,7 @@ const props = defineProps<{
   currentKey?: string;
   fmTracks?: readonly Song[];
   playing: boolean;
-  likedKeys: ReadonlySet<string>;
+  hearts: HeartLookup;
   opening?: string;
 }>();
 const emit = defineEmits<{
@@ -180,7 +182,7 @@ async function nextRadio(play: boolean): Promise<void> {
   <section id="coast-tracks" v-if="expanded">
     <div id="coast-track-rows" class="track-list" role="list" data-dates="false">
       <TrackList :entries="entries" :start="0" :limit="entries.length" :queue="false" :current-key="currentKey"
-        :current-index="-1" :liked-keys="likedKeys" :language="language"
+        :current-index="-1" :hearts="hearts" :language="language"
         @select="emit('play', songs, $event, hasDaily)" @favorite="emit('favorite', $event)"
         @enqueue="emit('enqueue', $event, hasDaily)" @options="(song, trigger) => emit('options', song, trigger, hasDaily)" />
     </div>
@@ -224,8 +226,7 @@ async function nextRadio(play: boolean): Promise<void> {
           <CoverArt class="coast-art" :url="coverFor(song)" />
           <span class="coast-caption"><b>{{ song.title }}</b><small>{{ song.artist }}</small></span>
         </button>
-        <button class="icon-button row-favorite" :aria-pressed="likedKeys.has(songKey(song))"
-          :aria-label="t(likedKeys.has(songKey(song)) ? 'app.unfavoriteTrack' : 'app.favoriteTrack', { title: song.title })"
+        <button class="icon-button row-favorite" v-bind="heartAttributes(hearts(song), song.title)"
           @click="emit('favorite', song)"></button>
       </div>
     </div>

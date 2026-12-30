@@ -351,7 +351,7 @@ export class Player {
     if (previewLyrics && (this.index >= 0 || detached)) this.previewSelection();
   }
 
-  playFrom(songs: readonly Song[], index: number, fromAccount = false): void {
+  playFrom(songs: readonly Song[], index: number, fromAccount: boolean | ((song: Song) => boolean) = false): void {
     if (!Number.isInteger(index) || !songs[index]) return;
     this.fm = undefined;
     this.startQueue(songs, index, fromAccount);
@@ -369,12 +369,14 @@ export class Player {
     this.startQueue(batch, batch.findIndex(song => song.id === songs[index].id), true);
   }
 
-  private startQueue(songs: readonly Song[], index: number, fromAccount: boolean): void {
+  private startQueue(songs: readonly Song[], index: number, fromAccount: boolean | ((song: Song) => boolean)): void {
     this.restoredAt = 0;
     const limit = libraryLimits.tracks;
     const start = queueWindowStart(songs.length, index);
     const tracks = songs.length > limit ? songs.slice(start, start + limit) : songs;
-    this.entries = tracks.map(song => ({ song, addedAt: 0, fromAccount }));
+    this.entries = tracks.map(song => ({
+      song, addedAt: 0, fromAccount: typeof fromAccount === 'function' ? fromAccount(song) : fromAccount,
+    }));
     this.select(index - start);
     this.queueChanged();
     if (songs.length > limit) this.notify(t('player.queueWindow', { limit }));

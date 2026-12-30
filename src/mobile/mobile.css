@@ -86,13 +86,15 @@
   [data-platform="ios"] .appearance-dialog-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   [data-platform="ios"] .appearance-dialog-nav {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 6px 10px;
     border-inline-end: 0;
     border-bottom: 1px solid var(--line);
-    overflow-x: auto;
+    overflow-y: auto;
+    max-height: min(145px, 32dvh);
   }
-  [data-platform="ios"] .appearance-tab { flex: none; min-height: 40px; }
+  [data-platform="ios"] .appearance-tab { flex: 1 0 auto; min-height: 40px; text-align: center; }
   [data-platform="ios"] .appearance-dialog-content { padding: 14px 16px 20px; }
   [data-platform="ios"] .appearance-section-heading { display: none; }
   [data-platform="ios"] .appearance-section { gap: 12px; }

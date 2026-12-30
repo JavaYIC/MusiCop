@@ -34,7 +34,7 @@ watch(term, () => { limit.value = 100; });
     </div>
     <div v-if="entries.length" class="track-list" role="list" :data-dates="String(!!episodic)">
       <TrackList :entries="entries" :limit="limit" :start="0" :queue="false"
-        :current-key="controls.current().key" :current-index="-1" :liked-keys="controls.liked()" :language="language"
+        :current-key="controls.current().key" :current-index="-1" :hearts="controls.hearts()" :language="language"
         @select="controls.select($event, entries, false)" @enqueue="controls.enqueue"
         @favorite="controls.favorite" @options="controls.options" @more="limit += 100" />
     </div>

@@ -32,6 +32,9 @@ import './library-player.css';
 import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
 import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { Library, songKey } from './library.js';
+import { Favorites } from './favorites.js';
+import { heartLabel, heartPressed } from './heart.js';
+import FavoritePanel from './components/FavoritePanel.vue';
 import { Login } from './login.js';
 import { Player } from './player.js';
 import { flushSaves, SaveQueue } from './save-queue.js';
@@ -137,7 +140,16 @@ const library = new Library(state.library, value => {
   else libraryWrites.submit(value);
 }, libraryChanged, () => notify(t('app.limitReached')));
 const likedEntries = shallowRef(library.value.liked);
-const likedKeys = computed(() => new Set(likedEntries.value.map(({ song }) => songKey(song))));
+const localKeys = computed(() => new Set(likedEntries.value.map(({ song }) => songKey(song))));
+const favorites = new Favorites(api, state, library,
+  async () => !changedWhileReadOnly && await libraryWrites.flush(),
+  favoriteChanged, key => notify(t(`fav.${key}`)));
+const favoriteView = shallowRef(favorites.view);
+const hearts = shallowRef(favorites.hearts(localKeys.value));
+const toggleFavorite = (song: Song) => {
+  if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
+  else void favorites.toggle(song);
+};
 const playhead = shallowRef<{ key?: string; index: number }>({ index: -1 });
 const playbackActive = shallowRef(false);
 const queueWords = shallowRef(false);
@@ -198,7 +210,8 @@ mountView('lyric-plugins', () => h(LyricPlugins, {
   onUpdate: (patch: Partial<LyricPreferences>) => appearances.update(patch),
 }));
 const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';
-const fromAccount = () => login.connected && remote(route);
+const fromAccount = (song?: Song) => login.connected && (remote(route) || (route.view === 'collection' &&
+  (favorites.mode === 'cloud' || (favorites.mode === 'both' && !!song && !localKeys.value.has(songKey(song))))));
 const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
 const discoveryView = shallowRef<Route['view']>('home');
@@ -212,6 +225,7 @@ const openingPlaylist = shallowRef<string>();
 let homeActionSong: Song | undefined;
 let playlistRequest = 0;
 const login = new Login(api, () => {
+  favorites.connect(login.current?.id ?? null, favoriteView.value.ready);
   homeSession.value++;
   homeActionSong = undefined;
   cancelPlaylistRequest();
@@ -227,19 +241,41 @@ const login = new Login(api, () => {
   else updateNavigation();
 }, notify, () => player.retryAfterLogin());
 
+let checkingFavorites = false;
+async function retryFavoriteAccount(): Promise<void> {
+  if (checkingFavorites || !favoriteView.value.accountUnknown) return;
+  checkingFavorites = true;
+  try {
+    await login.initialize();
+    favorites.connect(login.current?.id ?? null, false, login.unavailable);
+  } finally { checkingFavorites = false; }
+}
+
+mountView('favorite-dialogs', () => h(FavoritePanel, {
+  view: favoriteView.value, name: login.current?.name, language: language.value,
+  choose: mode => favorites.choose(mode), onLogin: () => login.open(),
+  onRefresh: () => {
+    if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
+    else void favorites.refresh();
+  },
+  onCloseManager: () => favorites.closeManager(),
+  onSelect: action => { void favorites.select(action); },
+}));
+window.addEventListener('focus', () => { void favorites.refresh(true); });
+
 const searchHistory = bindSearch(library, query => navigate({ view: 'search', query }));
 const catalogControls: CatalogControls = {
   current: () => playhead.value,
   queueState: () => ({ playing: playbackActive.value, words: queueWords.value }),
-  liked: () => likedKeys.value,
+  hearts: () => hearts.value,
   language: () => language.value,
   select: (index, entries, queue) => {
     if (queue && index === player.currentIndex) player.toggle();
     else if (queue) player.select(index);
-    else player.playFrom(entries.map(({ song }) => song), index, fromAccount());
+    else player.playFrom(entries.map(({ song }) => song), index, fromAccount);
   },
-  favorite: song => library.toggleLiked(song),
-  enqueue: song => player.enqueue(song, fromAccount()),
+  favorite: toggleFavorite,
+  enqueue: song => player.enqueue(song, fromAccount(song)),
   options: (song, trigger) => actions.value?.open({
     kind: 'track', song, listId: route.view === 'local' ? route.id : undefined,
   }, trigger),
@@ -250,7 +286,13 @@ const mountTrackList = trackLists(catalogControls);
 const searchRows = mountTrackList('search-results');
 const homeRecentRows = mountTrackList('home-recent-results');
 const playlistRows = mountTrackList('playlist-tracks');
-const favoriteRows = mountTrackList('collection-results');
+const favoriteRows = mountTrackList('collection-results', false, {
+  label() {
+    const { page } = favoriteView.value;
+    return favorites.more && page !== 'loading' ? t(page === 'failed' ? 'app.retry' : 'fav.more') : '';
+  },
+  more() { void favorites.loadPage(); },
+});
 const recentRows = mountTrackList('recent-results');
 const queueRows = mountTrackList('queue-results', true);
 for (const type of ['playing', 'pause', 'ended', 'emptied']) {
@@ -262,7 +304,7 @@ if (api.homeNewSongs) {
     api, connected: login.connected, active: homeActive.value && homeSession.value > 0,
     samples: samples.value, language: language.value, currentKey: playhead.value.key,
     fmTracks: fmTracks.value,
-    playing: playbackActive.value, likedKeys: likedKeys.value, opening: openingPlaylist.value,
+    playing: playbackActive.value, hearts: hearts.value, opening: openingPlaylist.value,
     onLogin: () => login.open(),
     onOpen: playlist => navigate({ view: 'remote', playlist, origin: 'home' }),
     onStart: startPlaylist,
@@ -281,7 +323,7 @@ if (api.homeNewSongs) {
       player.playFrom(songs, index, personal);
     },
     onToggle: () => { cancelPlaylistRequest(); player.toggle(); },
-    onFavorite: song => library.toggleLiked(song),
+    onFavorite: toggleFavorite,
     onEnqueue: (song, personal) => player.enqueue(song, personal),
     onOptions: (song, trigger, personal) => {
       homeActionSong = personal ? song : undefined;
@@ -616,13 +658,25 @@ function trackChanged(keepHistory = false): void {
   publishTimeline();
 }
 
+function favoriteChanged(): void {
+  const previous = favoriteView.value;
+  const view = favorites.view;
+  const reset = previous.owner !== view.owner || previous.mode !== view.mode;
+  favoriteView.value = view;
+  hearts.value = favorites.hearts(localKeys.value);
+  updateFavorite();
+  if (route.view === 'collection') renderPersonal('collection', !reset);
+  else if (reset) favoriteRows([]);
+}
+
 function updateFavorite(): void {
   const button = get<HTMLButtonElement>('main-favorite');
   const song = player.current;
-  const liked = Boolean(song && likedKeys.value.has(songKey(song)));
-  button.disabled = !song;
-  button.setAttribute('aria-pressed', String(liked));
-  const label = liked ? 'app.unfavorite' : 'app.favorite';
+  const heart = song ? hearts.value(song) : 'empty';
+  button.disabled = !song || heart === 'busy';
+  button.dataset.heart = heart;
+  button.setAttribute('aria-pressed', heartPressed(heart));
+  const label = heartLabel(heart);
   localizeAttribute(button, 'title', label);
   localizeAttribute(button, 'aria-label', label);
   get<HTMLButtonElement>('main-add-playlist').disabled = !song;
@@ -914,9 +968,19 @@ function showLocal(id: string): void {
 }
 
 function renderPersonal(view: 'collection' | 'recent', preserve = false): void {
-  const entries = view === 'collection' ? library.value.liked : library.value.recent;
-  showText(view + '-message', entries.length ? undefined : view === 'collection' ? 'app.collectionEmpty' : 'app.recentEmpty');
-  (view === 'collection' ? favoriteRows : recentRows)(entries, true, -1, preserve);
+  if (view === 'recent') {
+    const entries = library.value.recent;
+    showText('recent-message', entries.length ? undefined : 'app.recentEmpty');
+    recentRows(entries, true, -1, preserve);
+    return;
+  }
+  if (!preserve) void favorites.refresh(true);
+  const rows = favorites.entries();
+  const { mode, read, cloudCount } = favorites.view;
+  const empty = !rows.length && (mode === 'local' || (read === 'ready' && cloudCount === 0));
+  showText('collection-message', empty ? 'app.collectionEmpty' : undefined);
+  favoriteRows(rows, mode === 'local', -1, preserve);
+  void favorites.loadPage(true);
 }
 
 function setDetail(entries: LibraryEntry[], preserve = false): void {
@@ -968,7 +1032,11 @@ function updatePin(): void {
 }
 
 function libraryChanged(): void {
-  likedEntries.value = library.value.liked;
+  if (likedEntries.value !== library.value.liked) {
+    likedEntries.value = library.value.liked;
+    hearts.value = favorites.hearts(localKeys.value);
+    favoriteView.value = favorites.view;
+  }
   renderSidebar();
   updateNavigation();
   updateFavorite();
@@ -988,7 +1056,7 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   ref: actions,
   lists: localPlaylists.value,
   language: language.value,
-  onEnqueue: song => player.enqueue(song, fromAccount() || song === homeActionSong),
+  onEnqueue: song => player.enqueue(song, fromAccount(song) || song === homeActionSong),
   onAdd: (list, song) => {
     const added = library.add(list.id, song);
     if (added !== undefined) notify(added ? t('app.addedToPlaylist', { name: list.name }) : t('app.playlistAlreadyContains'));
@@ -1118,7 +1186,7 @@ locateButton.addEventListener('click', async () => {
   active?.focus({ preventScroll: true });
   active?.scrollIntoView({ block: 'center' });
 });
-get('main-favorite').addEventListener('click', () => { if (player.current) library.toggleLiked(player.current); });
+get('main-favorite').addEventListener('click', () => { if (player.current) toggleFavorite(player.current); });
 get('main-add-playlist').addEventListener('click', () => {
   if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
 });
@@ -1262,6 +1330,7 @@ onLanguageChange(next => {
 });
 await showHome(elapsedRoute);
 void login.initialize().then(() => {
+  favorites.connect(login.current?.id ?? null, false, login.unavailable);
   if (!homeSession.value) homeSession.value = 1;
   // Do not publish temporary fallback artwork while restoring an account queue.
   awaitingAccountCover = false;

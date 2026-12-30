@@ -175,6 +175,11 @@ export class AppearanceController {
       ['bar.tab', this.lyricBar.section],
     ];
     if (!this.mobile) sections.push(['ui.miniPlayer', this.miniSettings()], ['lyrics.desktop', this.desktopLyricsSettings()]);
+    const favorites = element('section', 'appearance-section');
+    const choices = element('div');
+    choices.id = 'favorite-settings';
+    favorites.append(choices);
+    sections.push(['fav.title', favorites]);
     this.bindSettings('app-settings', 'appearance-settings-dialog', 'ui.settings', sections);
     this.darkSystem.addEventListener('change', () => this.apply());
     this.apply();

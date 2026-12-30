@@ -71,6 +71,8 @@ try {
     sessionStorage.accountChecked = '1';
     let signedIn = false;
     let verified = false;
+    const liked = new Set(['610']);
+    window.favoriteChanges = [];
     const candidate = 'qa-candidate';
     window.Capacitor = {
       PluginHeaders: [
@@ -132,6 +134,17 @@ try {
         if (api.pathname === '/api/v6/playlist/detail' && api.searchParams.get('id') === '900') {
           const tracks = Array.from({ length: 3 }, (_, i) => ({ id: 9000 + i, name: 'Song ' + i, ar: [{ name: 'Artist' }], dt: 24000 }));
           return { status: 200, data: { code: 200, playlist: { tracks } } };
+        }
+        if (options.authenticated && signedIn && api.pathname === '/api/song/like/get' && api.search === '?uid=602') {
+          return { status: 200, data: { code: 200, ids: [...liked] } };
+        }
+        if (options.authenticated && signedIn && api.pathname === '/api/song/detail/' && api.searchParams.get('ids') === '[610]') {
+          return { status: 200, data: { code: 200, songs: [{ id: 610, name: 'Private track', dt: 24000 }] } };
+        }
+        if (options.authenticated && signedIn && api.pathname === '/api/radio/like' && api.search === '?trackId=610&like=false') {
+          window.favoriteChanges.push(api.search);
+          liked.delete('610');
+          return { status: 200, data: { code: 200 } };
         }
         if (api.pathname === '/api/user/playlist' && options.authenticated && signedIn) {
           return { status: 200, data: { code: 200, playlist: [{ id: 601, name: 'Fixture playlist', trackCount: 1 }], more: false } };
@@ -225,6 +238,27 @@ try {
   await page.waitForFunction(() => document.querySelector('#qr-image').naturalWidth > 0);
   await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#account-name').textContent(), 'Fixture');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('#app-settings').tap();
+  await page.locator('.appearance-tab').last().tap();
+  await inspect('favorite-settings');
+  await page.locator('#favorite-settings [data-mode="cloud"]').tap();
+  await page.locator('#favorite-settings .fav-save').tap();
+  await page.locator('#favorite-settings .fav-feedback').waitFor();
+  await page.locator('#appearance-settings-dialog .appearance-close').tap();
+  await page.locator('#nav-collection').tap();
+  await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
+  await inspect('favorite-cloud');
+  await page.locator('#collection-results .row-favorite').tap();
+  await page.locator('#collection-message').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.favoriteChanges), ['?trackId=610&like=false']);
+  await page.locator('#favorite-configure').tap();
+  await inspect('favorite-chooser');
+  await page.locator('#favorite-setup [data-mode="local"]').tap();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#favorite-setup').waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  console.log('Mobile cloud collection, explicit removal and mode switching passed.');
   await page.locator('#nav-charts').tap();
   await page.locator('.chart-card').first().waitFor();
   assert.equal(await page.locator('.chart-card').count(), 8);
@@ -370,6 +404,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#app-settings').tap();
+  await page.locator('#appearance-settings-dialog .appearance-tab').first().tap();
   await page.locator('#appearance-settings-dialog').getByText('English', { exact: true }).tap();
   await page.waitForFunction(() => document.documentElement.lang === 'en');
   await page.locator('#appearance-settings-dialog').getByText('Dark', { exact: true }).first().tap();

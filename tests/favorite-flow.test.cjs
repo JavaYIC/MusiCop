@@ -202,3 +202,24 @@ test('failed refresh retains previously loaded rows and never synthesizes empty 
   await model.toggle(song(99));
   assert.deepEqual(events, []);
 });
+
+test('an unresolved previous sign-in never silently reroutes cloud hearts to local storage', async () => {
+  const { model, events, local } = setup('cloud');
+  model.connect(null, false, true);
+  assert.equal(model.view.accountUnknown, true);
+  assert.equal(model.hearts()(song(10)), 'unknown');
+  await model.toggle(song(10));
+  assert.deepEqual(events, []);
+  assert.equal(local.liked(song(10)), false);
+  model.connect('11');
+  await tick();
+  assert.equal(model.view.accountUnknown, false);
+  assert.equal(model.mode, 'cloud');
+  await model.toggle(song(10));
+  assert.deepEqual(events, [['11', '10', true]]);
+  model.connect(null, false, true);
+  assert.equal(await model.choose('local'), true);
+  assert.equal(model.view.accountUnknown, false);
+  await model.toggle(song(10));
+  assert.equal(local.liked(song(10)), true);
+});

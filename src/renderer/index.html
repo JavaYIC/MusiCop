@@ -97,6 +97,7 @@
       <main class="workspace">
         <section class="library" aria-label="音乐库" data-i18n-aria-label="ui.musicLibrary">
           <section id="search-view" class="view" data-home="true">
+            <div id="favorite-first-run"></div>
             <div id="coast-home" hidden></div>
             <header class="view-header">
               <h1 id="search-heading" data-i18n="ui.offlineSamples">离线样曲</h1>
@@ -159,7 +160,11 @@
           </section>
 
           <section id="collection-view" class="view" hidden>
-            <header class="view-header"><h1 data-i18n="ui.favorites">我的收藏</h1></header>
+            <header class="view-header">
+              <h1 data-i18n="ui.favorites">我的收藏</h1>
+              <div id="favorite-toolbar"></div>
+            </header>
+            <div id="favorite-status"></div>
             <p class="view-message" id="collection-message" role="status" hidden></p>
             <div class="track-list" id="collection-results"></div>
           </section>
@@ -337,5 +342,6 @@
     </dialog>
 
     <div id="playlist-actions-dialog"></div>
+    <div id="favorite-dialogs"></div>
   </body>
 </html>

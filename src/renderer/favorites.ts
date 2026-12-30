@@ -15,6 +15,7 @@ export interface FavoriteView {
   saving: boolean;
   busy: boolean;
   first: boolean;
+  accountUnknown: boolean;
   owner: string | null;
   read: ReadState;
   page: ReadState;
@@ -30,6 +31,7 @@ export class Favorites {
   private modes: UiState['favoriteModes'];
   private owner: string | null = null;
   private ready = false;
+  private accountUnknown = false;
   private first: boolean;
   private saving = false;
   private generation = 0;
@@ -59,14 +61,18 @@ export class Favorites {
   get view(): FavoriteView {
     return {
       mode: this.mode, ready: this.ready, saving: this.saving, busy: this.saving || this.pending.size > 0,
-      first: this.first, owner: this.owner, read: this.read, page: this.page, missing: this.missing.size,
+      first: this.first, owner: this.owner, accountUnknown: this.accountUnknown,
+      read: this.read, page: this.page, missing: this.missing.size,
       localCount: this.library.value.liked.length, manager: this.manager,
       cloudCount: this.read === 'ready' || this.updatedAt ? this.ids.size : undefined,
     };
   }
 
-  connect(owner: string | null, interactive = false): void {
-    if (this.ready && owner === this.owner) return;
+  connect(owner: string | null, interactive = false, unavailable = false): void {
+    // A network failure while restoring a previous cloud account is not an explicit logout.
+    const unknown = !owner && unavailable && Object.values(this.modes ?? {}).some(mode => mode !== 'local');
+    if (this.ready && owner === this.owner && unknown === this.accountUnknown) return;
+    this.accountUnknown = unknown;
     this.ready = true;
     this.owner = owner;
     if (owner) this.first = !this.modes?.[owner] && (this.first || interactive);
@@ -107,6 +113,7 @@ export class Favorites {
     }
     if (revision !== this.generation) return false;
     this.first = false;
+    this.accountUnknown = false;
     this.resetCloud();
     this.notice('saved');
     return true;
@@ -182,12 +189,12 @@ export class Favorites {
     return rows;
   }
 
-  hearts(): HeartLookup {
-    const local = new Set(this.library.value.liked.map(row => songKey(row.song)));
+  hearts(local: ReadonlySet<string> = new Set(this.library.value.liked.map(row => songKey(row.song)))): HeartLookup {
     const mode = this.mode;
     return song => {
       const key = songKey(song);
       if (!this.ready || this.pending.has(key) || this.saving) return 'busy';
+      if (this.accountUnknown) return 'unknown';
       const id = cloudSongId(song);
       const here = local.has(key);
       if (mode === 'local' || (!id && mode === 'both')) return here ? 'saved' : 'empty';
@@ -214,6 +221,7 @@ export class Favorites {
 
   async toggle(song: Song): Promise<void> {
     if (!this.ready || this.saving || this.pending.has(songKey(song)) || this.manager) return;
+    if (this.accountUnknown) return this.notice('unconfirmed');
     const here = this.library.liked(song);
     const id = cloudSongId(song);
     if (this.mode === 'local') return this.apply(song, here ? 'removeLocal' : 'addLocal');
@@ -252,7 +260,10 @@ export class Favorites {
     const id = cloudSongId(song);
     const cloud = action !== 'addLocal' && action !== 'removeLocal';
     const add = action === 'addCloud' || action === 'addLocal' || action === 'addBoth';
-    if (this.pending.has(key) || (cloud && (!owner || !id || this.read !== 'ready'))) return;
+    if (this.pending.has(key) || (cloud && (!owner || !id || this.read !== 'ready'))) {
+      this.changed();
+      return;
+    }
     const revision = this.generation;
     this.pending.add(key);
     this.changed();

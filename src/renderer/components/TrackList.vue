@@ -4,6 +4,7 @@ import type { LibraryEntry, Song } from '../../shared/contracts.js';
 import { t } from '../i18n.js';
 import { songKey } from '../library.js';
 import TrackRow from './TrackRow.vue';
+import type { HeartLookup } from '../favorites.js';
 
 const props = defineProps<{
   entries: readonly LibraryEntry[];
@@ -13,11 +14,12 @@ const props = defineProps<{
   queueState?: { playing: boolean; words: boolean };
   currentKey: string | undefined;
   currentIndex: number;
-  likedKeys: ReadonlySet<string>;
+  hearts: HeartLookup;
+  cloudPage?: string;
   language: string;
 }>();
 const emit = defineEmits<{ select: [index: number]; favorite: [song: Song]; enqueue: [song: Song];
-  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; }>();
+  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; cloudMore: []; }>();
 
 const dateFormat = computed(() => new Intl.DateTimeFormat(props.language, { dateStyle: 'short' }));
 const visible = computed(() => {
@@ -44,7 +46,7 @@ const visible = computed(() => {
     :queue="queue"
     :queue-state="row.index === currentIndex ? queueState : undefined"
     :active="row.identity === currentKey && (!queue || row.index === currentIndex)"
-    :liked="likedKeys.has(row.identity)"
+    :heart="hearts(row.entry.song)"
     :date-format="dateFormat"
     @select="emit('select', row.index)"
     @favorite="emit('favorite', row.entry.song)"
@@ -54,5 +56,8 @@ const visible = computed(() => {
   />
   <div v-if="entries.length > limit" role="listitem">
     <button type="button" class="secondary-button load-tracks" @click="emit('more')">{{ t('app.moreTracks') }}</button>
+  </div>
+  <div v-else-if="cloudPage" role="listitem">
+    <button type="button" id="favorite-more" class="secondary-button load-tracks" @click="emit('cloudMore')">{{ cloudPage }}</button>
   </div>
 </template>

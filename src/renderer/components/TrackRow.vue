@@ -4,12 +4,14 @@ import type { LibraryEntry } from '../../shared/contracts.js';
 import { coverFor, formatTime } from '../dom.js';
 import { t } from '../i18n.js';
 import CoverArt from './CoverArt.vue';
+import type { HeartState } from '../favorites.js';
+import { heartAttributes } from '../heart.js';
 
 const props = defineProps<{
   entry: LibraryEntry & { chartRank?: number };
   index: number;
   active: boolean;
-  liked: boolean;
+  heart: HeartState;
   queue: boolean;
   queueState?: { playing: boolean; words: boolean };
   dateFormat: Intl.DateTimeFormat;
@@ -21,7 +23,7 @@ const labels = computed(() => {
   const dateFormat = props.dateFormat;
   return {
     play: t(props.queueState?.playing ? 'app.pauseTrack' : 'app.playTrack', { title: song.title, artist: song.artist }),
-    favorite: t(props.liked ? 'app.unfavoriteTrack' : 'app.favoriteTrack', { title: song.title }),
+    favorite: heartAttributes(props.heart, song.title),
     enqueue: t('app.enqueueTrack', { title: song.title }),
     options: t('app.trackActions', { title: song.title }),
     remove: t('app.removeFromQueue', { title: song.title }),
@@ -71,9 +73,7 @@ const labels = computed(() => {
       type="button"
       class="icon-button row-favorite"
       :class="{ 'queue-extra': queue }"
-      :title="labels.favorite"
-      :aria-label="labels.favorite"
-      :aria-pressed="liked"
+      v-bind="labels.favorite"
       @click="emit('favorite')"
     ></button>
     <template v-if="!queue">

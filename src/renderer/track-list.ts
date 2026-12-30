@@ -2,11 +2,12 @@ import { createApp, h, shallowRef } from 'vue';
 import type { LibraryEntry, Song } from '../shared/contracts.js';
 import { get } from './dom.js';
 import TrackList from './components/TrackList.vue';
+import type { HeartLookup } from './favorites.js';
 
 export interface TrackControls {
   current: () => { key?: string; index: number };
   queueState: () => { playing: boolean; words: boolean };
-  liked: () => ReadonlySet<string>;
+  hearts: () => HeartLookup;
   language: () => string;
   select: (index: number, entries: readonly LibraryEntry[], queue: boolean) => void;
   enqueue: (song: Song) => void;
@@ -20,7 +21,7 @@ export interface CatalogControls extends TrackControls {
 }
 
 export function trackLists(actions: TrackControls) {
-  return function mount(id: string, queue = false) {
+  return function mount(id: string, queue = false, cloudPage?: { label(): string; more(): void }) {
     const host = get(id);
     host.setAttribute('role', 'list');
     const rows = shallowRef<readonly LibraryEntry[]>([]);
@@ -36,7 +37,13 @@ export function trackLists(actions: TrackControls) {
       currentKey: actions.current().key,
       currentIndex: queue ? actions.current().index : -1,
       queueState: queue ? actions.queueState() : undefined,
-      likedKeys: actions.liked(),
+      hearts: actions.hearts(),
+      cloudPage: cloudPage?.label(),
+      onCloudMore: () => {
+        // One click both fetches a page and makes room for it in the visible window.
+        end.value = Math.max(end.value, rows.value.length + 100);
+        cloudPage?.more();
+      },
       language: actions.language(),
       queue,
       onSelect: select,

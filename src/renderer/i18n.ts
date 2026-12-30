@@ -1,9 +1,10 @@
 import { playbackMessages } from '../shared/playback.js';
 import { appMessages } from './components/messages.js';
 import { messages } from './messages.js';
+import { favoriteMessages } from './favorite-messages.js';
 
 export type Language = 'zh-CN' | 'en';
-const dictionary = { ...messages, ...appMessages };
+const dictionary = { ...messages, ...appMessages, ...favoriteMessages };
 export type MessageKey = keyof typeof dictionary;
 export type MessageParams = Readonly<Record<string, string | number>>;
 type Attribute = 'aria-label' | 'title' | 'placeholder' | 'alt';
