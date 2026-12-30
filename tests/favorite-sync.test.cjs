@@ -36,7 +36,8 @@ const prepare = async (here = [1,2], there = [2,3], mode = 'both', readOnly = fa
     async saveFavoriteMode() { events.push('mode'); },
   };
   const controls = { flush: () => true };
-  const model = new Favorites(api, state, local, async () => controls.flush(), () => {}, assert.fail);
+  const notices = [];
+  const model = new Favorites(api, state, local, async () => controls.flush(), () => {}, key => notices.push(key));
   model.connect('11');
   await tick();
   events.length = 0;
@@ -45,7 +46,7 @@ const prepare = async (here = [1,2], there = [2,3], mode = 'both', readOnly = fa
     assert.equal(model.view.sync?.phase, 'preview');
     return model.view.sync.plan;
   };
-  return { local, model, api, controls, events, stored, remote, preview };
+  return { local, model, api, controls, events, stored, remote, preview, notices };
 };
 
 test('sync cannot enable cloud access, switch mode, or write before explicit confirmation', async () => {
@@ -123,6 +124,21 @@ test('a confirmed baseline catches later removals, keeps conflicts on skip and s
   const other = await preview();
   assert.equal(other.conflict.length, 0);
   assert.deepEqual(defaultSelection(other), ids(2));
+});
+
+test('a remote unlike after a dual heart or manual repair is a conflict before the first library sync', async () => {
+  for (const action of ['addBoth', 'addLocal', 'addCloud']) {
+    const { model, local, remote, preview, notices } = await prepare(action === 'addCloud' ? [1] : [], action === 'addLocal' ? [1] : []);
+    await model.toggle(song(1));
+    if (action !== 'addBoth') await model.select(action);
+    assert.ok(['addedBoth', 'localAdded', 'addedCloud'].includes(notices.at(-1)));
+    assert.equal(local.liked(song(1)), true);
+    assert.equal(remote.has('1'), true);
+    remote.delete('1');
+    const plan = await preview();
+    assert.equal(plan.conflict[0].reason, 'separated');
+    assert.equal(defaultSelection(plan).size, 0);
+  }
 });
 
 test('different remote or local membership invalidates the preview with zero sync writes', async () => {

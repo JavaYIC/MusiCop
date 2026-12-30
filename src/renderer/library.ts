@@ -25,7 +25,7 @@ export class Library {
     const entries = liked ? [this.entry(song), ...this.value.liked]
       : this.value.liked.filter(entry => songKey(entry.song) !== key);
     const id = cloudSongId(song);
-    const guard = !liked && sharedOwner && id ? this.guardShared(sharedOwner, id) : undefined;
+    const guard = sharedOwner && id ? this.guardShared(sharedOwner, id) : undefined;
     this.save({ liked: entries, ...guard });
     return liked;
   }
@@ -37,9 +37,12 @@ export class Library {
     return { favoriteSync: { ...this.value.favoriteSync, [owner]: [...previous, id] } };
   }
 
-  rememberShared(owner: string, id: string): void {
+  rememberShared(owner: string, id: string): boolean {
     const patch = this.guardShared(owner, id);
-    if (patch) this.save(patch);
+    if (!patch) return false;
+    this.value = { ...this.value, ...patch };
+    this.persist(this.value);
+    return true;
   }
 
   // One snapshot for the complete import. Reject the whole batch before changing

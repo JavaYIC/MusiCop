@@ -344,7 +344,7 @@ export class Favorites {
       this.tracks.set(id, song);
       this.missing.delete(id);
     }
-    const sharedOwner = this.mode === 'both' && !liked && id && this.ids.has(id) ? this.owner ?? undefined : undefined;
+    const sharedOwner = this.mode === 'both' && this.read === 'ready' && id && this.ids.has(id) ? this.owner ?? undefined : undefined;
     if (this.library.toggleLiked(song, sharedOwner) !== liked) return false;
     return this.flush();
   }
@@ -391,19 +391,19 @@ export class Favorites {
         this.ids = new Set(this.ids);
         this.ids.delete(id);
         this.tracks.delete(id);
-        if (this.mode === 'both' && action === 'removeCloud' && this.library.liked(song)) {
-          // The user explicitly separated two copies. A later sync should ask
-          // before adding this song back, even before the first full sync.
-          this.library.rememberShared(owner, id);
-          const saved = await this.flush();
-          if (revision !== this.generation) return;
-          if (!saved) return this.notice('localFailed');
-        }
         if (action === 'removeBoth') {
           const saved = await this.local(song, false);
           if (revision !== this.generation) return;
           if (!saved) return this.notice('localFailed');
         }
+      }
+      // Remember successful dual saves as well as explicit separations. A later
+      // removal in the official client must not be mistaken for a new local song.
+      if (this.mode === 'both' && (add || action === 'removeCloud') &&
+          this.library.liked(song) && this.library.rememberShared(owner, id)) {
+        const saved = await this.flush();
+        if (revision !== this.generation) return;
+        if (!saved) return this.notice('localFailed');
       }
       this.notice(action === 'addBoth' ? 'addedBoth' : action === 'removeBoth' ? 'removedBoth'
         : add ? 'addedCloud' : 'removedCloud');

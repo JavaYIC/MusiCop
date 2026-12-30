@@ -74,7 +74,8 @@ test('dual saves flush locally first, unlikes wait for confirmation and single-s
   await tick();
   const track = song(3);
   await model.toggle(track);
-  assert.deepEqual(events, ['save', 'flush', ['11', '3', true]]);
+  assert.deepEqual(events, ['save', 'flush', ['11', '3', true], 'save', 'flush']);
+  assert.deepEqual(local.value.favoriteSync, { 11: ['3'] });
   await model.toggle(track);
   assert.deepEqual(model.view.manager.actions, ['removeLocal', 'removeCloud', 'removeBoth']);
   await model.select('removeLocal');
