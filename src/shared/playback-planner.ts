@@ -33,6 +33,7 @@ interface Options {
 const preparationMs = 15_000;
 const previewMs = 5 * 60_000;
 const publicReleaseMs = 1600;
+const parallelReleaseMs = 6000;
 type LocalMatch = { song: Song; url: string };
 
 // Keep a single read alive while the official provider is answering. If the
@@ -97,13 +98,15 @@ export class PlaybackPlanner {
     return { ...result, url: this.options.grant(result.url) };
   }
 
-  private async checkRelease(song: Song, parent: AbortSignal) {
+  private async checkRelease(song: Song, parent: AbortSignal, sources: Promise<StreamResult>) {
     const lookup = this.options.publicRelease;
     if (!lookup || parent.aborted) return;
-    // The provider SDK cannot interrupt an in-flight call. Bound the whole
-    // branch, including the second hop, and ignore late replies.
+    // After the normal deadline, use only time the other sources are already
+    // taking. Never delay a winner or wait longer for a failed backup chain.
     const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), publicReleaseMs);
+    const stop = () => timeout.abort();
+    const timer = setTimeout(() => { void sources.then(stop, stop); }, publicReleaseMs);
+    const ceiling = setTimeout(stop, parallelReleaseMs);
     const signal = AbortSignal.any([parent, timeout.signal]);
     const cancelled = new Promise<undefined>(resolve => {
       signal.addEventListener('abort', () => resolve(undefined), { once: true });
@@ -114,6 +117,7 @@ export class PlaybackPlanner {
       return;
     } finally {
       clearTimeout(timer);
+      clearTimeout(ceiling);
     }
   }
 
@@ -196,7 +200,7 @@ export class PlaybackPlanner {
       const sources = backups.start(track, failure, signal, prepared);
       // A second public listing is eligible only after a confirmed preview.
       // A miss on either path must not discard a slower valid result.
-      const release = preview && this.options.publicRelease ? this.checkRelease(track, signal) : undefined;
+      const release = preview && this.options.publicRelease ? this.checkRelease(track, signal, sources) : undefined;
       const first = await (release ? Promise.race([release, sources]) : sources);
       const backup = !first ? await sources : first.ok ? first : (await release ?? first);
       const result = finish(backup);

@@ -15,7 +15,7 @@ import { discoveryResult, discoveryUrl, episodePageSize, type DiscoveryQuery } f
 import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
-import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
+import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, releaseKeywords, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
 import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 
@@ -500,7 +500,7 @@ export class NeteaseProvider {
   }
 
   async publicReleaseInfo(track: Song, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
-    const keywords = (track.title + ' ' + track.artist).trim();
+    const keywords = releaseKeywords(track);
     if (signal.aborted || !keywords || keywords.length > 120 || !searchableRelease(track)) return;
     const complete = this.releaseCircuit.begin('catalogue', signal);
     if (!complete) return;
@@ -515,19 +515,22 @@ export class NeteaseProvider {
   }
 
   private async lookupRelease(track: Song, keywords: string, signal: AbortSignal): Promise<{ id: string; url: string } | undefined> {
-    const key = JSON.stringify([track.id, track.title, track.artist, track.album, track.durationMs, track.isrc]);
+    const session = this.metadata;
+    const highBytes = catalogMp3Bytes(track);
+    const key = JSON.stringify([track.id, track.title, track.artist, track.album, track.durationMs, track.isrc, highBytes]);
     const cached = this.releases.get(key);
     let match = cached?.match;
     if (!cached || cached.expires <= Date.now()) {
       const { body } = await request(() => this.client().cloudsearch({ ...requestOptions, keywords, type: 1, limit: 40 }));
-      if (signal.aborted) return;
-      match = matchPublicRelease(track, record(record(body).result).songs);
+      if (signal.aborted || session !== this.metadata) return;
+      match = matchPublicRelease(track, record(record(body).result).songs, highBytes);
       if (this.releases.size >= 100) this.releases.delete(this.releases.keys().next().value!);
       this.releases.set(key, { match, expires: Date.now() + 300_000 });
     }
     if (!match || signal.aborted) return;
     const { id } = match;
     const { body } = await request(() => this.client().song_url({ ...requestOptions, id, br: 128000 }));
+    if (signal.aborted || session !== this.metadata) return;
     const data = array(record(body).data);
     const { denied, url: media } = officialStream(id, data);
     if (denied) throw requestError({ status: denied.code });

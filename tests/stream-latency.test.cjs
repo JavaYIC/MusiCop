@@ -116,6 +116,25 @@ test('an abandoned catalogue lookup never starts the URL request', async () => {
   assert.equal(state.searches, 1);
   assert.equal(state.grants, 0);
 });
+
+test('an old session cannot restore the release cache or finish a media grant', async () => {
+  const { api, state } = provider();
+  const signal = new AbortController().signal;
+  state.cancel = () => api.logout();
+  assert.equal(await api.publicRelease(track, signal), undefined);
+  assert.equal(state.grants, 0);
+  state.cancel = undefined;
+  assert.equal(await api.publicRelease(track, signal), release.url);
+  assert.equal(state.searches, 2);
+  const old = api.client().song_url;
+  api.client().song_url = async args => {
+    const reply = await old(args);
+    api.logout();
+    return reply;
+  };
+  assert.equal(await api.publicRelease(track, signal), undefined);
+});
+
 const fixture = extra => new PlaybackPlanner({
   official: async () => preview, song: async () => track, backups: { start: async () => missing, resetSession() {} },
   ...extra,
@@ -186,6 +205,45 @@ test('failed or stale release requests cannot pin playback or revive an old sele
     request.resolve(release);
     await flush();
     await assert.rejects(planner.play(track.id, 'public-release'), /Invalid release/);
+  }
+});
+
+test('a public release can finish during an ongoing backup lookup without extending its wait', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const winner of ['release', 'backup', 'neither', 'cancel', 'ceiling']) {
+    const other = Promise.withResolvers();
+    const pendingRelease = Promise.withResolvers();
+    let signal;
+    const planner = fixture({
+      backups: { start: () => other.promise, resetSession() {} },
+      publicRelease: (_, active) => { signal = active; return pendingRelease.promise; },
+    });
+    const pending = planner.play(track.id);
+    await flush();
+    t.mock.timers.tick(2000);
+    await flush();
+    assert.equal(signal.aborted, false);
+    if (winner === 'release') {
+      pendingRelease.resolve(release);
+      assert.equal(await pending, release);
+    } else if (winner === 'cancel') {
+      planner.cancel();
+      other.resolve(missing);
+      await assert.rejects(pending, /切换/);
+    } else {
+      if (winner === 'ceiling') {
+        t.mock.timers.tick(4000);
+        await flush();
+        assert.equal(signal.aborted, true);
+      }
+      const expected = winner === 'backup' ? backup : missing;
+      other.resolve(expected);
+      assert.equal(await pending, expected);
+    }
+    assert.equal(signal.aborted, true);
+    pendingRelease.resolve(release);
+    other.resolve(missing);
+    await flush();
   }
 });
 

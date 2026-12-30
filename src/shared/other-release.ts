@@ -79,9 +79,26 @@ export interface PublicRelease {
   verifiedBitrate?: number;
 }
 
+// Preserve the version itself. Only punctuation and the abbreviation of
+// "version" are interchangeable. A live take or a second qualifier is unsafe.
+function acousticTitle(name: unknown): string | undefined {
+  if (typeof name !== 'string' || name.length > 160) return;
+  const title = text(name).replace(/\s+/gu, ' ');
+  const suffix = /(?:\(acoustic(?: ver\.?| version)?\)|[-–—] *acoustic(?: ver\.?| version)?)$/u.exec(title);
+  if (!suffix) return;
+  const base = title.slice(0, suffix.index).trim();
+  return base && !hasEdition(base) ? base : undefined;
+}
+
+export function releaseKeywords(track: Song): string {
+  const base = acousticTitle(track.title);
+  return base ? [track.artist, base, 'Acoustic Ver'].join(' ').trim() : (track.title + ' ' + track.artist).trim();
+}
+
 // A deluxe package may contain an unchanged original track. Never strip a
 // track edition, or a second qualifier such as "Live" from the album.
 export function searchableRelease(track: Song): boolean {
+  if (acousticTitle(track.title)) return !hasEdition(track.album);
   if (hasEdition(track.title)) return false;
   if (!hasEdition(track.album)) return true;
   const base = text(track.album).replace(/\s+\(deluxe(?: version| edition)?\)$/u, '');
@@ -97,9 +114,43 @@ function completeReference(row: Row): boolean {
   });
 }
 
+// Some public reissues omit the album and use artist ID 0. A missing ID
+// is never a wildcard for another credited artist or for a different version.
+function acousticCredits(original: Row, row: Row): boolean {
+  const source = original.ar, candidate = row.ar;
+  const album = objectRow(row.al)?.name;
+  if (!Array.isArray(source) || !Array.isArray(candidate) || source.length !== candidate.length ||
+      typeof album !== 'string' || hasEdition(album)) return false;
+  if (!text(album) && (row.fee !== 0 || Number(objectRow(row.privilege)?.pl) < nominal.h)) return false;
+  return source.every((artist, index) => {
+    const a = objectRow(artist), b = objectRow(candidate[index]);
+    if (!a || !b || !text(a.name) || text(a.name) !== text(b.name)) return false;
+    return b.id === a.id || (b.id === 0 && source.length === 1 && album === '');
+  });
+}
+
+// All MP3 encodings must have identical byte counts. Repackaging lossless
+// metadata can shift the file size slightly, never the high/lossless gain.
+function sameAcousticAudio(original: Row, row: Row): boolean {
+  if (!completeReference(original) || !completeReference(row)) return false;
+  for (const level of formats) {
+    const a = objectRow(original[level])!, b = objectRow(row[level])!;
+    const size = Number(a.size), otherSize = Number(b.size);
+    if (level === 'sq') {
+      if (a.vd !== b.vd || Math.abs(size - otherSize) > Math.min(size, otherSize) / 1000) return false;
+      continue;
+    }
+    if (size !== otherSize || Math.abs(size * 8000 / nominal[level] - Number(original.dt)) > 100) return false;
+    const gain = Number(a.vd), other = Number(b.vd);
+    const tolerance = level === 'h' ? 0 : Math.min(20, Math.min(Math.abs(gain), Math.abs(other)) / 2000);
+    if (Math.abs(gain - other) > tolerance) return false;
+  }
+  return true;
+}
+
 // Trust only the provider's own catalogue, including an exact source row in the
 // same response. Only independently public listings are eligible for a fresh check.
-export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | undefined {
+export function matchPublicRelease(track: Song, rows: unknown, highBytes?: number): PublicRelease | undefined {
   if (track.source !== 'netease' || !Array.isArray(rows) || !track.durationMs || !text(track.title) ||
       !text(track.album) || !searchableRelease(track)) return;
   const list = rows.slice(0, 40).map(objectRow).filter((r): r is Row => !!r);
@@ -114,17 +165,27 @@ export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | 
   if (!names || names !== text(track.artist)) return;
   const isrc = normalizeIsrc(original.isrc ?? original.ISRC);
   if (isrc && track.isrc && isrc !== normalizeIsrc(track.isrc)) return;
+  const acoustic = acousticTitle(track.title);
+  if (acoustic && highBytes !== undefined && highBytes !== catalogHighBytes(original)) return;
+  let acousticMatch: PublicRelease | undefined;
   for (const row of list) {
     if (!validId(row.id) || row.id === original.id || row.dt !== original.dt ||
-        text(row.name) !== text(original.name) || artists(row) !== ids) continue;
-    const album = text(objectRow(row.al)?.name);
-    if (!album || hasEdition(album) || (row.fee !== 0 && row.fee !== 8)) continue;
+        (row.fee !== 0 && row.fee !== 8)) continue;
     const pl = objectRow(row.privilege)?.pl;
     if (typeof pl !== 'number' || !Number.isFinite(pl) || pl < 128000 || row.noCopyrightRcmd) continue;
     const other = normalizeIsrc(row.isrc ?? row.ISRC);
     const target = isrc ?? normalizeIsrc(track.isrc);
     if (other && target && other !== target) continue;
     const low = objectRow(row.l);
+    if (acoustic) {
+      if (acousticTitle(row.name) !== acoustic || !acousticCredits(original, row) ||
+          !sameAcousticAudio(original, row)) continue;
+      if (acousticMatch && acousticMatch.id !== String(row.id)) return;
+      acousticMatch = { id: String(row.id), standardBytes: Number(low!.size), verifiedBitrate: nominal.l };
+      continue;
+    }
+    const album = text(objectRow(row.al)?.name);
+    if (!album || hasEdition(album) || text(row.name) !== text(original.name) || artists(row) !== ids) continue;
     // Require all three MP3 fingerprints and the lossless file to agree.
     // The returned stream must also match the standard file byte for byte in size.
     if (deluxe) {
@@ -139,6 +200,7 @@ export function matchPublicRelease(track: Song, rows: unknown): PublicRelease | 
       Number.isSafeInteger(low.size) && low.size > 0 ? low.size : undefined;
     return { id: String(row.id), standardBytes };
   }
+  return acousticMatch;
 }
 
 export function findPublicRelease(track: Song, rows: unknown): string | undefined {
