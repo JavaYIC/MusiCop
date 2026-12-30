@@ -467,6 +467,7 @@ export const messages = {
   'player.loadFailed': ['音源加载失败。可以重试，或选择另一首歌。', 'Could not load this source. Try again or choose another track.'],
   'player.addedToQueue': ['已加入队列 · {title}', 'Added to queue · {title}'],
   'player.queueFull': ['队列已满（{limit} 首），请先移除一些歌曲。', 'The queue is full ({limit} tracks). Remove some tracks first.'],
+  'player.upNext': ['下一首播放《{title}》', 'Playing “{title}” next'],
   'player.queueWindow': ['歌单较长，已加入包含所选歌曲在内的 {limit} 首。', 'Queued {limit} tracks from this long playlist, including your selection.'],
   'player.noSource': ['这首歌曲当前没有可用音源。', 'No playable source is available for this track.'],
   'player.pluginChanged': ['音源插件已变更，当前播放已停止。', 'The source plugin changed. Playback stopped.'],

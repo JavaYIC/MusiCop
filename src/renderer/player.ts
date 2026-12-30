@@ -72,6 +72,7 @@ export class Player {
     },
   );
   private entries: QueueEntry[] = [];
+  private requestedNext?: QueueEntry;
   private fm?: FMSession;
   // Removing the final row empties the queue without blanking the player.
   private standby: QueueEntry = { song: demoSongs[0], fromAccount: false, addedAt: 0 };
@@ -298,7 +299,10 @@ export class Player {
   }
 
   get queue(): readonly LibraryEntry[] { return this.entries; }
-  private get effectiveMode(): PlaybackMode { return this.fm ? 'linear' : this.mode; }
+  private get hasRequest(): boolean {
+    return !!this.requestedNext && this.entries[this.index + 1] === this.requestedNext;
+  }
+  private get effectiveMode(): PlaybackMode { return this.fm || this.hasRequest ? 'linear' : this.mode; }
   get fmTracks(): Song[] | undefined {
     return this.fm ? this.entries.slice(this.index).map(entry => entry.song) : undefined;
   }
@@ -326,6 +330,7 @@ export class Player {
       positionMs: this.audio.ended ? 0 : Math.round(this.elapsed * 1000),
       queue: this.entries.slice(), index: this.index,
       ...(this.fm && { personalFM: true }),
+      ...(this.hasRequest && { playNext: true }),
     };
   }
 
@@ -334,11 +339,15 @@ export class Player {
     const items = saved?.queue ?? (saved ? [saved] : []);
     this.entries = [];
     this.index = -1;
+    this.requestedNext = undefined;
     for (const [slot, item] of items.entries()) {
       if (!allowed(item)) continue;
       const entry = restoreEntry(item);
       if (!entry) continue;
       if (slot === (saved?.index ?? 0)) this.index = this.entries.length;
+      if (saved?.playNext && !saved.personalFM && this.index >= 0 && slot === (saved.index ?? 0) + 1) {
+        this.requestedNext = entry;
+      }
       this.entries.push(entry);
     }
     const detached = saved && !items.length && allowed(saved) ? restoreEntry(saved) : undefined;
@@ -371,6 +380,7 @@ export class Player {
 
   private startQueue(songs: readonly Song[], index: number, fromAccount: boolean | ((song: Song) => boolean)): void {
     this.restoredAt = 0;
+    this.requestedNext = undefined;
     const limit = libraryLimits.tracks;
     const start = queueWindowStart(songs.length, index);
     const tracks = songs.length > limit ? songs.slice(start, start + limit) : songs;
@@ -396,6 +406,30 @@ export class Player {
 
   enqueue(song: Song, fromAccount = false): void {
     this.enqueueMany([song], () => fromAccount);
+  }
+
+  playNext(song: Song, fromAccount = false): void {
+    // Move an upcoming copy, never rewrite the part already heard or transfer
+    // an account-only entry to the public part of the queue.
+    const match = this.entries.findIndex((entry, i) => i > this.index && entry.fromAccount === fromAccount &&
+      entry.song.source === song.source && entry.song.id === song.id);
+    if (match < 0 && this.entries.length >= libraryLimits.tracks) {
+      this.notify(t('player.queueFull', { limit: libraryLimits.tracks }));
+      return;
+    }
+    this.cancelPreparation();
+    this.preparationAttempted = false;
+    this.fm = undefined;
+    if (this.index < 0) {
+      this.entries.push(this.standby);
+      this.index = 0;
+    }
+    if (match >= 0) this.entries.splice(match, 1);
+    this.requestedNext = { song, addedAt: 0, fromAccount };
+    this.entries.splice(this.index + 1, 0, this.requestedNext);
+    this.queueChanged();
+    this.syncControls();
+    this.notify(t('player.upNext', { title: song.title }));
   }
 
   enqueueMany(songs: readonly Song[], fromAccount: (song: Song) => boolean): void {
@@ -428,6 +462,7 @@ export class Player {
     const remaining = this.entries.filter(entry => !entry.fromAccount);
     if (remaining.length === this.entries.length && !current.fromAccount) return;
     this.entries = remaining;
+    if (this.requestedNext?.fromAccount) this.requestedNext = undefined;
     if (current.fromAccount) {
       // Stop a private track, including any in-flight stream or lyric request.
       // Do not start a different track on sign-out.
@@ -456,6 +491,7 @@ export class Player {
     if (!this.entries[index]) return;
     if (this.entries.length === 1) return this.clearQueue();
     this.cancelPreparation();
+    if (index === this.index || this.entries[index] === this.requestedNext) this.requestedNext = undefined;
     this.entries.splice(index, 1);
     if (index === this.index) {
       this.restoredAt = 0;
@@ -471,6 +507,7 @@ export class Player {
   }
 
   private reset(): void {
+    this.requestedNext = undefined;
     this.restoredAt = 0;
     this.index = this.entries.length ? 0 : -1;
     this.generation++;
@@ -557,6 +594,7 @@ export class Player {
   }
 
   private load(song: Song, index: number, autoplay = true): void {
+    if (this.index !== index) this.requestedNext = undefined;
     const generation = ++this.generation;
     if (this.fm) this.fm.advance = undefined;
     if (this.playbackBlock && (this.playbackBlock.song.id !== song.id || this.playbackBlock.song.source !== song.source)) {

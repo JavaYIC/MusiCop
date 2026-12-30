@@ -126,6 +126,8 @@ export interface PlaybackSelection extends PlaybackItem {
   index?: number;
   /** An account FM queue overrides the ordinary playback mode until exited. */
   personalFM?: true;
+  /** The exact adjacent entry takes precedence over shuffle or repeat once. */
+  playNext?: true;
 }
 
 export type PlaybackMode = 'linear' | 'shuffle' | 'repeat';

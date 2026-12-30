@@ -188,6 +188,10 @@ function playbackSelection(value: unknown): PlaybackSelection | undefined {
   if (data.personalFM === true && queue.length === end - start &&
       queue.every(item => item.fromAccount && item.song.source === 'netease')) {
     result.personalFM = true;
+  } else if (data.playNext === true && data.personalFM !== true &&
+      slot + 1 < end && playbackItem(data.queue[slot + 1])) {
+    // Don't accidentally promote a later track if the requested one was invalid.
+    result.playNext = true;
   }
   return { ...result, queue, index };
 }

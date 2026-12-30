@@ -45,6 +45,31 @@ test('a floating palette can run by itself and changing it preserves every other
   assert.equal(new UiStore(file).read().paletteHud, true);
 });
 
+test('play next is a one-shot override of the exact next slot and keeps the saved mode', async t => {
+  const file = await profile(t);
+  const queue = ['301', '302', '303'].map(id => ({ song: { ...demoSongs[0], source: 'netease', id }, fromAccount: true }));
+  const current = { ...queue[0], positionMs: 6200, queue, index: 0 };
+  const writes = [];
+  const library = new Library({ ...defaults.library, playbackMode: 'repeat' }, value => writes.push(value), assert.fail, assert.fail);
+  library.rememberSelection(current);
+  library.rememberSelection({ ...current, playNext: true });
+  library.rememberSelection(current);
+  assert.equal(writes.length, 3);
+  const store = new UiStore(file);
+  await store.saveLibrary(writes[1]);
+  const restored = new UiStore(file).read().library;
+  assert.equal(restored.playbackMode, 'repeat');
+  assert.equal(restored.lastSelection.playNext, true);
+  assert.equal(restored.lastSelection.queue[1].song.id, '302');
+  for (const patch of [
+    { playNext: 'true' }, { personalFM: true }, { queue: [queue[0]] },
+    { queue: [queue[0], null, queue[2]] }, { queue: [] }, { index: 1 },
+  ]) {
+    const lastSelection = { ...current, playNext: true, ...patch };
+    assert.equal(normalizeUiState({ library: { lastSelection } }).library.lastSelection.playNext, undefined);
+  }
+});
+
 test('personal FM is explicit, account-only and independent of the previous playback mode', async t => {
   const file = await profile(t);
   const item = id => ({ song: { ...demoSongs[0], source: 'netease', id }, fromAccount: true });

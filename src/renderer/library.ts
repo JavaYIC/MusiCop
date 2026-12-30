@@ -85,7 +85,7 @@ export class Library {
   rememberSelection(selection: PlaybackSelection): void {
     const previous = this.value.lastSelection;
     if (previous?.song === selection.song && previous.fromAccount === selection.fromAccount &&
-        previous.personalFM === selection.personalFM &&
+        previous.personalFM === selection.personalFM && previous.playNext === selection.playNext &&
         previous.positionMs === selection.positionMs && previous.index === selection.index &&
         previous.queue?.length === selection.queue?.length &&
         previous.queue?.every((item, index) => item === selection.queue?.[index])) return;
