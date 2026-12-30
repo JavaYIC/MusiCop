@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { playerWindow } from './player-window-handle.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -122,7 +123,7 @@ try {
   await page.evaluate(() => document.querySelector('#audio').pause());
   assert.ok(attack.advanced || attack.reduced, 'move in the gap, without highlighting early');
   assert.ok(attack.dy < 4 && attack.opacity === 1 && ['none', 'blur(0px)'].includes(attack.filter), JSON.stringify(attack));
-  const win = await app.browserWindow(page);
+  const win = await playerWindow(app);
   const resize = async (width, height) => {
     await win.evaluate((w, size) => w.setContentSize(...size), [width, height]);
     await page.waitForFunction(width => Math.abs(innerWidth - width) < 8, width);

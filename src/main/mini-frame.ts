@@ -1,9 +1,9 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import type { BrowserWindow } from 'electron';
+import type { BaseWindow } from 'electron';
 import { stripHeight, type PalettePlacement } from './palette-layout.js';
 
-function handle(win: BrowserWindow): string {
+function handle(win: BaseWindow): string {
   const bytes = win.getNativeWindowHandle();
   return bytes.length === 8 ? bytes.readBigUInt64LE().toString() : String(bytes.readUInt32LE());
 }
@@ -16,9 +16,9 @@ export class MiniFrame {
   private pending?: NodeJS.Immediate;
   private lastPlacement = '';
 
-  constructor(private readonly player: BrowserWindow) {}
+  constructor(private readonly player: BaseWindow) {}
 
-  sync(mini: boolean, hud: BrowserWindow | undefined, side: PalettePlacement['side']): void {
+  sync(mini: boolean, hud: BaseWindow | undefined, side: PalettePlacement['side']): void {
     if (process.platform !== 'win32') return;
     if (!mini || this.player.isDestroyed() || !this.player.isVisible() || this.player.isMinimized()) {
       return this.stop();
@@ -66,7 +66,7 @@ export class MiniFrame {
       if (!this.helper && !this.player.isDestroyed()) this.player.setShape([]);
     };
     child.once('close', () => {
-      // An older helper can finish restoring DWM after a fast return to mini.
+      // The previous helper may have finished clipping an obsolete size.
       if (this.helper) this.helper.stdin?.write(this.lastPlacement);
       else clear();
     });

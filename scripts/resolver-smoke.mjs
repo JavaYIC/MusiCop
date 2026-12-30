@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withPlayerWindow } from './player-window-handle.mjs';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
@@ -143,7 +144,7 @@ export async function verifyResolver({ app, page, project, profile, inspect }) {
       handle[name].promise, new Promise(resolve => setTimeout(() => resolve('timed out'), 5000)),
     ]), key);
     assert.equal(await signal('started'), true);
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await withPlayerWindow(app, win => win.close());
     assert.deepEqual(await signal('closePrompt'), [0, 0, '继续下载']);
     assert.ok(await download.isDisabled());
     assert.equal(await page.locator('#download-status').textContent(), '保存中…');

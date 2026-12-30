@@ -1,4 +1,5 @@
-import { app, dialog, type BrowserWindow } from 'electron';
+import { app, dialog } from 'electron';
+import { activePlayer, type PlayerWindow } from './player-host.js';
 import { randomUUID } from 'node:crypto';
 import type { Language } from '../shared/contracts.js';
 import type { RemoteAudio } from './remote-audio.js';
@@ -7,7 +8,7 @@ import { playerUrl } from './player-window.js';
 // Renderer queues can still hold a newer snapshot while the main process is
 // writing the previous one. Let both queues settle before destroying the page.
 export function guardWindowClose(
-  window: BrowserWindow, language: () => Language, audio: Pick<RemoteAudio, 'activeDownload'>,
+  window: PlayerWindow, language: () => Language, audio: Pick<RemoteAudio, 'activeDownload'>,
   onQuitChange: (quitting: boolean) => void,
 ): () => Promise<boolean> {
   const contents = window.webContents;
@@ -54,7 +55,7 @@ export function guardWindowClose(
     if (window.isDestroyed()) return;
     if (!saved) {
       const english = language() === 'en';
-      const choice = await dialog.showMessageBox(window, {
+      const choice = await dialog.showMessageBox(activePlayer(window), {
         type: 'warning',
         message: english ? 'Some changes may not be saved. Close anyway?' : '部分更改可能尚未保存，仍要关闭吗？',
         buttons: english ? ['Keep open', 'Close anyway'] : ['返回应用', '仍然关闭'],
@@ -65,7 +66,7 @@ export function guardWindowClose(
     while (audio.activeDownload && !window.isDestroyed()) {
       const transfer = audio.activeDownload;
       const english = language() === 'en';
-      const choice = await dialog.showMessageBox(window, {
+      const choice = await dialog.showMessageBox(activePlayer(window), {
         type: 'question',
         message: english ? 'A track is downloading. Cancel the download and close?' : '歌曲正在下载，要取消下载并关闭吗？',
         buttons: english ? ['Keep downloading', 'Cancel download and close'] : ['继续下载', '取消下载并关闭'],

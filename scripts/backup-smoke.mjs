@@ -129,7 +129,7 @@ try {
 
   console.log(JSON.stringify({ mode: quick ? 'start-and-tail' : 'continuous', gdOnly, ids }));
   await rows.first().locator('.track-select').click();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].hide());
   for (const [index, [id, length]] of tracks.entries()) {
     stage = 'play ' + id;
     await page.waitForFunction(index => {

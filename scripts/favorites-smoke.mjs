@@ -1,4 +1,5 @@
 import { clickControl, exposePlaylistAction } from './playlist-actions.mjs';
+import { withPlayerWindow } from './player-window-handle.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -130,7 +131,7 @@ async function launch(user = null) {
 
 async function exit() {
   const closed = app.waitForEvent('close', { timeout: 12000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('app://player')).close());
+  await withPlayerWindow(app, win => win.close());
   await closed;
   app = undefined;
 }
@@ -211,8 +212,7 @@ async function checkSyncUi() {
   await openPreview();
   await groupCounts([2,2,2,1]);
   for (const [width, height] of [[820,560],[1024,660],[1440,900]]) {
-    await app.evaluate(({ BrowserWindow }, size) => {
-      const player = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('app://player'));
+    await withPlayerWindow(app, (player, size) => {
       if (player.isMaximized()) player.unmaximize();
       player.setContentSize(...size);
     }, [width,height]);
@@ -434,8 +434,7 @@ async function checkMergeUi(previous) {
     assert.deepEqual(await idsIn('#collection-results'), expected);
   }
   for (const [width, height] of [[820, 560], [1024, 660], [1440, 900]]) {
-    await app.evaluate(({ BrowserWindow }, size) => {
-      const player = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('app://player'));
+    await withPlayerWindow(app, (player, size) => {
       if (player.isMaximized()) player.unmaximize();
       player.setContentSize(...size);
     }, [width, height]);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withPlayerWindow } from './player-window-handle.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,7 +34,7 @@ async function launch() {
 
 async function exit() {
   const closed = app.waitForEvent('close', { timeout: 10000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await withPlayerWindow(app, win => win.close());
   await closed;
   app = undefined;
 }
@@ -62,7 +63,7 @@ async function checkMotion() {
 }
 
 async function layout(width, height) {
-  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
+  await withPlayerWindow(app, (win, size) => win.setContentSize(...size), [width, height]);
   await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
   const result = await page.evaluate(() => {
     const rect = s => document.querySelector(s).getBoundingClientRect();
@@ -102,7 +103,7 @@ try {
     library: { lastSelection: { ...queue[171], queue, index: 171, positionMs: 6000 } },
   }));
   await launch();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1290, 800));
+  await withPlayerWindow(app, win => win.setContentSize(1290, 800));
   await page.waitForFunction(() => innerWidth === 1290 && innerHeight === 800);
   await checkMotion();
   assert.equal(await layout(1290, 800), 'rgb(0, 0, 0)');

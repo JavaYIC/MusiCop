@@ -1,9 +1,10 @@
-import { BrowserWindow, ipcMain, Menu, screen, Tray, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
+import { BrowserWindow, ipcMain, Menu, screen, Tray, type BaseWindow, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange, DesktopWindowState } from '../shared/contracts.js';
 import { restrictWindowNavigation } from './player-window.js';
+import { WindowsPlayer, type PlayerWindow } from './player-host.js';
 import { fitWindow } from './palette-layout.js';
 import { PaletteHud, type PalettePosition } from './palette-hud.js';
 
@@ -89,6 +90,7 @@ export class DesktopWindows {
   private readonly preferenceFile: string;
   private readonly preferences: WindowPreferences;
   private mode?: MiniMode;
+  private mini?: BaseWindow;
   private pendingMini?: MiniMode;
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
@@ -100,7 +102,7 @@ export class DesktopWindows {
   private disposed = false;
 
   constructor(
-    private readonly primary: BrowserWindow,
+    private readonly primary: PlayerWindow,
     private readonly browserSession: Session,
     userData: string,
     dismissPalette: () => void,
@@ -129,13 +131,17 @@ export class DesktopWindows {
     });
   }
 
+  private get host(): BaseWindow {
+    return this.mode && this.mini ? this.mini : this.primary;
+  }
+
   command(command: DesktopCommand): void {
     if (this.disposed || this.primary.isDestroyed()) return;
     if (command !== 'cover-drag' && command !== 'cover-release') this.miniDrag = undefined;
     switch (command) {
       case 'cover-move':
       case 'cover-resize':
-        if (this.mode && this.mode !== 'classic' && this.primary.isVisible()) {
+        if (this.mode && this.mode !== 'classic' && this.host.isVisible()) {
           this.miniDrag = {
             resize: command === 'cover-resize',
             start: screen.getCursorScreenPoint(),
@@ -149,7 +155,7 @@ export class DesktopWindows {
         if (command === 'cover-release') this.miniDrag = undefined;
         break;
       case 'minimize':
-        this.primary.minimize();
+        this.host.minimize();
         break;
       case 'maximize':
         if (this.mode || this.primary.isFullScreen()) break;
@@ -203,6 +209,8 @@ export class DesktopWindows {
     this.clearTray();
     this.primary.removeListener('move', this.scheduleSave);
     this.primary.removeListener('resize', this.scheduleSave);
+    this.mini?.removeListener('move', this.scheduleSave);
+    this.mini?.removeListener('resize', this.scheduleSave);
     this.primary.removeListener('close', this.save);
     this.primary.removeListener('maximize', this.publishWindowState);
     this.primary.removeListener('unmaximize', this.publishWindowState);
@@ -225,13 +233,13 @@ export class DesktopWindows {
   };
 
   private readonly clearTray = (): void => {
-    this.primary.removeListener('show', this.clearTray);
+    this.mini?.removeListener('show', this.clearTray);
     this.miniTray?.destroy();
     this.miniTray = undefined;
   };
 
   private hideAdaptiveMini(): void {
-    const win = this.primary;
+    const win = this.host;
     if (this.miniTray) return;
     if (process.platform !== 'win32') return win.minimize();
     const show = () => {
@@ -264,7 +272,7 @@ export class DesktopWindows {
   // Feeding that back into setBounds grows the window on every drag or restart.
   // An external resize supersedes the last requested rectangle.
   private playerBounds(): Rectangle {
-    const bounds = this.mode ? this.primary.getBounds() : this.primary.getNormalBounds();
+    const bounds = this.mode ? this.host.getBounds() : this.primary.getNormalBounds();
     const placed = this.placed;
     if (!placed) return bounds;
     const { requested, reported } = placed;
@@ -277,7 +285,7 @@ export class DesktopWindows {
   }
 
   private placePlayer(bounds: Rectangle): void {
-    const win = this.primary;
+    const win = this.host;
     const changingScale = process.platform === 'win32' &&
       screen.getDisplayMatching(win.getBounds()).scaleFactor !== screen.getDisplayMatching(bounds).scaleFactor;
     win.setBounds(bounds);
@@ -289,7 +297,7 @@ export class DesktopWindows {
   // Read coordinates in the main process, in the same units as the window.
   // Anchoring every frame to the original rectangle avoids accumulating DPI rounding errors.
   private updateMiniDrag(end: boolean): void {
-    if (!this.miniDrag || !this.mode || this.mode === 'classic' || !this.primary.isVisible()) return;
+    if (!this.miniDrag || !this.mode || this.mode === 'classic' || !this.host.isVisible()) return;
     const { start, bounds, resize } = this.miniDrag;
     const point = screen.getCursorScreenPoint();
     const dx = point.x - start.x;
@@ -308,18 +316,25 @@ export class DesktopWindows {
 
   private showMini(mode: MiniMode): void {
     if (mode === 'classic' && mode === this.mode) return;
-    const win = this.primary;
-    if (win.isFullScreen()) {
+    const main = this.primary;
+    if (main.isFullScreen()) {
       this.pendingMini = mode;
-      win.setFullScreen(false);
+      main.setFullScreen(false);
       return;
     }
     this.capture();
     if (!this.mode) {
-      this.resumeMaximized = win.isMaximized();
-      if (this.resumeMaximized) win.unmaximize();
+      this.resumeMaximized = main.isMaximized();
+      if (main instanceof WindowsPlayer) {
+        if (!this.mini) {
+          this.mini = main.miniWindow();
+          this.mini.on('move', this.scheduleSave);
+          this.mini.on('resize', this.scheduleSave);
+          this.paletteHud.watchMini(this.mini);
+        }
+      } else if (this.resumeMaximized) main.unmaximize();
     }
-    const { workArea } = screen.getDisplayMatching(win.getNormalBounds());
+    const { workArea } = screen.getDisplayMatching(main.getNormalBounds());
     // Reopening restores the last size. A layout button always requests a fresh preset,
     // even if resizing has moved the window away from that preset's layout.
     const saved = this.preferences.adaptive;
@@ -330,6 +345,7 @@ export class DesktopWindows {
       y: workArea.y + 24,
     };
     this.mode = mode;
+    const win = this.host;
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
     const bounds = visibleBounds({ ...origin, ...size });
@@ -339,6 +355,7 @@ export class DesktopWindows {
     win.setMaximizable(false);
     if (mode === 'classic') win.setResizable(false);
     win.setAlwaysOnTop(true);
+    if (main instanceof WindowsPlayer) main.present(win);
     this.publishWindowState();
     this.scheduleSave();
   }
@@ -347,7 +364,15 @@ export class DesktopWindows {
     if (!this.mode) return;
     this.capture();
     this.mode = undefined;
+    this.placed = undefined;
     const win = this.primary;
+    if (win instanceof WindowsPlayer) {
+      this.clearTray();
+      win.present(win);
+      this.publishWindowState();
+      this.scheduleSave();
+      return;
+    }
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
     win.setMinimumSize(normalMinimum.width, normalMinimum.height);
@@ -364,8 +389,8 @@ export class DesktopWindows {
     if (this.primary.isDestroyed() || this.primary.webContents.isDestroyed()) return;
     this.paletteHud.reflow();
     const state: DesktopWindowState = {
-      maximized: this.primary.isMaximized(),
-      fullscreen: this.primary.isFullScreen(),
+      maximized: this.host.isMaximized(),
+      fullscreen: this.host.isFullScreen(),
       lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
       mode: this.mode ?? 'normal',
     };
@@ -438,7 +463,7 @@ export class DesktopWindows {
   private capture(): void {
     if (!this.primary.isDestroyed() && !this.primary.isFullScreen()) {
       if (this.mode) {
-        if (!this.primary.isMinimized()) {
+        if (!this.host.isMinimized()) {
           const bounds = this.playerBounds();
           this.preferences.mini = position(bounds);
           const size = sizeOf(bounds, adaptiveMinimum);

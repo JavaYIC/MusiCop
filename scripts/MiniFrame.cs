@@ -38,21 +38,17 @@ internal static partial class MiniFrame
     const int ExStyle = -20, Topmost = 8;
     const int NoZOrder = 4, NoActivate = 16;
     const int PerMonitorV2 = -4;
-    const int NcRenderingEnabled = 1, NcRenderingPolicy = 2, SystemBackdropType = 38;
-    const int BackdropNone = 1, NcUseWindowStyle = 0, NcDisabled = 1;
-    static bool restoreFrame;
+    const int CornerPreference = 33, RoundCorners = 2;
 
-    // Window regions limit hit testing but DWM can still draw outside them.
-    // Disable its outline only once the opaque window has no system backdrop.
-    // With a backdrop, disabling NC rendering would expose an even wider band.
-    static void SuppressOutline(IntPtr player)
+    // The mini has its own frameless HWND. DWM's rounded edge and shadow now
+    // meet the content directly. Never change the normal window's resize frame.
+    static void RoundMini(IntPtr player)
     {
-        int backdrop, enabled;
-        if (DwmGetWindowAttribute(player, SystemBackdropType, out backdrop, sizeof(int)) != 0 ||
-            backdrop != BackdropNone ||
-            DwmGetWindowAttribute(player, NcRenderingEnabled, out enabled, sizeof(int)) != 0 || enabled == 0) return;
-        int policy = NcDisabled;
-        if (DwmSetWindowAttribute(player, NcRenderingPolicy, ref policy, sizeof(int)) == 0) restoreFrame = true;
+        int current;
+        if (DwmGetWindowAttribute(player, CornerPreference, out current, sizeof(int)) != 0 ||
+            current == RoundCorners) return;
+        int requested = RoundCorners;
+        DwmSetWindowAttribute(player, CornerPreference, ref requested, sizeof(int));
     }
 
     static void Clip(IntPtr w, int x, int y, int width, int height, string side)
@@ -80,7 +76,7 @@ internal static partial class MiniFrame
     static void Update(IntPtr player, IntPtr hud, string side, uint pid, int stripHeight)
     {
         if (!IsWindowVisible(player) || IsIconic(player) || (GetWindowLong(player, ExStyle) & Topmost) == 0) return;
-        SuppressOutline(player);
+        RoundMini(player);
         bool dock = side != "free" && hud != player && Owned(hud, pid) && IsWindowVisible(hud);
         Point origin = new Point();
         Rect outer, client, strip;
@@ -105,25 +101,14 @@ internal static partial class MiniFrame
             !int.TryParse(args[2], out height) || height < 1 || height > 512) return 1;
         var player = new IntPtr(hwnd);
         if (SetThreadDpiAwarenessContext(new IntPtr(PerMonitorV2)) == IntPtr.Zero) return 2;
-        try
+        string cmd;
+        while ((cmd = Console.ReadLine()) != null && Owned(player, pid))
         {
-            string cmd;
-            while ((cmd = Console.ReadLine()) != null && Owned(player, pid))
-            {
-                string[] parts = cmd.Split(' ');
-                long other;
-                if (parts.Length != 2 || !long.TryParse(parts[1], out other) ||
-                    (parts[0] != "above" && parts[0] != "below" && parts[0] != "free")) break;
-                Update(player, new IntPtr(other), parts[0], pid, height);
-            }
-        }
-        finally
-        {
-            if (restoreFrame && Owned(player, pid))
-            {
-                int policy = NcUseWindowStyle;
-                DwmSetWindowAttribute(player, NcRenderingPolicy, ref policy, sizeof(int));
-            }
+            string[] parts = cmd.Split(' ');
+            long other;
+            if (parts.Length != 2 || !long.TryParse(parts[1], out other) ||
+                (parts[0] != "above" && parts[0] != "below" && parts[0] != "free")) break;
+            Update(player, new IntPtr(other), parts[0], pid, height);
         }
         return 0;
     }

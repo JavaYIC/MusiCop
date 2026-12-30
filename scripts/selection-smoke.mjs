@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withPlayerWindow } from './player-window-handle.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -40,7 +41,7 @@ async function check(page, expected) {
 
 async function close() {
   const closed = app.waitForEvent('close', { timeout: 10000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await withPlayerWindow(app, win => win.close());
   await closed;
   app = undefined;
 }

@@ -30,9 +30,9 @@ internal static partial class MiniFrame
             !GetClientRect(player, out area) || !ClientToScreen(player, ref origin) ||
             !GetWindowRect(plate, out under)) return 2;
         int left = origin.X, right = left + area.Right - 1, bottom = origin.Y + area.Bottom - 1;
-        // The native shadow can darken points just beyond the invisible frame.
-        // Sample the reference beyond the shadow, and test the first 5 pixels separately.
-        const int reference = 72;
+        // A displaced shadow can leave the first 6-9 pixels exactly equal to
+        // the background. Scan through the shadow, not just those first pixels.
+        const int reference = 92, depth = 44;
         if (under.Left > left - reference || under.Right <= right + reference ||
             under.Top > origin.Y || under.Bottom <= bottom + reference) return 2;
         // Put only the test plate immediately behind the isolated player.
@@ -40,7 +40,7 @@ internal static partial class MiniFrame
         if (!SetWindowPos(plate, player, 0, 0, 0, 0, NoActivate | noSize | noMove)) return 2;
         DwmFlush();
         IntPtr dc = GetDC(IntPtr.Zero);
-        int different = 0, white = 0;
+        int attached = 0, gaps = 0, bright = 0;
         try
         {
             for (int side = 0; side < 3; ++side)
@@ -61,17 +61,26 @@ internal static partial class MiniFrame
                     Console.WriteLine("Test player obscured at side {0}, part {1}", side, part);
                     return 3;
                 }
-                for (int offset = 1; offset <= 5; ++offset)
+                int first = 0;
+                for (int offset = 1; offset <= depth; ++offset)
                 {
                     uint color = GetPixel(dc, x + dx * offset, y + dy * offset);
-                    if (!Near(color, expected)) different++;
-                    if ((color & 255) >= 238 && ((color >> 8) & 255) >= 238 && ((color >> 16) & 255) >= 238) white++;
+                    if (color == 0xffffffff) return 3;
+                    if (Near(color, expected)) continue;
+                    if (first == 0) first = offset;
+                    // A shadow can darken the plate. A light rim cannot.
+                    if ((color & 255) > (expected & 255) + 2 ||
+                        ((color >> 8) & 255) > ((expected >> 8) & 255) + 2 ||
+                        ((color >> 16) & 255) > ((expected >> 16) & 255) + 2) bright++;
                 }
+                if (first == 1) attached++;
+                if (first > 1) gaps++;
             }
         }
         finally { ReleaseDC(IntPtr.Zero, dc); }
-        Console.WriteLine("outside=45 different={0} white={1}", different, white);
-        return different == 0 ? 0 : 1;
+        Console.WriteLine("outside={0} attached={1} gaps={2} bright={3}", 9 * depth, attached, gaps, bright);
+        // Desktop settings may suppress shadows altogether.
+        return gaps == 0 && bright == 0 ? 0 : 1;
     }
 
     internal static bool Matches(IntPtr player, IntPtr hud, string side)
@@ -85,11 +94,13 @@ internal static partial class MiniFrame
         try
         {
             int type = GetWindowRgn(player, region);
-            int backdrop, enabled;
-            if (DwmGetWindowAttribute(player, SystemBackdropType, out backdrop, sizeof(int)) == 0 &&
-                (backdrop != BackdropNone || DwmGetWindowAttribute(player, NcRenderingEnabled, out enabled, sizeof(int)) != 0 ||
-                 (enabled != 0) != (side == "normal"))) return false;
-            if (side == "normal") return type == 0;
+            const int style = -16, thickFrame = 0x40000;
+            if (side == "normal") return type == 0 && (GetWindowLong(player, style) & thickFrame) != 0;
+            if (window.Left != origin.X || window.Top != origin.Y ||
+                window.Right != origin.X + content.Right || window.Bottom != origin.Y + content.Bottom) return false;
+            int corners;
+            if (DwmGetWindowAttribute(player, CornerPreference, out corners, sizeof(int)) == 0 &&
+                corners != RoundCorners) return false;
             if (type == 0 || GetRgnBox(region, out clip) == 0) return false;
             int x = origin.X - window.Left, y = origin.Y - window.Top;
             if (clip.Left != x || clip.Top != y || clip.Right != x + content.Right ||

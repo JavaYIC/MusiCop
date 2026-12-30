@@ -49,8 +49,8 @@ try {
   const page = await desktop.firstWindow();
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   assert.equal(await desktop.evaluate(({ app }) => app.getPath('userData')), profile.path);
-  await desktop.evaluate(({ app, dialog, BrowserWindow }, file) => {
-    BrowserWindow.getAllWindows().forEach(w => w.hide());
+  await desktop.evaluate(({ app, dialog, BaseWindow }, file) => {
+    BaseWindow.getAllWindows().forEach(w => w.hide());
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
     dialog.showMessageBox = async (_owner, o) => ({ response: o.message.includes('protocol fixture') ? 1 : 0 });
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');

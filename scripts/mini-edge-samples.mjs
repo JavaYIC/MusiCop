@@ -7,14 +7,14 @@ export async function sampleMiniEdges(app, win, probe, scale) {
   const player = await win.evaluate(w => ({
     id: w.id, native: String(w.getNativeWindowHandle().readUInt32LE()), opacity: w.getOpacity(),
   }));
-  for (const color of ['#255654', '#985970']) {
-    const backing = await app.evaluate(async ({ BrowserWindow }, { id, color }) => {
-      const target = BrowserWindow.fromId(id);
+  for (const color of ['#f2f2f2', '#255654']) {
+    const backing = await app.evaluate(async ({ BaseWindow, BrowserWindow }, { id, color }) => {
+      const target = BaseWindow.fromId(id);
       const { x, y, width, height } = target.getBounds();
       const plate = new BrowserWindow({
         show: false, focusable: false, alwaysOnTop: true, skipTaskbar: true,
         frame: false, thickFrame: false, backgroundColor: color, backgroundMaterial: 'none',
-        x: x - 88, y: y - 2, width: width + 176, height: height + 90,
+        x: x - 112, y: y - 2, width: width + 224, height: height + 120,
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
       });
       try {
@@ -37,9 +37,9 @@ export async function sampleMiniEdges(app, win, probe, scale) {
         { windowsHide: true, timeout: 10000, encoding: 'utf8' });
       console.log('Composited mini edges', scale, color, info.trim());
     } finally {
-      await app.evaluate(({ BrowserWindow }, { player, backing }) => {
-        BrowserWindow.fromId(player.id)?.setOpacity(player.opacity);
-        BrowserWindow.fromId(backing.id)?.destroy();
+      await app.evaluate(({ BaseWindow }, { player, backing }) => {
+        BaseWindow.fromId(player.id)?.setOpacity(player.opacity);
+        BaseWindow.fromId(backing.id)?.destroy();
       }, { player, backing });
     }
   }

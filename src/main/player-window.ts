@@ -1,4 +1,5 @@
-import { app, BrowserWindow, protocol, session } from 'electron';
+import { app, BrowserWindow, protocol, session, type BrowserWindowConstructorOptions } from 'electron';
+import { WindowsPlayer, type PlayerWindow } from './player-host.js';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RemoteAudio } from './remote-audio.js';
@@ -8,7 +9,7 @@ import type { PodcastQueue } from './podcast-queue.js';
 
 export const playerUrl = 'app://player/index.html';
 
-export function restrictWindowNavigation(win: BrowserWindow): void {
+export function restrictWindowNavigation(win: PlayerWindow): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());
@@ -164,8 +165,8 @@ export class PlayerSession {
     return url.href;
   }
 
-  createWindow(): BrowserWindow {
-    const win = new BrowserWindow({
+  createWindow(): PlayerWindow {
+    const options: BrowserWindowConstructorOptions = {
       width: 1280,
       height: 800,
       minWidth: 820,
@@ -187,10 +188,15 @@ export class PlayerSession {
         sandbox: true,
         spellcheck: false,
       },
-    });
+    };
+    const win = process.platform === 'win32' ? new WindowsPlayer(options) : new BrowserWindow(options);
     restrictWindowNavigation(win);
-    win.once('ready-to-show', () => win.show());
-    void win.loadURL(playerUrl).catch(() => {
+    if (win instanceof WindowsPlayer) {
+      win.webContents.once('did-finish-load', () => {
+        if (!win.isDestroyed()) win.active.show();
+      });
+    } else win.once('ready-to-show', () => win.show());
+    void win.webContents.loadURL(playerUrl).catch(() => {
       if (!win.isDestroyed()) win.close();
     });
     return win;

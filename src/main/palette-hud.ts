@@ -1,5 +1,6 @@
 import { BrowserWindow, clipboard, ipcMain, screen } from 'electron';
-import type { IpcMainEvent, IpcMainInvokeEvent, Point, Rectangle } from 'electron';
+import type { BaseWindow, IpcMainEvent, IpcMainInvokeEvent, Point, Rectangle } from 'electron';
+import type { PlayerWindow } from './player-host.js';
 import path from 'node:path';
 import type { Language } from '../shared/contracts.js';
 import type { PaletteColor, PaletteDrag, PaletteHudFrame, PaletteHudStatus } from '../shared/palette.js';
@@ -33,16 +34,16 @@ export class PaletteHud {
   private side: Side = 'free';
   private drag?: Drag;
   private playerSnap?: 'above' | 'below';
-  private readonly frame: MiniFrame;
+  private frame?: MiniFrame;
+  private mini?: BaseWindow;
 
   constructor(
-    private readonly primary: BrowserWindow,
+    private readonly primary: PlayerWindow,
     private readonly saved: PalettePosition,
     private readonly isMini: () => boolean,
     private readonly save: () => void,
     private readonly dismiss: () => void,
   ) {
-    this.frame = new MiniFrame(primary);
     ipcMain.handle(copyChannel, (event, hex: unknown) => {
       if (!this.owns(event) || typeof hex !== 'string' || !this.colors.some(item => item.hex === hex)) return false;
       try { clipboard.writeText(hex); return true; }
@@ -52,12 +53,18 @@ export class PaletteHud {
     screen.on('display-removed', this.reflow);
     screen.on('display-added', this.reflow);
     screen.on('display-metrics-changed', this.reflow);
-    primary.on('move', this.reflow);
-    primary.on('resize', this.reflow);
-    primary.on('hide', this.reflow);
-    primary.on('show', this.reflow);
-    primary.on('minimize', this.reflow);
-    primary.on('restore', this.reflow);
+    if (process.platform !== 'win32') this.watchMini(primary);
+  }
+
+  watchMini(win: BaseWindow): void {
+    this.mini = win;
+    if (process.platform === 'win32') this.frame = new MiniFrame(win);
+    win.on('move', this.reflow);
+    win.on('resize', this.reflow);
+    win.on('hide', this.reflow);
+    win.on('show', this.reflow);
+    win.on('minimize', this.reflow);
+    win.on('restore', this.reflow);
   }
 
   get status(): PaletteHudStatus { return this.phase; }
@@ -178,8 +185,8 @@ export class PaletteHud {
   }
 
   private player(): Rectangle | undefined {
-    const win = this.primary;
-    if (this.isMini() && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) return win.getBounds();
+    const win = this.mini;
+    if (win && this.isMini() && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) return win.getBounds();
   }
 
   private placement(): PalettePlacement {
@@ -213,7 +220,7 @@ export class PaletteHud {
   }
 
   private syncFrame(): void {
-    this.frame.sync(this.isMini() && !this.quitting, this.window, this.side);
+    this.frame?.sync(this.isMini() && !this.quitting, this.window, this.side);
   }
 
   readonly reflow = (): void => {
@@ -303,17 +310,17 @@ export class PaletteHud {
 
   dispose(): void {
     this.release();
-    this.frame.stop();
+    this.frame?.stop();
     ipcMain.removeHandler(copyChannel);
     ipcMain.removeListener(dragChannel, this.receiveDrag);
     screen.removeListener('display-removed', this.reflow);
     screen.removeListener('display-added', this.reflow);
     screen.removeListener('display-metrics-changed', this.reflow);
-    this.primary.removeListener('move', this.reflow);
-    this.primary.removeListener('resize', this.reflow);
-    this.primary.removeListener('hide', this.reflow);
-    this.primary.removeListener('show', this.reflow);
-    this.primary.removeListener('minimize', this.reflow);
-    this.primary.removeListener('restore', this.reflow);
+    this.mini?.removeListener('move', this.reflow);
+    this.mini?.removeListener('resize', this.reflow);
+    this.mini?.removeListener('hide', this.reflow);
+    this.mini?.removeListener('show', this.reflow);
+    this.mini?.removeListener('minimize', this.reflow);
+    this.mini?.removeListener('restore', this.reflow);
   }
 }
