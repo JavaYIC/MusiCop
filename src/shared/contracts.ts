@@ -140,6 +140,8 @@ export interface UiState {
   library: UserLibrary;
   /** Device-local choices keyed by NetEase user ID. The guest can only choose local. */
   favoriteModes?: Record<string, FavoriteMode>;
+  /** Single-destination accounts that also display the other library. Never grants write access. */
+  favoriteMerge?: string[];
   /** Startup hint only, never written to disk. */
   newProfile?: true;
   /** Desktop opt-in. Absent on existing profiles and when disabled. */
@@ -243,7 +245,7 @@ export interface MusicApi {
   qrCancel(sessionId: string): Promise<void>;
   account(): Promise<Account | null>;
   logout(): Promise<void>;
-  saveFavoriteMode(owner: string | null, mode: FavoriteMode): Promise<void>;
+  saveFavoriteMode(owner: string | null, mode: FavoriteMode, merge?: boolean): Promise<void>;
   favoriteIds(owner: string): Promise<string[]>;
   favoriteSongs(owner: string, ids: string[]): Promise<Song[]>;
   setFavorite(owner: string, id: string, liked: boolean): Promise<void>;

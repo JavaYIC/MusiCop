@@ -3,7 +3,7 @@ import { normalizeStage } from './refined.js';
 import { normalizeMaterial } from './material.js';
 import { barSnapshot, normalizeBar } from './lyric-bar.js';
 import { normalizeIsrc } from './recording.js';
-import { normalizeFavoriteModes } from './favorites.js';
+import { normalizeFavoriteMerge, normalizeFavoriteModes } from './favorites.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
 
@@ -264,10 +264,12 @@ export function librarySnapshot(value: UserLibrary): UserLibrary {
 
 function readSections(data: Record<string, unknown>, mode: ReadMode): UiState {
   const favoriteModes = normalizeFavoriteModes(data.favoriteModes);
+  const favoriteMerge = normalizeFavoriteMerge(data.favoriteMerge, favoriteModes);
   return {
     appearance: normalizeAppearance(data.appearance),
     library: normalizeLibrary(data.library, mode),
     ...(favoriteModes && { favoriteModes }),
+    ...(favoriteMerge && { favoriteMerge }),
     ...(data.paletteBridge === true && { paletteBridge: true }),
     ...(data.paletteHud === true && { paletteHud: true }),
   };

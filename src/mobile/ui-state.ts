@@ -1,5 +1,5 @@
 import type { FavoriteMode, UiAppearance, UiState, UserLibrary } from '../shared/contracts.js';
-import { changeFavoriteMode } from '../shared/favorites.js';
+import { favoritePreferences } from '../shared/favorites.js';
 import { appearanceSnapshot, librarySnapshot, normalizeUiState, parseUiState } from '../shared/ui-state.js';
 
 const storageKey = 'musicop.ios.ui.v1';
@@ -24,9 +24,11 @@ export class MobileUiState {
 
   get newProfile(): boolean { return this.fresh; }
   get favoriteModes(): UiState['favoriteModes'] { return this.state.favoriteModes; }
+  get favoriteMerge(): UiState['favoriteMerge'] { return this.state.favoriteMerge; }
 
-  saveFavoriteMode(owner: string | null, mode: FavoriteMode): void {
-    this.write({ ...this.state, favoriteModes: changeFavoriteMode(this.favoriteModes, owner, mode) });
+  saveFavoriteMode(owner: string | null, mode: FavoriteMode, merge = false): void {
+    const { favoriteModes, favoriteMerge, ...rest } = this.state;
+    this.write({ ...rest, ...favoritePreferences({ favoriteModes, favoriteMerge }, { owner, mode, merge }) });
   }
 
   saveAppearance(appearance: UiAppearance): void {

@@ -3,7 +3,8 @@ const { test } = require('node:test');
 const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { favoriteApi, changeFavoriteMode, favoriteMode, normalizeFavoriteModes, parseFavoriteIds, cloudSongId } =
+const { favoriteApi, changeFavoriteMode, favoriteMode, normalizeFavoriteModes, parseFavoriteIds, cloudSongId,
+  mergedFavorites, normalizeFavoriteMerge } =
   require('../.test-build/shared/favorites.js');
 const { UiStore } = require('../.test-build/main/ui-store.js');
 const { MobileUiState } = require('../.test-build/mobile/ui-state.js');
@@ -90,6 +91,62 @@ test('cloud calls require a matching account, opt-in and validated arguments bef
   assert.equal(calls, 0);
   await api.setFavorite(owner, '1', true);
   assert.equal(calls, 1);
+});
+
+test('displaying a second library does not authorize cloud mutations or other accounts', async t => {
+  const file = path.join(await folder(t), 'ui-state.json');
+  let text = null;
+  const storage = { getItem: () => text, setItem: (_, value) => { text = value; } };
+  for (const open of [() => new UiStore(file), () => new MobileUiState(storage)]) {
+    const store = open();
+    let user = '12';
+    const writes = [];
+    const api = favoriteApi({
+      account: async () => ({ id: user }),
+      favoriteIds: async () => ['7'], favoriteSongs: async () => [track(7)],
+      setFavorite: async (...args) => { writes.push(args); },
+    }, store);
+    await assert.rejects(api.saveFavoriteMode(null, 'local', true));
+    for (const invalid of [1, 'false', null, {}]) await assert.rejects(api.saveFavoriteMode(user, 'local', invalid));
+    await api.saveFavoriteMode(user, 'local', true);
+    assert.deepEqual(await api.favoriteIds(user), ['7']);
+    assert.equal((await api.favoriteSongs(user, ['7'])).length, 1);
+    await assert.rejects(api.setFavorite(user, '7', false));
+    await assert.rejects(api.setFavorite(user, '7', true));
+    await assert.rejects(api.favoriteIds('15'));
+    user = '15';
+    await assert.rejects(api.favoriteIds(user));
+    await api.saveFavoriteMode(user, 'cloud', true);
+    await api.setFavorite(user, '7', false);
+    assert.deepEqual(writes, [['15', '7', false]]);
+    const initial = store.read();
+    await Promise.all([store.saveLibrary(initial.library), store.saveFavoriteMode('25', 'both'),
+      store.saveAppearance(initial.appearance), store.saveFavoriteMode(null, 'local')]);
+    const reopened = open();
+    assert.deepEqual(reopened.favoriteMerge, ['12', '15']);
+    assert.equal(mergedFavorites(reopened, '25'), true);
+    assert.equal(mergedFavorites(reopened, null), false);
+    assert.equal(mergedFavorites(reopened, '47'), false);
+    assert.equal(favoriteMode(reopened.favoriteModes, '12'), 'local');
+    await reopened.saveFavoriteMode('15', 'cloud', false);
+    assert.deepEqual(open().favoriteMerge, ['12']);
+    user = '12';
+    await reopened.saveFavoriteMode(user, 'local', false);
+    await assert.rejects(favoriteApi({ account: async () => ({ id: user }), favoriteIds: async () => [] }, reopened).favoriteIds(user));
+    assert.equal(open().read().favoriteMerge, undefined);
+    assert.deepEqual(open().read().library, initial.library);
+  }
+});
+
+test('legacy and malformed merge preferences fail closed without changing destination choices', () => {
+  const modes = { guest: 'local', 12: 'both', 15: 'local', 19: 'cloud' };
+  assert.deepEqual(normalizeFavoriteMerge(['guest', '12', '15', '15', '22', '19', 19, '__proto__'], modes), ['15', '19']);
+  for (const invalid of [undefined, null, true, '15', { 15: true }, [19], ['guest'], ['12']]) {
+    assert.equal(normalizeFavoriteMerge(invalid, modes), undefined);
+  }
+  assert.equal(mergedFavorites({ favoriteModes: modes }, '12'), true);
+  assert.equal(mergedFavorites({ favoriteModes: modes }, '15'), false);
+  assert.equal(mergedFavorites({ favoriteMerge: ['15'] }, '15'), false);
 });
 
 test('desktop uses the installed SDK with an offline transport and can really send false', async t => {

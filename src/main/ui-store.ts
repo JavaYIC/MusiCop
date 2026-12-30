@@ -3,7 +3,7 @@ import { constants, readFileSync } from 'node:fs';
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FavoriteMode, UiAppearance, UiState, UserLibrary } from '../shared/contracts.js';
-import { changeFavoriteMode } from '../shared/favorites.js';
+import { favoritePreferences, type FavoriteChoice } from '../shared/favorites.js';
 import { appearanceSnapshot, librarySnapshot, normalizeUiState, parseUiState } from '../shared/ui-state.js';
 
 function load(file: string): UiState | 'missing' | 'invalid' | 'unreadable' {
@@ -40,9 +40,10 @@ export class UiStore {
 
   get newProfile(): boolean { return this.primary === 'missing' && !this.state.storageStatus; }
   get favoriteModes(): UiState['favoriteModes'] { return this.state.favoriteModes; }
+  get favoriteMerge(): UiState['favoriteMerge'] { return this.state.favoriteMerge; }
 
-  async saveFavoriteMode(owner: string | null, mode: FavoriteMode): Promise<void> {
-    return this.enqueue({}, { owner, mode });
+  async saveFavoriteMode(owner: string | null, mode: FavoriteMode, merge = false): Promise<void> {
+    return this.enqueue({}, { owner, mode, merge });
   }
 
   get saving(): boolean { return this.writes > 0; }
@@ -67,14 +68,13 @@ export class UiStore {
   }
 
   // Compose against the last successful commit, not against a stale IPC snapshot.
-  private enqueue(patch: Partial<UiState>, choice?: { owner: string | null; mode: FavoriteMode }): Promise<void> {
+  private enqueue(patch: Partial<UiState>, choice?: FavoriteChoice): Promise<void> {
     if (this.state.storageStatus === 'unavailable') return Promise.reject(new Error('Profile is read-only'));
     this.writes++;
     const write = this.pending.then(() => this.write({
       appearance: patch.appearance ?? this.state.appearance,
       library: patch.library ?? this.state.library,
-      ...(choice ? { favoriteModes: changeFavoriteMode(this.favoriteModes, choice.owner, choice.mode) }
-        : this.favoriteModes && { favoriteModes: this.favoriteModes }),
+      ...favoritePreferences(this.state, choice),
       ...((patch.paletteBridge ?? this.state.paletteBridge) === true && { paletteBridge: true }),
       ...((patch.paletteHud ?? this.state.paletteHud) === true && { paletteHud: true }),
     }));
