@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { Account, Lyrics, PlaybackFailureCode, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+import type { Account, Lyrics, PlaybackFailureCode, PlaybackSelection, Playlist, QrSession, QrStatus, Song } from '../shared/contracts.js';
+import { libraryLimits } from '../shared/ui-state.js';
 import { playbackMessages } from '../shared/playback.js';
 import { neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
@@ -142,28 +143,72 @@ function song(value: unknown): CatalogSong | undefined {
 class TrackMetadata {
   private readonly entries = new Map<string, { track: Song; expiresAt: number }>();
   private readonly pending = new Map<string, Promise<Song | undefined>>();
+  // Keep trusted rows until a displayed list can become the queue. The two
+  // maps share snapshots. Neither contains media grants or renderer metadata.
+  private readonly recent = new Map<string, Song>();
+  private queue = new Map<string, Song | undefined>();
+
+  retain(selection?: PlaybackSelection): void {
+    const next = new Map<string, Song | undefined>();
+    const keep = ({ source, id }: Song) => {
+      if (source === 'netease' && next.size < libraryLimits.tracks) {
+        next.set(id, this.queue.get(id) ?? this.recent.get(id));
+      }
+    };
+    if (selection) {
+      keep(selection.song);
+      for (const item of selection.queue ?? []) keep(item.song);
+    }
+    this.queue = next;
+  }
+
+  private forget(id: string): void {
+    this.entries.delete(id);
+    this.recent.delete(id);
+    if (this.queue.has(id)) this.queue.set(id, undefined);
+  }
 
   remember(tracks: Song[]): void {
     const expiresAt = Date.now() + METADATA_TTL_MS;
-    // Prefer the beginning of a playlist larger than the cache.
-    for (let i = Math.min(tracks.length, METADATA_LIMIT) - 1; i >= 0; i--) {
+    // The short-lived cache and a playable queue have different capacities.
+    for (let i = Math.min(tracks.length, libraryLimits.tracks) - 1; i >= 0; i--) {
       const track = tracks[i];
-      this.entries.delete(track.id);
-      if (!track.title.trim() || !track.artist.trim() || !track.album.trim() || !track.durationMs) continue;
-      this.entries.set(track.id, { track: { ...track }, expiresAt });
+      if (track.source !== 'netease') continue;
+      this.forget(track.id);
+      if (!track.title.trim() || !track.artist.trim() || !track.album.trim() ||
+          !Number.isFinite(track.durationMs) || track.durationMs <= 0) continue;
+      const copy = { ...track };
+      if (this.queue.has(track.id)) this.queue.set(track.id, copy);
+      this.recent.set(track.id, copy);
+      if (this.recent.size > libraryLimits.tracks) this.recent.delete(this.recent.keys().next().value!);
+      if (i >= METADATA_LIMIT) continue;
+      this.entries.set(track.id, { track: copy, expiresAt });
       if (this.entries.size > METADATA_LIMIT) this.entries.delete(this.entries.keys().next().value!);
     }
   }
 
   async get(id: string, load: () => Promise<Song | undefined>): Promise<Song | undefined> {
+    const queued = this.queue.get(id);
+    if (queued) return { ...queued };
     const cached = this.entries.get(id);
     if (cached && cached.expiresAt > Date.now()) return { ...cached.track };
     this.entries.delete(id);
     let task = this.pending.get(id);
     if (!task) {
+      const previous = this.recent.get(id);
       task = load().then(track => {
         if (track) this.remember([track]);
+        else if (this.recent.get(id) === previous) this.forget(id);
         return track;
+      }, error => {
+        // A selection may arrive before its queue snapshot has finished saving.
+        // Never substitute old rows for a refusal or a successful empty result.
+        const reference = this.recent.get(id);
+        if (error instanceof NeteaseError) {
+          if (reference && error.temporary) return reference;
+          if (reference === previous && error.statusCode && !error.temporary) this.forget(id);
+        }
+        throw error;
       }).finally(() => this.pending.delete(id));
       this.pending.set(id, task);
     }
@@ -298,6 +343,7 @@ export class NeteaseProvider {
   }
 
   async discover(query: DiscoveryQuery) {
+    const metadata = this.metadata;
     const url = discoveryUrl(query);
     if (query.kind === 'episodes') {
       // A first visit can be the first SDK use. Count only the provider call
@@ -313,7 +359,7 @@ export class NeteaseProvider {
     });
     if (status !== 200) throw requestError({ status });
     const page = discoveryResult(query, data, song);
-    if (page.kind === 'artist' || page.kind === 'album') this.metadata.remember(page.items);
+    if (page.kind === 'artist' || page.kind === 'album') metadata.remember(page.items);
     return page;
   }
 
@@ -406,6 +452,10 @@ export class NeteaseProvider {
         string(record(data.yromalrc).lyric) || undefined,
       yrc: yrc.length <= 1_000_000 ? yrc || undefined : undefined,
     };
+  }
+
+  retainPlayback(selection?: PlaybackSelection): void {
+    this.metadata.retain(selection);
   }
 
   async song(id: string): Promise<Song | undefined> {

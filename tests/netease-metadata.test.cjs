@@ -221,6 +221,90 @@ test('metadata has a fixed five-minute lifetime and bounded capacity', async t =
   assert.deepEqual(requests, ['1001', '1']);
 });
 
+test('active queue retains provider rows past expiry and catalogue eviction, never renderer fields or rights', async t => {
+  let clock = 1000;
+  t.mock.method(Date, 'now', () => clock);
+  let start = 1, rights = 0;
+  const { provider, requests } = fixture({
+    async playlist_detail() {
+      return ok({ playlist: { tracks: Array.from({ length: 12000 }, (_, i) => row(start + i)) } });
+    },
+    async song_url({ id }) {
+      rights++;
+      return ok({ data: [{ id, code: 200, freeTrialInfo: {} }] });
+    },
+  });
+  const songs = await provider.playlistTracks('123');
+  const queue = [0, 1000, 11999].map(i => ({ song: { ...songs[i], title: 'Untrusted' }, fromAccount: true }));
+  provider.retainPlayback({ ...queue[1], index: 1, queue });
+  start = 12001;
+  await provider.playlistTracks('124');
+  clock += 300001;
+  for (const item of queue) {
+    const { id } = item.song;
+    const copy = await provider.song(id);
+    assert.equal(copy.title, 'Song ' + id);
+    copy.artist = 'not trusted';
+    assert.equal((await provider.song(id)).artist, 'Artist');
+  }
+  assert.deepEqual(requests, []);
+  for (let i = 0; i < 2; i++) await assert.rejects(provider.stream('1001'), e => e.preview === true);
+  assert.equal(rights, 2);
+  provider.retainPlayback({ ...queue[0], queue: [queue[0]], index: 0 });
+  await provider.song('1001');
+  provider.logout();
+  await provider.song('1');
+  assert.deepEqual(requests, ['1001', '1']);
+});
+
+test('before queue save, an expired or overflowed track survives a temporary detail failure only', async t => {
+  let clock = 10, failure = 503;
+  t.mock.method(Date, 'now', () => clock);
+  const { provider } = fixture({
+    async playlist_detail() { return ok({ playlist: { tracks: Array.from({ length: 1001 }, (_, i) => row(i + 1)) } }); },
+    async song_detail() {
+      if (failure) throw { status: failure };
+      return ok({ songs: [row(99000)] });
+    },
+  });
+  await provider.playlistTracks('120');
+  assert.equal((await provider.song('1001')).id, '1001');
+  clock += 300001;
+  assert.equal((await provider.song('1')).artist, 'Artist');
+  failure = 403;
+  await assert.rejects(provider.song('1'), e => e.statusCode === 403);
+  failure = 0;
+  assert.equal(await provider.song('1001'), undefined);
+  failure = 503;
+  await assert.rejects(provider.song('1'));
+  await assert.rejects(provider.song('1001'));
+  provider.logout();
+  await assert.rejects(provider.song('2'));
+});
+
+test('a restored queue can only pin IDs for future verified NetEase rows, isolated by platform and session', async t => {
+  let clock = 0, calls = 0;
+  t.mock.method(Date, 'now', () => clock);
+  const { provider } = fixture({
+    async song_detail({ ids }) {
+      if (++calls === 1 || calls > 2) throw { status: 502 };
+      return ok({ songs: [row(Number(ids))] });
+    },
+  });
+  const item = { song: { source: 'netease', id: '11', title: 'fake' }, fromAccount: false };
+  provider.retainPlayback(item);
+  await assert.rejects(provider.song('11'));
+  assert.equal((await provider.song('11')).title, 'Song 11');
+  clock += 300001;
+  await provider.song('11');
+  assert.equal(calls, 2);
+  provider.retainPlayback({ ...item, song: { ...item.song, source: 'local' } });
+  assert.equal((await provider.song('11')).title, 'Song 11');
+  assert.equal(calls, 3);
+  provider.logout();
+  await assert.rejects(provider.song('11'));
+});
+
 test('concurrent details share one request, return independent snapshots and release failures', async () => {
   let calls = 0;
   const { provider } = fixture({

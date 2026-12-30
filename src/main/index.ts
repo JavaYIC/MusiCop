@@ -180,6 +180,7 @@ function connectWindow(
     planner.resetSession();
   };
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
+  netease.retainPlayback(ui.read().library.lastSelection);
   const generation = new LyricGeneration(userData);
   app.on('will-quit', () => generation.dispose());
   let draining = false;
@@ -528,7 +529,10 @@ function connectWindow(
     await ui.saveAppearance(appearance);
     desktop?.setLanguage(language());
   });
-  handle('saveLibrary', library => ui.saveLibrary(library));
+  handle('saveLibrary', async library => {
+    await ui.saveLibrary(library);
+    netease.retainPlayback(ui.read().library.lastSelection);
+  });
   handle('desktopCommand', async (command) => {
     if (!commands.has(command)) throw new UserError('不支持该窗口操作。');
     desktop?.command(command);
