@@ -645,6 +645,14 @@ try {
   await key('Escape');
   await click('#window-mini');
   await mini('classic');
+  assert.deepEqual(await page.evaluate(() => {
+    const player = document.querySelector('.player');
+    return [
+      getComputedStyle(player).webkitAppRegion,
+      getComputedStyle(player, '::before').webkitAppRegion,
+      ...['.mini-header-actions', '.transport', '.timeline'].map(s => getComputedStyle(player.querySelector(s)).webkitAppRegion),
+    ];
+  }), ['none', 'drag', 'no-drag', 'no-drag', 'no-drag']);
   await click('#mini-restore');
   await page.waitForFunction(() => innerWidth >= 820);
   await click('#app-settings');
