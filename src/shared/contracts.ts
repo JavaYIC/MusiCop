@@ -127,6 +127,8 @@ export interface UserLibrary {
   /** Metadata only. Opening the app must not resolve a stream or play audio. */
   lastSelection?: PlaybackSelection;
   liked: LibraryEntry[];
+  /** Previously shared track IDs, scoped to each account. Never a list of pending writes. */
+  favoriteSync?: Record<string, string[]>;
   recent: LibraryEntry[];
   lists: LocalPlaylist[];
   pinned: Playlist[];

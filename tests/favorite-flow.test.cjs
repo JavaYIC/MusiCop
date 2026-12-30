@@ -31,6 +31,17 @@ function setup(mode = 'local', initial = []) {
   return { model, events, notices, local, remote, api, prefs };
 }
 
+test('a deliberate cloud-only removal remains guarded even before the first full sync', async () => {
+  const { model, local, remote } = setup('both', [4]);
+  local.toggleLiked(song(4));
+  await tick();
+  await model.toggle(song(4));
+  await model.select('removeCloud');
+  assert.equal(remote.has('4'), false);
+  assert.equal(local.liked(song(4)), true);
+  assert.deepEqual(local.value.favoriteSync, { 11: ['4'] });
+});
+
 test('local hearts stay local, changing modes never migrates the library', async () => {
   const { model, local, remote, events } = setup('local', [2]);
   await model.toggle(song(1));
@@ -68,6 +79,7 @@ test('dual saves flush locally first, unlikes wait for confirmation and single-s
   assert.deepEqual(model.view.manager.actions, ['removeLocal', 'removeCloud', 'removeBoth']);
   await model.select('removeLocal');
   assert.equal(local.liked(track), false);
+  assert.deepEqual(local.value.favoriteSync, { 11: ['3'] });
   assert.equal(remote.has('3'), true);
   assert.equal(model.hearts()(track), 'partial');
   await model.toggle(track);

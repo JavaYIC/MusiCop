@@ -14,6 +14,19 @@ export function cloudSongId(song: Song): string | undefined {
   return song.source === 'netease' && isFavoriteId(song.id) ? song.id : undefined;
 }
 
+// Old profiles need no migration. Discard invalid optional history in isolation:
+// it must never turn a valid library into an unreadable profile.
+export function favoriteSyncHistory(input: unknown): Record<string, string[]> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const history: Record<string, string[]> = {};
+  for (const [owner, ids] of Object.entries(input)) {
+    if (!isFavoriteId(owner) || !Array.isArray(ids)) continue;
+    const valid = new Set(ids.filter(isFavoriteId));
+    if (valid.size) history[owner] = [...valid];
+  }
+  return Object.keys(history).length ? history : undefined;
+}
+
 function validChoice(owner: unknown, mode: unknown, merge: unknown = false): mode is FavoriteMode {
   if (typeof merge !== 'boolean') return false;
   if (owner === null) return mode === 'local' && !merge;

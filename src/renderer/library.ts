@@ -1,5 +1,6 @@
 import type { LibraryEntry, PlaybackMode, PlaybackSelection, Playlist, Song, UserLibrary } from '../shared/contracts.js';
 import { libraryLimits } from '../shared/ui-state.js';
+import { cloudSongId, isFavoriteId } from '../shared/favorites.js';
 
 export function songKey(song: Song): string {
   return song.source + ':' + song.id;
@@ -17,14 +18,52 @@ export class Library {
     return this.value.liked.some(entry => songKey(entry.song) === songKey(song));
   }
 
-  toggleLiked(song: Song): boolean {
+  toggleLiked(song: Song, sharedOwner?: string): boolean {
     const key = songKey(song);
     const liked = !this.liked(song);
     if (liked && this.value.liked.length >= libraryLimits.tracks) { this.atLimit(); return false; }
     const entries = liked ? [this.entry(song), ...this.value.liked]
       : this.value.liked.filter(entry => songKey(entry.song) !== key);
-    this.save({ liked: entries });
+    const id = cloudSongId(song);
+    const guard = !liked && sharedOwner && id ? this.guardShared(sharedOwner, id) : undefined;
+    this.save({ liked: entries, ...guard });
     return liked;
+  }
+
+  private guardShared(owner: string, id: string): Partial<UserLibrary> | undefined {
+    if (!isFavoriteId(owner) || !isFavoriteId(id)) return;
+    const previous = this.value.favoriteSync?.[owner] ?? [];
+    if (previous.includes(id)) return;
+    return { favoriteSync: { ...this.value.favoriteSync, [owner]: [...previous, id] } };
+  }
+
+  rememberShared(owner: string, id: string): void {
+    const patch = this.guardShared(owner, id);
+    if (patch) this.save(patch);
+  }
+
+  // One snapshot for the complete import. Reject the whole batch before changing
+  // anything if the caller supplied a stale selection or ran out of space.
+  applyFavoriteSync(owner: string, additions: readonly Song[], guarded: ReadonlySet<string>): void {
+    if (!isFavoriteId(owner) || this.value.liked.length + additions.length > libraryLimits.tracks ||
+        ![...guarded].every(isFavoriteId)) throw new Error('Invalid favorite batch');
+    const existing = new Set(this.value.liked.map(row => songKey(row.song)));
+    const addedAt = Date.now();
+    const entries = additions.map(song => {
+      const key = songKey(song);
+      if (!cloudSongId(song) || !song.title.trim() || existing.has(key)) throw new Error('Invalid favorite addition');
+      existing.add(key);
+      return { song, addedAt };
+    });
+    const previous = this.value.favoriteSync?.[owner] ?? [];
+    if (!entries.length && previous.length === guarded.size && previous.every(id => guarded.has(id))) return;
+    const favoriteSync = { ...this.value.favoriteSync };
+    if (guarded.size) favoriteSync[owner] = [...guarded];
+    else delete favoriteSync[owner];
+    this.save({
+      ...(entries.length && { liked: [...entries, ...this.value.liked] }),
+      favoriteSync: Object.keys(favoriteSync).length ? favoriteSync : undefined,
+    });
   }
 
   play(song: Song): void {
