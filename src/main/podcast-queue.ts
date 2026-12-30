@@ -110,6 +110,20 @@ export class PodcastQueue {
         case 'open':
           await host.open(await checkedRoot(this.root));
           return this.shelf();
+        case 'pauseAll':
+          this.pauseWaiting();
+          if (this.current) await this.pause(this.current.job);
+          if (this.root) await this.persist();
+          break;
+        case 'resumeAll':
+          this.errors = 0;
+          for (const job of this.jobs.values()) {
+            if (job.status !== 'paused') continue;
+            delete job.problem;
+            job.status = 'queued';
+          }
+          if (this.root) await this.persist();
+          break;
         case 'add': {
           if (!Array.isArray(action.episodes) || !action.episodes.length || action.episodes.length > podcastBatchLimit) {
             throw new PodcastError('changed');

@@ -22,7 +22,7 @@ export interface DownloadShelf {
   cancelled?: boolean;
 }
 export type DownloadAction =
-  | { type: 'list' | 'choose' | 'open' }
+  | { type: 'list' | 'choose' | 'open' | 'pauseAll' | 'resumeAll' }
   | { type: 'add'; episodes: DownloadEpisode[] }
   | { type: 'pause' | 'resume' | 'retry' | 'cancel' | 'reveal' | 'forget'; id: string };
 

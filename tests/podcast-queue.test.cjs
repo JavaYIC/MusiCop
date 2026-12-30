@@ -214,6 +214,17 @@ test('cancelled native chooser, oversized batches and forged metadata create no 
   await assert.rejects(fs.stat(index), { code: 'ENOENT' });
 });
 
+test('pause all and resume all handle both active and waiting episodes without duplicates', async t => {
+  const { launch, add, act, idle } = await fixture(t);
+  let stopped = true;
+  const queue = launch(item => stopped ? new Promise(() => {}) : grant(item));
+  await add(queue, episode, another);
+  assert.deepEqual((await act(queue, 'pauseAll')).items.map(row => row.status), ['paused', 'paused']);
+  stopped = false;
+  await act(queue, 'resumeAll');
+  assert.deepEqual((await idle(queue)).map(row => row.status), ['completed', 'completed']);
+});
+
 test('an invalid persisted partial filename cannot remove a file, even after a restart', async t => {
   const { launch, add, idle, act, index, file } = await fixture(t);
   const q = launch(grant, async () => audio(bytes.subarray(0, 512)));

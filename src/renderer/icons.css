@@ -56,6 +56,7 @@
 
 :is(.nav-icon, .row-favorite, .favorite-button, .row-options, .row-remove, .add-queue, .close-button,
   .queue-button, .search-submit, .playlist-filter, .playlist-arrow, .cover-expand, .appearance-close,
+  .episode-buttons [data-job], .episode-toolbar .discover-refresh,
   .window-controls button, .track-art, .playlist-art, .account-avatar:empty)::before,
 :is(#action-back, #nav-back, #nav-forward, #playlist-back, #new-playlist, #playlist-locate, #playlist-pin, #window-mini,
   #now-mini, #app-settings, #now-settings, #app-theme, #mini-layout, #mini-restore, #mini-close, #close-now,

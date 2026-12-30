@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { podcastCategories, type Podcast, type PodcastEpisode } from '../../shared/discovery.js';
 import type { RendererMusicApi } from '../../shared/contracts.js';
 import { t, type Language } from '../i18n.js';
@@ -9,9 +9,13 @@ import CatalogFooter from './CatalogFooter.vue';
 import CatalogTracks from './CatalogTracks.vue';
 import CatalogSearch from './CatalogSearch.vue';
 import { useCatalog } from './use-catalog.js';
+import type { TrackMenuControls } from '../track-menu.js';
+import PodcastShelf from './PodcastShelf.vue';
+import './podcast-downloads.css';
 
 const props = defineProps<{
   active: boolean; language: Language; api: RendererMusicApi; show?: Podcast; controls: CatalogControls;
+  trackMenu: TrackMenuControls;
 }>();
 const emit = defineEmits<{ open: [show: Podcast]; back: [] }>();
 const labels = ['podcasts.music', 'podcasts.popular', 'podcasts.talk', 'podcasts.emotions', 'podcasts.knowledge',
@@ -19,6 +23,18 @@ const labels = ['podcasts.music', 'podcasts.popular', 'podcasts.talk', 'podcasts
 const category = ref<number>(2);
 const query = ref('');
 const ascending = ref(false);
+const downloads = props.trackMenu.podcasts;
+const managing = ref(false);
+const outstanding = computed(() => downloads?.jobs().filter(item => item.status !== 'completed').length);
+watch(() => props.active, active => {
+  if (active) void downloads?.refresh();
+  else managing.value = false;
+}, { immediate: true });
+watch(() => props.show?.id, () => { managing.value = false; });
+function manage() {
+  managing.value = true;
+  void downloads?.refresh();
+}
 watch(() => props.show?.id, () => { ascending.value = false; });
 const { items, busy, failure, more, refresh, advance } = useCatalog<Podcast>(
   () => props.active && !props.show, () => category.value + ':' + query.value,
@@ -39,10 +55,15 @@ const { items: episodes, busy: loading, failure: issue, more: hasMore, advance: 
 </script>
 
 <template>
-  <div v-show="!show">
+  <PodcastShelf v-if="managing && downloads" :downloads="downloads" :controls="controls"
+    :language="language" :detail="!!show" @back="managing = false" />
+  <div v-show="!show && !managing">
     <header class="discover-top">
       <h1>{{ t('podcasts.title') }}</h1>
       <CatalogSearch :key="category" :label="t('podcasts.search')" :query="query" @search="query = $event" />
+      <button v-if="downloads" class="secondary-button episode-manager" @click="manage">
+        {{ t('podSave.manage') }}<span v-if="outstanding">{{ outstanding }}</span>
+      </button>
       <button class="icon-button discover-refresh" :title="t('ui.refresh')" :aria-label="t('ui.refresh')"
         :disabled="busy" @click="refresh"></button>
     </header>
@@ -66,8 +87,13 @@ const { items: episodes, busy: loading, failure: issue, more: hasMore, advance: 
     </div>
     <CatalogFooter :language="language" :empty="!items.length" :busy="busy" :more="more" :failure="failure" @advance="advance" />
   </div>
-  <div v-if="show" class="podcast-detail">
-    <button class="catalog-back" @click="emit('back')">{{ t('podcasts.back') }}</button>
+  <div v-if="show" v-show="!managing" class="podcast-detail">
+    <div class="episode-toolbar">
+      <button class="catalog-back" @click="emit('back')">{{ t('podcasts.back') }}</button>
+      <button v-if="downloads" class="secondary-button episode-manager" @click="manage">
+        {{ t('podSave.manage') }}<span v-if="outstanding">{{ outstanding }}</span>
+      </button>
+    </div>
     <header class="catalog-hero">
       <CoverArt class="coast-art" :url="show.cover" />
       <div>
@@ -88,6 +114,7 @@ const { items: episodes, busy: loading, failure: issue, more: hasMore, advance: 
         :disabled="loading" @click="reload"></button>
     </div>
     <CatalogTracks v-if="episodes.length" :songs="episodes" :controls="controls" :language="language"
+      :track-menu="active && !managing ? trackMenu : undefined"
       :filter-label="t('podcasts.filter')" episodic />
     <p v-else-if="!issue && !loading" class="discover-footer">{{ t('podcasts.none') }}</p>
     <CatalogFooter :language="language" :empty="!episodes.length && !!issue" :busy="loading" :more="hasMore"

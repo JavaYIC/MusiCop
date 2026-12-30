@@ -15,6 +15,7 @@ import ArtistBrowser from './discovery/ArtistBrowser.vue';
 import LocalBrowser from './discovery/LocalBrowser.vue';
 import type { ArtistDetail, Podcast } from '../shared/discovery.js';
 import PodcastBrowser from './discovery/PodcastBrowser.vue';
+import { createPodcastDownloads } from './discovery/podcast-downloads.js';
 import { chartSongIndex, type ChartEntry } from '../shared/charts.js';
 import PluginList from './components/PluginList.vue';
 import LyricPlugins from './components/LyricPlugins.vue';
@@ -311,6 +312,7 @@ async function addToCloudList(owner: string, list: Playlist, song: Song) {
   }
 }
 const trackMenu: TrackMenuControls = {
+  podcasts: createPodcastDownloads(api, notify),
   favorites: () => favoriteView.value,
   local: song => localKeys.value.has(songKey(song)),
   lists: () => localPlaylists.value,
@@ -452,6 +454,7 @@ mountView('artists-view', () => h(ArtistBrowser, {
 }));
 
 mountView('podcasts-view', () => h(PodcastBrowser, {
+  trackMenu,
   api, active: discoveryView.value === 'podcasts', language: language.value, controls: catalogControls, show: podcastDetail.value,
   onOpen: show => navigate({ view: 'podcast', show }),
   onBack: () => {

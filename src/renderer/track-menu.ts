@@ -16,6 +16,7 @@ export type TrackAction = 'play' | 'next' | 'queue' | 'audio' | 'lyrics' | 'gene
   { local: LocalPlaylist } | { cloud: Playlist; owner: string };
 
 export interface TrackMenuControls {
+  podcasts?: import('./discovery/podcast-downloads.js').PodcastControls;
   favorites(): FavoriteView;
   local(song: Song): boolean;
   lists(): readonly LocalPlaylist[];

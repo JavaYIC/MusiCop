@@ -86,7 +86,9 @@ function runTrackAction(action: TrackAction) {
     case 'play': return props.controls.select(index, filtered.value, false);
     case 'favorite': return props.controls.favorite(song);
     case 'queue': return props.controls.enqueue(song);
-    case 'audio': return void batch.saveOne(song);
+    case 'audio':
+      if (song.source === 'podcast') return props.trackMenu.podcasts?.single(song);
+      return void batch.saveOne(song);
     default: props.trackMenu.run(action, target);
   }
 }

@@ -6,6 +6,7 @@ import { t } from '../i18n.js';
 import CoverArt from './CoverArt.vue';
 import type { HeartState } from '../favorites.js';
 import { heartAttributes } from '../heart.js';
+import { downloadableEpisode } from '../../shared/podcast-downloads.js';
 
 const props = defineProps<{
   entry: FavoriteRow & { chartRank?: number };
@@ -14,6 +15,7 @@ const props = defineProps<{
   heart: HeartState;
   queue: boolean;
   playlist?: boolean;
+  episodes?: import('../discovery/podcast-downloads.js').PodcastControls;
   selecting?: boolean;
   checked?: boolean;
   saving?: boolean;
@@ -23,9 +25,11 @@ const props = defineProps<{
 const emit = defineEmits<{ select: []; check: []; artist: []; favorite: []; enqueue: [];
   options: [trigger: HTMLElement, point?: { x: number; y: number }]; remove: [] }>();
 const desktop = document.documentElement.dataset.platform !== 'ios';
+const download = computed(() => props.episodes?.find(props.entry.song.id));
+const checkLabel = computed(() => t(props.episodes ? 'podSave.select' : 'list.select', { title: props.entry.song.title }));
 const artistLink = computed(() => props.playlist && !props.selecting && props.entry.song.artistId && props.entry.song.artist);
 function contextOptions(event: MouseEvent) {
-  if (!props.playlist || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
+  if ((!props.playlist && !props.episodes) || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
   const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.row-options');
   if (!trigger) return;
   event.preventDefault();
@@ -60,13 +64,13 @@ const labels = computed(() => {
     <button
       type="button"
       class="track-select"
-      :title="selecting ? t('list.select', { title: entry.song.title }) : labels.play"
+      :title="selecting ? checkLabel : labels.play"
       :aria-pressed="selecting ? checked : undefined"
-      :disabled="selecting && saving"
+      :disabled="selecting && (saving || (!!episodes && (!!download || !downloadableEpisode(entry.song))))"
       :aria-current="active ? 'true' : undefined"
       @click="selecting ? emit('check') : emit('select')"
     >
-      <span class="sr-only">{{ selecting ? t('list.select', { title: entry.song.title }) : t(queue && queueState?.playing ? 'ui.pause' : 'ui.play') }}</span>
+      <span class="sr-only">{{ selecting ? checkLabel : t(queue && queueState?.playing ? 'ui.pause' : 'ui.play') }}</span>
       <span v-if="entry.chartRank" class="sr-only">{{ t('charts.rank', { rank: entry.chartRank }) }}</span>
       <span class="track-number" aria-hidden="true">
         <span v-if="selecting" class="sheet-check" :class="{ checked }"></span>
@@ -88,7 +92,9 @@ const labels = computed(() => {
           <small v-if="queueState?.words" class="sheet-quality">{{ t('list.word') }}</small>
         </span>
         <span v-else class="track-title">{{ entry.song.title }}</span>
-        <span class="track-subtitle" :class="{ 'sheet-link-placeholder': artistLink }">{{ entry.song.artist }}</span>
+        <span class="track-subtitle" :class="{ 'sheet-link-placeholder': artistLink }">
+          <span v-if="download" class="episode-status">{{ t(`podSave.${download.status}`) }} · </span>{{ entry.song.artist }}
+        </span>
         <span v-if="entry.favoriteSource" class="fav-origin" :data-origin="entry.favoriteSource"
           :title="t(`fav.source.${entry.favoriteSource}`)">
           <i class="fav-icon" aria-hidden="true"></i>{{ t(`fav.source.${entry.favoriteSource}`) }}
@@ -120,7 +126,7 @@ const labels = computed(() => {
         class="icon-button row-options"
         :title="labels.options"
         :aria-label="labels.options"
-        :aria-haspopup="playlist && desktop ? 'menu' : 'dialog'"
+        :aria-haspopup="(playlist || episodes) && desktop ? 'menu' : 'dialog'"
         @click="emit('options', $event.currentTarget as HTMLElement)"
       ></button>
     </template>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Playlist } from '../../shared/contracts.js';
 import { cloudSongId } from '../../shared/favorites.js';
+import { downloadableEpisode } from '../../shared/podcast-downloads.js';
 import { coverFor } from '../dom.js';
 import type { HeartState } from '../favorites.js';
 import { heartLabel, heartPressed } from '../heart.js';
@@ -22,6 +23,10 @@ const { song, trigger, point } = props.anchor;
 const favorites = computed(props.menu.favorites);
 const owner = favorites.value.owner;
 const id = cloudSongId(song);
+const podcast = song.source === 'podcast';
+const downloads = props.menu.podcasts;
+if (podcast && downloads && !downloads.ready()) void downloads.refresh();
+const command = computed(() => downloads?.command(downloads.find(song.id)) ?? 'one');
 const canGenerate = !!api.lyricGeneration && song.durationMs > 0 && (song.source === 'netease' || song.source === 'plugin');
 const favorite = computed(() => favoritePresentation(song, props.heart, props.menu.local(song), favorites.value));
 const dislike = computed(() => props.menu.disliked(song));
@@ -201,14 +206,18 @@ onBeforeUnmount(() => {
         <button role="menuitem" data-command="next" @click="choose('next')">{{ t('track.next') }}</button>
         <button role="menuitem" data-command="queue" @click="choose('queue')">{{ t('app.queueSong') }}</button>
         <hr role="separator" />
-        <button role="menuitem" data-command="audio" :disabled="!downloadable || !id"
+        <button v-if="podcast" role="menuitem" data-command="audio" :data-episode-command="command"
+          :disabled="!downloads?.ready() || downloads.pending() || !downloadableEpisode(song) || command === 'verifying'"
+          :title="!downloadableEpisode(song) ? t('podSave.needsId') : undefined"
+          @click="choose('audio')">{{ t(`podSave.${command}`) }}</button>
+        <button v-else role="menuitem" data-command="audio" :disabled="!downloadable || !id"
           :title="!downloadable || !id ? t('list.denied') : undefined" @click="choose('audio')">{{ t('track.audio') }}</button>
-        <button role="menuitem" data-command="lyrics" :disabled="!api.saveLyrics || song.source === 'podcast'"
+        <button v-if="!podcast" role="menuitem" data-command="lyrics" :disabled="!api.saveLyrics"
           @click="choose('lyrics')">{{ t('track.lyrics') }}</button>
-        <button role="menuitem" data-command="generate" :disabled="!canGenerate || menu.generating()"
+        <button v-if="!podcast" role="menuitem" data-command="generate" :disabled="!canGenerate || menu.generating()"
           @click="choose('generate')">{{ t('track.generate') }}</button>
         <hr role="separator" />
-        <button role="menuitem" data-command="cloud" data-branch="cloud" aria-haspopup="menu"
+        <button v-if="!podcast" role="menuitem" data-command="cloud" data-branch="cloud" aria-haspopup="menu"
           :aria-expanded="branch === 'cloud'" :aria-controls="branch === 'cloud' ? 'track-destinations' : undefined"
           :disabled="!cloudEnabled" :title="!id ? t('track.noId') : !owner ? t('track.login') : undefined"
           @click="expand($event.currentTarget as HTMLButtonElement, true)">{{ t('track.cloudLists') }}</button>

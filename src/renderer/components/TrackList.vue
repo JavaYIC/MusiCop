@@ -12,6 +12,7 @@ const props = defineProps<{
   start: number;
   queue: boolean;
   playlist?: boolean;
+  episodes?: import('../discovery/podcast-downloads.js').PodcastControls;
   selection?: ReadonlySet<string>;
   saving?: boolean;
   queueState?: { playing: boolean; words: boolean };
@@ -50,6 +51,7 @@ const visible = computed(() => {
     :index="row.index"
     :queue="queue"
     :playlist="playlist"
+    :episodes="episodes"
     :selecting="!!selection"
     :checked="selection?.has(row.identity)"
     :saving="saving"
