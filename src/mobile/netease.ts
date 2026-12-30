@@ -2,6 +2,7 @@ import { toDataURL } from 'qrcode';
 import { normalizeIsrc } from '../shared/kuwo-catalog.js';
 import { playlistPreviewSize, type Account, type Lyrics, type Playlist, type QrSession, type QrStatus, type Song } from '../shared/contracts.js';
 import { orderedTracks } from '../shared/playlist-tracks.js';
+import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
 import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
@@ -305,6 +306,33 @@ export class MobileNetease {
     const mutation = this.sessionMutation.then(change);
     this.sessionMutation = mutation.then(() => {}, () => {});
     return mutation;
+  }
+
+  private checkFavoriteOwner(owner: string): void {
+    if (!this.allowsLogin || this.cachedAccount?.id !== owner) throw new Error('登录状态已变更，请刷新收藏。');
+  }
+
+  async favoriteIds(owner: string): Promise<string[]> {
+    this.checkFavoriteOwner(owner);
+    const result = await this.json('/api/song/like/get', { uid: owner }, true);
+    this.checkFavoriteOwner(owner);
+    return parseFavoriteIds(result.ids);
+  }
+
+  async favoriteSongs(owner: string, ids: string[]): Promise<Song[]> {
+    this.checkFavoriteOwner(owner);
+    const result = await this.json('/api/song/detail/', { ids: '[' + ids.join(',') + ']' }, true);
+    this.checkFavoriteOwner(owner);
+    if (!Array.isArray(result.songs)) throw new Error('暂时无法读取收藏曲目。');
+    return this.remember(orderedFavoriteSongs(ids, songRows(result.songs)));
+  }
+
+  async setFavorite(owner: string, id: string, liked: boolean): Promise<void> {
+    // Serialize with Keychain changes so an account switch cannot redirect an in-flight write.
+    await this.mutateSession(async () => {
+      this.checkFavoriteOwner(owner);
+      await this.json('/api/radio/like', { trackId: id, like: String(liked) }, true);
+    });
   }
 
   async playlists(): Promise<Playlist[]> {

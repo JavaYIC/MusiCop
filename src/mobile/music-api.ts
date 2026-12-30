@@ -11,6 +11,7 @@ import { jsonBody, publicMediaRequest, resolveMobileFish } from './media.js';
 import { BackupSources, validStreamRetry } from '../shared/backup-sources.js';
 import type { PublicMediaRequest } from './media.js';
 import { MobileUiState } from './ui-state.js';
+import { favoriteApi } from '../shared/favorites.js';
 
 interface MobileServices {
   session?: NeteaseSession;
@@ -116,6 +117,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     async qrCancel(id) { netease.qrCancel(id); },
     account: () => netease.account(),
     logout: () => netease.logout(),
+    ...favoriteApi(netease, ui),
     charts: () => netease.charts(),
     discover: query => netease.discover(query),
     async playlists() {
@@ -129,7 +131,7 @@ export function createMobileMusicApi(services: MobileServices = {}): RendererMus
     async plugins() { return []; },
     async installPlugin() { throw new Error('iOS 版暂不支持桌面音源插件。'); },
     async uninstallPlugin() { return false; },
-    async uiState() { return ui.read(); },
+    async uiState() { return { ...ui.read(), ...(ui.newProfile && { newProfile: true as const }) }; },
     async saveAppearance(value) { ui.saveAppearance(value); },
     async saveLibrary(value) { ui.saveLibrary(value); },
     async desktopCommand() {},

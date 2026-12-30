@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electr
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
+import { favoriteApi } from '../shared/favorites.js';
 import { playlistPreviewSize } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
 import { playbackLibrary } from './playback-library.js';
@@ -419,6 +420,11 @@ function connectWindow(
   handle('qrCancel', async (id) => { await netease.qrCancel(validateId(id)); });
   handle('account', () => netease.account());
   handle('logout', async () => { await netease.logout(); });
+  const favorites = favoriteApi(netease, ui);
+  handle('saveFavoriteMode', favorites.saveFavoriteMode);
+  handle('favoriteIds', favorites.favoriteIds);
+  handle('favoriteSongs', favorites.favoriteSongs);
+  handle('setFavorite', favorites.setFavorite);
   handle('playlists', async () => {
     try {
       return { items: [demoPlaylist, ...await netease.playlists()] };
@@ -455,7 +461,7 @@ function connectWindow(
     }
   });
   handle('uninstallPlugin', id => validateId(id).startsWith('lx:') ? lx.uninstall(id) : catalog.uninstall(id));
-  handle('uiState', async () => ui.read());
+  handle('uiState', async () => ({ ...ui.read(), ...(ui.newProfile && { newProfile: true as const }) }));
   handle('paletteBridge', async command => {
     if (command === 'status') return palette.status;
     if (command === 'retry') {

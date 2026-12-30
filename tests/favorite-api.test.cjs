@@ -1,0 +1,167 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { favoriteApi, changeFavoriteMode, favoriteMode, normalizeFavoriteModes, parseFavoriteIds, cloudSongId } =
+  require('../.test-build/shared/favorites.js');
+const { UiStore } = require('../.test-build/main/ui-store.js');
+const { MobileUiState } = require('../.test-build/mobile/ui-state.js');
+const { NeteaseProvider } = require('../.test-build/main/netease.js');
+const { MobileNetease } = require('../.test-build/mobile/netease.js');
+const { demoSongs } = require('../.test-build/shared/demo.js');
+
+async function folder(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'musicop-favorites-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+const ok = body => ({ status: 200, body: { code: 200, ...body } });
+const track = id => ({ id, name: 'Song ' + id, ar: [{ name: 'Singer' }], al: { name: 'Album' }, dt: 123400 });
+const owner = '923';
+function prefs() {
+  return {
+    favoriteModes: {},
+    saveFavoriteMode(id, mode) { this.favoriteModes = changeFavoriteMode(this.favoriteModes, id, mode); },
+  };
+}
+async function desktop(t, client) {
+  const provider = new NeteaseProvider(path.join(await folder(t), 'unused'), () => client);
+  await provider.account();
+  provider.cookie = 'synthetic';
+  provider.profile = { id: owner, name: 'Fixture' };
+  const api = favoriteApi(provider, prefs());
+  await api.saveFavoriteMode(owner, 'cloud');
+  return { provider, api };
+}
+
+test('only exact NetEase IDs can enter the cloud, malformed lists never imply an empty collection', () => {
+  assert.deepEqual(parseFavoriteIds([42, '42', '9007199254740997', 9]), ['42', '9007199254740997', '9']);
+  for (const raw of [null, {}, undefined, [1, null], [0], ['09'], [9007199254740996], [true]]) {
+    assert.throws(() => parseFavoriteIds(raw));
+  }
+  for (const source of ['local', 'podcast', 'plugin', 'demo']) assert.equal(cloudSongId({ source, id: '42' }), undefined);
+  assert.equal(cloudSongId({ source: 'netease', id: '42' }), '42');
+  assert.equal(cloudSongId({ source: 'netease', id: '42.0' }), undefined);
+  assert.deepEqual(normalizeFavoriteModes({ guest: 'both', '42': 'cloud', '13': 'migrate', constructor: 'both' }), { 42: 'cloud' });
+  assert.equal(favoriteMode({ guest: 'cloud' }, null), 'local');
+  assert.equal(favoriteMode({ 92: 'cloud' }, '93'), 'local');
+});
+
+test('desktop and mobile remember per-account choices without replacing existing libraries or appearance', async t => {
+  const file = path.join(await folder(t), 'ui-state.json');
+  let text = null;
+  const storage = { getItem: () => text, setItem: (_, value) => { text = value; } };
+  for (const open of [() => new UiStore(file), () => new MobileUiState(storage)]) {
+    const store = open();
+    assert.equal(store.newProfile, true);
+    const initial = store.read();
+    const library = { ...initial.library, liked: [{ song: demoSongs[0], addedAt: 123 }], playbackMode: 'shuffle' };
+    const appearance = { ...initial.appearance, theme: 'dark' };
+    await Promise.all([store.saveLibrary(library), store.saveAppearance(appearance)]);
+    assert.equal(open().newProfile, false);
+    assert.equal(open().favoriteModes, undefined);
+    const existing = open().read();
+    assert.equal(existing.library.liked[0].song.id, demoSongs[0].id);
+    await Promise.all([store.saveFavoriteMode('24', 'both'), store.saveLibrary(library),
+      store.saveFavoriteMode(null, 'local'), store.saveAppearance(appearance), store.saveFavoriteMode(owner, 'cloud')]);
+    assert.deepEqual(open().read(), { ...existing, favoriteModes: { 24: 'both', guest: 'local', 923: 'cloud' } });
+    await assert.rejects(async () => store.saveFavoriteMode(null, 'cloud'));
+    assert.equal(open().favoriteModes.guest, 'local');
+  }
+});
+
+test('cloud calls require a matching account, opt-in and validated arguments before dispatch', async () => {
+  let calls = 0;
+  const hit = async () => { calls++; };
+  const api = favoriteApi({ account: async () => ({ id: owner }), favoriteIds: hit, favoriteSongs: hit, setFavorite: hit }, prefs());
+  await assert.rejects(api.favoriteIds(owner));
+  await assert.rejects(api.setFavorite(owner, '1', true));
+  await assert.rejects(api.saveFavoriteMode(null, 'both'));
+  await assert.rejects(api.saveFavoriteMode('1', 'both'));
+  await assert.rejects(api.saveFavoriteMode(owner, 'auto'));
+  await api.saveFavoriteMode(owner, 'both');
+  for (const ids of [[], [1], ['1', '1'], ['-1'], ['1,3'], Array.from({ length: 101 }, (_, i) => String(i + 1))]) {
+    await assert.rejects(api.favoriteSongs(owner, ids));
+  }
+  for (const args of [['24', '12', false], [owner, 11, true], [owner, '1', 'false'], [owner, '1&2', true]]) {
+    await assert.rejects(api.setFavorite(...args));
+  }
+  assert.equal(calls, 0);
+  await api.setFavorite(owner, '1', true);
+  assert.equal(calls, 1);
+});
+
+test('desktop uses the installed SDK with an offline transport and can really send false', async t => {
+  const like = require('@neteasecloudmusicapienhanced/api/module/like.js');
+  const likelist = require('@neteasecloudmusicapienhanced/api/module/likelist.js');
+  const calls = [];
+  const { api } = await desktop(t, {
+    likelist: query => likelist(query, async (endpoint, data) => {
+      assert.equal(endpoint, '/api/song/like/get');
+      assert.equal(data.uid, owner);
+      return ok({ ids: [7, 9, 7, 12] });
+    }),
+    like: query => like(query, async (endpoint, data) => {
+      assert.equal(endpoint, '/api/radio/like');
+      calls.push([data.trackId, data.like]);
+      return ok({});
+    }),
+    song_detail: async ({ ids }) => {
+      assert.equal(ids, '7,9,12');
+      return ok({ songs: [track(9), track(67), track(7)] });
+    },
+  });
+  const ids = await api.favoriteIds(owner);
+  assert.deepEqual(ids, ['7', '9', '12']);
+  assert.deepEqual((await api.favoriteSongs(owner, ids)).map(song => song.id), ['7', '9']);
+  await api.setFavorite(owner, '7', true);
+  await api.setFavorite(owner, '7', false);
+  assert.deepEqual(calls, [['7', true], ['7', false]]);
+});
+
+test('desktop rejects duplicate actions, stale sessions, malformed lists and a rejected write', async t => {
+  let resolve;
+  const wait = new Promise(done => { resolve = done; });
+  let calls = 0;
+  const { provider, api } = await desktop(t, {
+    likelist: async () => ok({}),
+    like: async () => ++calls === 1 ? ok({ code: 401 }) : wait,
+  });
+  await assert.rejects(api.favoriteIds(owner));
+  await assert.rejects(api.setFavorite(owner, '9', true));
+  const pending = api.setFavorite(owner, '9', false);
+  await assert.rejects(api.setFavorite(owner, '9', false));
+  await assert.rejects(api.saveFavoriteMode(owner, 'local'));
+  assert.equal(calls, 2);
+  provider.logout();
+  resolve(ok({}));
+  await assert.rejects(pending);
+  await assert.rejects(api.setFavorite(owner, '1', true));
+  assert.equal(calls, 2);
+});
+
+test('mobile queries only the signed-in principal and serializes changes with logout', async () => {
+  const events = [];
+  const session = {
+    request: async ({ url, authenticated }) => {
+      const ptr = new URL(url);
+      assert.equal(authenticated, true);
+      assert.equal(ptr.origin, 'https://music.163.com');
+      events.push(ptr.pathname + ptr.search);
+      const data = { code: 200, profile: { userId: Number(owner), nickname: 'Fixture' }, ids: [12], songs: [track(12)] };
+      return { status: 200, data };
+    },
+    clear: async () => { events.push('clear'); },
+  };
+  const provider = new MobileNetease(session, true);
+  const api = favoriteApi(provider, prefs());
+  await api.saveFavoriteMode(owner, 'both');
+  assert.deepEqual(await api.favoriteIds(owner), ['12']);
+  assert.deepEqual((await api.favoriteSongs(owner, ['12'])).map(song => song.id), ['12']);
+  await api.setFavorite(owner, '12', false);
+  await provider.logout();
+  await assert.rejects(api.setFavorite(owner, '12', true));
+  assert.deepEqual(events, ['/api/nuser/account/get', '/api/song/like/get?uid=923', '/api/song/detail/?ids=%5B12%5D',
+    '/api/radio/like?trackId=12&like=false', 'clear']);
+});

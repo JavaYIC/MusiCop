@@ -146,13 +146,29 @@ final class MusiCopCredentialsPlugin: CAPPlugin, CAPBridgedPlugin {
                                         options: .regularExpression) != nil
         let publicArtist = path.range(of: "^/api/(v1/artist|v1/album|artist/albums)/[1-9][0-9]{0,19}$",
                                       options: .regularExpression) != nil
-        guard accountPaths.contains(path) || (!authenticated && (publicPaths.contains(path) || publicComments || publicArtist)) else {
+        // These are the only two new operations. Never accept a caller-supplied POST body or method.
+        let query = parts.percentEncodedQuery ?? ""
+        let readLikes = authenticated && path == "/api/song/like/get" &&
+            query.range(of: "^uid=[1-9][0-9]{0,19}$", options: .regularExpression) != nil
+        let writeLike = authenticated && path == "/api/radio/like" &&
+            query.range(of: "^trackId=[1-9][0-9]{0,19}&like=(true|false)$", options: .regularExpression) != nil
+        guard readLikes || writeLike || accountPaths.contains(path) ||
+                (!authenticated && (publicPaths.contains(path) || publicComments || publicArtist)) else {
             call.reject("此接口不支持该请求。")
             return
         }
 
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        if writeLike {
+            var endpoint = parts
+            endpoint.query = nil
+            request.url = endpoint.url
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data((query + "&alg=itembased&time=3").utf8)
+        } else {
+            request.httpMethod = "GET"
+        }
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let candidateId = call.getString("candidateId")

@@ -16,6 +16,7 @@ import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
+import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -661,6 +662,42 @@ export class NeteaseProvider {
     this.onSessionChange?.();
     this.profile = undefined;
     this.accountRequest = undefined;
+  }
+
+  private async favoriteRequest(owner: string, send: (session: string) => Promise<ApiResponse>): Promise<JsonObject> {
+    const session = this.cookie;
+    const metadata = this.metadata;
+    const changed = () => !session || this.profile?.id !== owner || this.cookie !== session || metadata !== this.metadata;
+    if (!session || changed()) throw new NeteaseError('登录状态已变更，请刷新收藏。');
+    const reply = await request(() => send(session));
+    if (changed()) throw new NeteaseError('登录状态已变更，请刷新收藏。');
+    if (reply.status !== 200) throw new NeteaseError('无法确认网易云收藏状态。');
+    return record(reply.body);
+  }
+
+  async favoriteIds(owner: string): Promise<string[]> {
+    const result = await this.favoriteRequest(owner, cookie => this.client().likelist({
+      ...requestOptions, uid: owner, cookie,
+    }));
+    return parseFavoriteIds(result.ids);
+  }
+
+  async favoriteSongs(owner: string, ids: string[]): Promise<Song[]> {
+    const metadata = this.metadata;
+    const result = await this.favoriteRequest(owner, cookie => this.client().song_detail({
+      ...requestOptions, ids: ids.join(','), cookie,
+    }));
+    if (!Array.isArray(result.songs)) throw new NeteaseError('暂时无法读取收藏曲目。');
+    const tracks = orderedFavoriteSongs(ids, result.songs.map(song).filter(item => item !== undefined));
+    metadata.remember(tracks);
+    return tracks;
+  }
+
+  async setFavorite(owner: string, id: string, liked: boolean): Promise<void> {
+    // The SDK tests against the literal string "false". Boolean false would add the song.
+    await this.favoriteRequest(owner, cookie => this.client().like({
+      ...requestOptions, id, like: liked ? 'true' : 'false', cookie,
+    }));
   }
 
   async playlists(): Promise<Playlist[]> {
