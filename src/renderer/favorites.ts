@@ -2,6 +2,8 @@ import type { FavoriteMode, Song, UiState } from '../shared/contracts.js';
 import { cloudSongId, favoriteMode, favoritePageSize, favoritePreferences, mergedFavorites,
   parseFavoriteIds, type FavoriteApi, type FavoritePreferences } from '../shared/favorites.js';
 import { FavoriteIndex, favoriteFilters, type FavoriteCounts, type FavoriteFilter, type FavoriteRow } from './favorite-index.js';
+import { FavoriteSync, type SyncState } from './favorite-sync.js';
+import type { SyncPlan } from './favorite-sync-plan.js';
 import { songKey, type Library } from './library.js';
 
 export type HeartState = 'empty' | 'saved' | 'partial' | 'unknown' | 'busy' | 'unsupported';
@@ -26,6 +28,8 @@ export interface FavoriteView {
   missing: number;
   localCount: number;
   cloudCount?: number;
+  sync?: SyncState;
+  readOnly: boolean;
   manager?: { song: Song; actions: FavoriteAction[] };
 }
 
@@ -49,10 +53,12 @@ export class Favorites {
   private missing = new Set<string>();
   private pending = new Set<string>();
   private manager?: FavoriteView['manager'];
+  private readonly sync: FavoriteSync;
+  private readonly readOnly: boolean;
 
   constructor(
     private readonly api: FavoriteApi,
-    initial: FavoritePreferences & Pick<UiState, 'newProfile'>,
+    initial: FavoritePreferences & Pick<UiState, 'newProfile' | 'storageStatus'>,
     private readonly library: Library,
     private readonly flush: () => Promise<boolean>,
     private readonly changed: () => void,
@@ -60,7 +66,43 @@ export class Favorites {
   ) {
     this.preferences = favoritePreferences(initial);
     this.first = !!initial.newProfile;
+    this.readOnly = initial.storageStatus === 'unavailable';
+    this.sync = new FavoriteSync({
+      api, library, flush, changed,
+      publish: snapshot => {
+        this.page = 'off';
+        if (!snapshot) {
+          this.read = 'failed';
+          return;
+        }
+        this.ids = snapshot.remote;
+        this.tracks = new Map();
+        this.missing.clear();
+        for (const id of this.ids) {
+          const song = snapshot.tracks.get(id);
+          if (song) this.tracks.set(id, song);
+          else if (snapshot.unavailable.has(id)) this.missing.add(id);
+        }
+        this.updatedAt = Date.now();
+        this.read = 'ready';
+      },
+    });
   }
+
+  async previewSync(): Promise<void> {
+    if (!this.owner || this.mode !== 'both' || this.readOnly || this.manager || this.saving ||
+        this.pending.size || this.read === 'loading' || (this.sync.state && this.sync.state.phase !== 'result')) return;
+    this.generation++;
+    this.page = 'off';
+    await this.sync.preview(this.owner, this.tracks);
+  }
+
+  async applySync(plan: SyncPlan, selected: ReadonlySet<string>): Promise<void> {
+    if (!this.owner || this.mode !== 'both' || this.readOnly) return;
+    await this.sync.apply(plan, selected);
+  }
+
+  cancelSync(): void { this.sync.cancel(); }
 
   get mode(): FavoriteMode { return favoriteMode(this.preferences.favoriteModes, this.owner); }
   get merged(): boolean { return mergedFavorites(this.preferences, this.owner); }
@@ -94,7 +136,8 @@ export class Favorites {
     const details = this.needsDetails;
     return {
       merged: this.merged, filter: this.filter, counts,
-      mode: this.mode, ready: this.ready, saving: this.saving, busy: this.saving || this.pending.size > 0,
+      mode: this.mode, ready: this.ready, saving: this.saving, busy: this.saving || this.pending.size > 0 || !!this.sync.state,
+      sync: this.sync.state, readOnly: this.readOnly,
       first: this.first, owner: this.owner, accountUnknown: this.accountUnknown,
       read: this.read, page: details ? this.page : 'off',
       missing: !details ? 0 : this.merged
@@ -118,6 +161,7 @@ export class Favorites {
 
   private resetCloud(): void {
     this.generation++;
+    this.sync.invalidate();
     this.filter = 'all';
     this.cachedIndex = undefined;
     this.saving = false;
@@ -196,7 +240,7 @@ export class Favorites {
   }
 
   async loadPage(first = false): Promise<void> {
-    if (!this.owner || !this.needsDetails || this.read !== 'ready' || this.page === 'loading' ||
+    if (!this.owner || this.sync.state || !this.needsDetails || this.read !== 'ready' || this.page === 'loading' ||
         (first && this.page !== 'off')) return;
     const ids = this.outstanding(favoritePageSize);
     if (!ids.length) return;
@@ -236,7 +280,7 @@ export class Favorites {
     const mode = this.mode;
     return song => {
       const key = songKey(song);
-      if (!this.ready || this.pending.has(key) || this.saving) return 'busy';
+      if (!this.ready || this.pending.has(key) || this.saving || this.sync.state) return 'busy';
       if (this.accountUnknown) return 'unknown';
       const id = cloudSongId(song);
       const here = local.has(key);
@@ -263,7 +307,7 @@ export class Favorites {
   }
 
   async toggle(song: Song): Promise<void> {
-    if (!this.ready || this.saving || this.pending.has(songKey(song)) || this.manager) return;
+    if (!this.ready || this.saving || this.sync.state || this.pending.has(songKey(song)) || this.manager) return;
     if (this.accountUnknown) return this.notice('unconfirmed');
     const here = this.library.liked(song);
     const id = cloudSongId(song);
