@@ -176,8 +176,35 @@ try {
   await pause();
   await click('#search-results [data-song-id="shore"] .track-select');
   await pause();
-  await click('#main-favorite');
+  // A click can finish before the profile write. Hold only this fixture's first
+  // favorite save so we verify both the pending and the durable state.
+  const favoriteWrite = await app.evaluateHandle(({ app }) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const { UiStore } = load('./dist/main/ui-store.js');
+    const save = UiStore.prototype.saveLibrary;
+    const gate = Promise.withResolvers();
+    UiStore.prototype.saveLibrary = async function (value) {
+      if (value.liked.some(row => row.song.id === 'shore')) await gate.promise;
+      return save.call(this, value);
+    };
+    return () => {
+      UiStore.prototype.saveLibrary = save;
+      gate.resolve();
+    };
+  });
+  try {
+    await click('#main-favorite');
+    await page.locator('#main-favorite[data-heart="busy"]:disabled').waitFor();
+    assert.equal(await attr('#main-favorite', 'aria-pressed'), 'mixed');
+  } finally {
+    await favoriteWrite.evaluate(release => release());
+    await favoriteWrite.dispose();
+  }
+  await page.locator('#main-favorite[data-heart="saved"]:enabled').waitFor();
   assert.equal(await attr('#main-favorite', 'aria-pressed'), 'true');
+  const afterFavorite = JSON.parse(await readFile(path.join(profile, 'ui-state.json'), 'utf8'));
+  assert.deepEqual(afterFavorite.library.liked.map(row => row.song.id), ['shore']);
+  console.log('Favorite stayed busy until persistence, then showed saved and matched the on-disk library');
   const mode = await attr('#play-mode', 'aria-label');
   await click('#play-mode');
   assert.notEqual(await attr('#play-mode', 'aria-label'), mode);
