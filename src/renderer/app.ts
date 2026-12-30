@@ -1,8 +1,9 @@
 import { computed, createApp, h, nextTick, shallowRef, type VNode } from 'vue';
-import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
+import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, LocalPlaylist, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
 import { AppearanceController } from './appearance.js';
 import { NowPage } from './refined/now-page.js';
 import PlaylistActions from './components/PlaylistActions.vue';
+import type { TrackMenuControls } from './track-menu.js';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PlaylistPage from './components/PlaylistPage.vue';
 import type { PlaylistPageInfo } from './playlist-page.js';
@@ -154,6 +155,8 @@ const playbackActive = shallowRef(false);
 const queueWords = shallowRef(false);
 const fmTracks = shallowRef<readonly Song[]>();
 const localPlaylists = shallowRef(library.value.lists);
+const hiddenIds = shallowRef(library.value.hiddenRecommendations);
+const hiddenRecommendations = computed(() => new Set(hiddenIds.value));
 const pinnedPlaylists = shallowRef(library.value.pinned);
 const activeLocalPlaylist = shallowRef<string>();
 const activePinnedPlaylist = shallowRef<string>();
@@ -169,7 +172,7 @@ const player = new Player(api, notify, () => {
 }, trackChanged, publishTimeline, library.value.playbackMode, mode => {
   library.rememberMode(mode);
   preparePalette();
-});
+}, song => !hiddenRecommendations.value.has(song.id));
 
 function savePlayback(): void {
   playbackChanged = true;
@@ -274,8 +277,75 @@ const catalogControls: CatalogControls = {
 const mountTrackList = trackLists(catalogControls);
 const searchRows = mountTrackList('search-results');
 const homeRecentRows = mountTrackList('home-recent-results');
+function addToLocalList(list: LocalPlaylist, songs: Song[]) {
+  const added = library.addMany(list.id, songs);
+  if (added === undefined) return;
+  if (!added) notify(t('app.playlistAlreadyContains'));
+  else if (songs.length === 1) notify(t('app.addedToPlaylist', { name: list.name }));
+  else notify(t('list.copied', { count: added, name: list.name }));
+}
+const savingCloud = shallowRef(false);
+async function addToCloudList(owner: string, list: Playlist, song: Song) {
+  if (savingCloud.value || !api.addPlaylistSong || song.source !== 'netease' || login.current?.id !== owner) return;
+  const session = homeSession.value;
+  savingCloud.value = true;
+  try {
+    const result = await api.addPlaylistSong(owner, list.id, song.id);
+    if (session !== homeSession.value || owner !== login.current?.id) return;
+    if (openingPlaylist.value === list.id) cancelPlaylistRequest();
+    trackCache.invalidate('netease:' + list.id);
+    dismissPlaylistPreview();
+    if (result.status !== 'unconfirmed') {
+      playlistList.value = playlistList.value.map(row => row.source === 'netease' && row.id === list.id
+        ? { ...row, trackCount: result.count } : row);
+    }
+    if (route.view === 'remote' && route.playlist.source === 'netease' && route.playlist.id === list.id) {
+      void showRemote(route.playlist, ++elapsedRoute);
+    }
+    notify(t(result.status === 'added' ? 'track.cloudSaved' : result.status === 'exists' ? 'app.playlistAlreadyContains'
+      : 'track.cloudUncertain', { name: list.name }));
+  } catch {
+    if (session === homeSession.value) notify(t('track.cloudFailed'));
+  } finally {
+    savingCloud.value = false;
+  }
+}
+const trackMenu: TrackMenuControls = {
+  favorites: () => favoriteView.value,
+  local: song => localKeys.value.has(songKey(song)),
+  lists: () => localPlaylists.value,
+  disliked: song => hiddenRecommendations.value.has(song.id),
+  generating: () => !!jobs.view.value?.choosing || jobs.view.value?.state === 'running',
+  savingCloud: () => savingCloud.value,
+  run(action, { song, trigger }) {
+    if (typeof action !== 'string') {
+      if ('local' in action) addToLocalList(action.local, [song]);
+      else void addToCloudList(action.owner, action.cloud, song);
+      return;
+    }
+    switch (action) {
+      case 'create': return actions.value?.open({ kind: 'name', songs: [song] }, trigger);
+      case 'remove':
+        if (route.view === 'local') actions.value?.open({ kind: 'removeTrack', listId: route.id, song }, trigger);
+        return;
+      case 'next':
+        cancelPlaylistRequest();
+        return player.playNext(song, fromAccount(song));
+      case 'lyrics': return void jobs.save(song);
+      case 'generate': {
+        const session = homeSession.value;
+        return void jobs.generate(song, () => session === homeSession.value);
+      }
+      case 'dislike': {
+        const hidden = library.toggleDislike(song);
+        if (hidden !== undefined) notify(t(hidden ? 'track.hidden' : 'track.unhidden'));
+      }
+    }
+  },
+};
 const pageActions = {
   controls: catalogControls,
+  trackMenu,
   onPlay: (songs: Song[], shuffle: boolean) => {
     if (shuffle) player.shuffleFrom(songs, fromAccount);
     else player.playFrom(songs, 0, fromAccount);
@@ -291,12 +361,14 @@ const pageActions = {
 };
 mountView('playlist-detail', () => h(PlaylistPage, {
   ...pageActions, page: detail.value, language: language.value,
+  active: discoveryView.value === 'local' || discoveryView.value === 'remote',
   onBack: backFromList, onPin: changePin, onRetry: renderRoute,
 }));
 mountView('collection-view', () => {
   const view = favoriteView.value;
   return h(PlaylistPage, {
     ...pageActions, page: collection.value, language: language.value, favorites: view,
+    active: discoveryView.value === 'collection',
     cloudPage: favorites.more && view.page !== 'loading' ? t(view.page === 'failed' ? 'app.retry' : 'fav.more') : undefined,
     onMore: () => { void favorites.loadPage(); },
     onResetFilter: () => favorites.setFilter('all'),
@@ -328,7 +400,7 @@ if (api.homeNewSongs) {
     key: homeSession.value,
     api, connected: login.connected, active: homeActive.value && homeSession.value > 0,
     samples: samples.value, language: language.value, currentKey: playhead.value.key,
-    fmTracks: fmTracks.value,
+    fmTracks: fmTracks.value, hiddenRecommendations: hiddenRecommendations.value,
     playing: playbackActive.value, hearts: hearts.value, opening: openingPlaylist.value,
     onLogin: () => login.open(),
     onOpen: playlist => navigate({ view: 'remote', playlist, origin: 'home' }),
@@ -998,6 +1070,7 @@ function updatePin(): void {
 }
 
 function libraryChanged(): void {
+  hiddenIds.value = library.value.hiddenRecommendations;
   if (likedEntries.value !== library.value.liked) {
     likedEntries.value = library.value.liked;
     hearts.value = favorites.hearts(localKeys.value);
@@ -1020,13 +1093,7 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   lists: localPlaylists.value,
   language: language.value,
   onEnqueue: song => player.enqueue(song, fromAccount(song) || song === homeActionSong),
-  onAdd: (list, songs) => {
-    const added = library.addMany(list.id, songs);
-    if (added === undefined) return;
-    if (!added) notify(t('app.playlistAlreadyContains'));
-    else if (songs.length === 1) notify(t('app.addedToPlaylist', { name: list.name }));
-    else notify(t('list.copied', { count: added, name: list.name }));
-  },
+  onAdd: addToLocalList,
   onCreate: (name, songs) => {
     const id = library.create(name, songs);
     if (!id) return;

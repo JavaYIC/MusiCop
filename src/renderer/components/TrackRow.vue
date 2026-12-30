@@ -20,14 +20,16 @@ const props = defineProps<{
   queueState?: { playing: boolean; words: boolean };
   dateFormat: Intl.DateTimeFormat;
 }>();
-const emit = defineEmits<{ select: []; check: []; artist: []; favorite: []; enqueue: []; options: [trigger: HTMLElement]; remove: [] }>();
+const emit = defineEmits<{ select: []; check: []; artist: []; favorite: []; enqueue: [];
+  options: [trigger: HTMLElement, point?: { x: number; y: number }]; remove: [] }>();
+const desktop = document.documentElement.dataset.platform !== 'ios';
 const artistLink = computed(() => props.playlist && !props.selecting && props.entry.song.artistId && props.entry.song.artist);
 function contextOptions(event: MouseEvent) {
   if (!props.playlist || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
   const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.row-options');
   if (!trigger) return;
   event.preventDefault();
-  emit('options', trigger);
+  emit('options', trigger, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
 }
 
 const labels = computed(() => {
@@ -118,7 +120,7 @@ const labels = computed(() => {
         class="icon-button row-options"
         :title="labels.options"
         :aria-label="labels.options"
-        aria-haspopup="dialog"
+        :aria-haspopup="playlist && desktop ? 'menu' : 'dialog'"
         @click="emit('options', $event.currentTarget as HTMLElement)"
       ></button>
     </template>

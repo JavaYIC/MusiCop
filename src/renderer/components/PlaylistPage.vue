@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { Song } from '../../shared/contracts.js';
 import { playlistArtwork, playlistLength, visibleEntries, type DateOrder } from '../../shared/playlist-detail.js';
 import { coverFor } from '../dom.js';
@@ -8,6 +8,8 @@ import { t, translateApiMessage, type Language } from '../i18n.js';
 import { songKey } from '../library.js';
 import { usePlaylistDownload, type PlaylistPageInfo } from '../playlist-page.js';
 import type { TrackControls } from '../track-list.js';
+import type { TrackAction, TrackAnchor, TrackMenuControls } from '../track-menu.js';
+import TrackMenu from './TrackMenu.vue';
 import PlaylistMenu from './PlaylistMenu.vue';
 import TrackList from './TrackList.vue';
 import './playlist-page.css';
@@ -16,6 +18,8 @@ const props = defineProps<{
   page: PlaylistPageInfo;
   language: Language;
   controls: TrackControls;
+  trackMenu: TrackMenuControls;
+  active: boolean;
   favorites?: FavoriteView;
   cloudPage?: string;
   complete?: (current: () => boolean) => Promise<boolean>;
@@ -64,6 +68,33 @@ const covers = computed(() => {
 });
 const batch = usePlaylistDownload(() => props.page.identity, () => filtered.value, value => emit('notice', value));
 const { selection, progress, chosen, all } = batch;
+const anchor = shallowRef<TrackAnchor>();
+let sequence = 0;
+function openTrackMenu(song: Song, trigger: HTMLElement, index: number, point?: TrackAnchor['point']) {
+  if (selection.value || !props.active) return;
+  if (document.documentElement.dataset.platform === 'ios') return props.controls.options(song, trigger);
+  sequence++;
+  anchor.value = { song, trigger, index, point };
+}
+function runTrackAction(action: TrackAction) {
+  const target = anchor.value;
+  anchor.value = undefined;
+  if (!target || !props.active || selection.value || filtered.value[target.index]?.song !== target.song) return;
+  const { song, index, trigger } = target;
+  trigger.focus({ preventScroll: true });
+  switch (action) {
+    case 'play': return props.controls.select(index, filtered.value, false);
+    case 'favorite': return props.controls.favorite(song);
+    case 'queue': return props.controls.enqueue(song);
+    case 'audio': return void batch.saveOne(song);
+    default: props.trackMenu.run(action, target);
+  }
+}
+watch([() => props.active, () => props.page.identity, query, order, selection, start], () => { anchor.value = undefined; });
+watch(filtered, rows => {
+  const target = anchor.value;
+  if (target && rows[target.index]?.song !== target.song) anchor.value = undefined;
+});
 const busy = computed(() => filling.value || props.favorites?.page === 'loading' || !!progress.value);
 const showHeader = computed(() => filtered.value.length > 0);
 const pinLabel = computed(() => {
@@ -259,8 +290,11 @@ function clearSearch() {
         :saving="!!progress" :current-key="controls.current().key" :current-index="-1" :queue-state="controls.queueState()"
         :hearts="controls.hearts()" :language="language" :cloud-page="cloudPage"
         @select="index => controls.select(index, filtered, false)" @check="batch.toggle" @artist="song => emit('artist', song)"
-        @favorite="controls.favorite" @enqueue="controls.enqueue" @options="controls.options"
+        @favorite="controls.favorite" @enqueue="controls.enqueue" @options="openTrackMenu"
         @earlier="start = Math.max(0, start - 100)" @more="more()" @cloud-more="more(true)" />
     </div>
   </div>
+  <TrackMenu v-if="anchor" :key="sequence" :anchor="anchor" :menu="trackMenu" :language="language"
+    :heart="controls.hearts()(anchor.song)" :removable="page.kind === 'local'" :downloadable="batch.available"
+    @close="anchor = undefined" @choose="runTrackAction" />
 </template>

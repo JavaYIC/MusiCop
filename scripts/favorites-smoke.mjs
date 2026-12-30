@@ -40,7 +40,7 @@ const press = async (box, choice) => {
 const state = async action => app.evaluate(({}, action) => {
   const data = globalThis.favoriteSmoke;
   if (action) Object.assign(data, action);
-  return { writes: data.writes, reads: data.reads, details: data.details, user: data.user };
+  return { writes: data.writes, reads: data.reads, details: data.details, user: data.user, files: data.files, visited: data.visited };
 }, action);
 
 async function launch(user = null) {
@@ -60,12 +60,24 @@ async function launch(user = null) {
     const planner = load('./dist/shared/playback-planner.js').PlaybackPlanner.prototype;
     const { demoAudioPath } = load('./dist/shared/demo.js');
     const data = globalThis.favoriteSmoke = {
-      user, next: '11', writes: [], reads: 0, details: [], reject: false, offline: false,
+      user, next: '11', writes: [], reads: 0, details: [], reject: false, offline: false, files: [], visited: 0,
       libs: { 11: new Set(['40', '41']), 22: new Set(['90']) },
     };
     const item = id => ({ source: 'netease', id: String(id), title: 'Test Song ' + id, artist: 'Tester', album: 'Test', durationMs: 24000 });
     const ok = body => ({ status: 200, body: { code: 200, ...body } });
+    const list = { id: 801, name: '自建甲', userId: '11', specialType: 0, subscribed: false };
     const client = {
+      async user_playlist() {
+        data.visited++;
+        return ok({ more: false, playlist: [
+          { ...list, id: 800, name: '喜欢的音乐', specialType: 5 },
+          { ...list, id: 802, userId: '22', name: '订阅' }, { ...list, trackCount: data.files.length },
+        ] });
+      },
+      async playlist_detail() {
+        return ok({ playlist: { ...list, trackCount: data.files.length, trackIds: data.files.map(([, id]) => ({ id })) } });
+      },
+      async playlist_track_add({ pid, ids }) { data.files.push([pid, ids]); return ok({}); },
       async likelist({ uid }) {
         data.reads++;
         if (data.offline || uid !== data.user) throw new Error('offline');
@@ -143,6 +155,15 @@ async function search() {
 const filter = value => '#favorite-filters [data-filter="' + value + '"]';
 const origin = (id, name) => row(id) + ' [data-origin="' + name + '"]';
 const idsIn = selector => page.locator(selector + ' .track-row').evaluateAll(rows => rows.map(node => node.dataset.songId));
+const menuFavorite = '#track-menu [data-command="favorite"]';
+async function context(id, heart, hint) {
+  if (await page.locator('#collection-options').isVisible()) await page.keyboard.press('Escape');
+  await page.locator(row(id) + ' .track-title').click({ button: 'right' });
+  await wait(menuFavorite);
+  assert.equal(await page.locator(menuFavorite).getAttribute('data-heart'), heart);
+  assert.equal(await page.locator(menuFavorite + ' small').textContent(), hint);
+  assert.equal(await page.locator('#track-menu strong').textContent(), await page.locator(row(id) + ' .track-title').innerText());
+}
 const counts = async expected => {
   await page.waitForFunction(values => {
     const labels = [...document.querySelectorAll('#favorite-filters .fav-count')].map(node => node.textContent);
@@ -292,6 +313,66 @@ async function checkSyncUi() {
   console.log('PASS persisted conflict guard, rejected writes, offline stop, 203-song preview, paged search and filtered selection');
 }
 
+async function checkPlaylistHearts() {
+  const entries = [song(42), song(55), { ...song(55), source: 'demo', id: 'morning' }]
+    .map(song => ({ song, addedAt: 2000 }));
+  await writeFile(file, JSON.stringify({
+    appearance: { language: 'zh-CN' }, favoriteModes: { 11: 'both' },
+    library: { lists: [{ id: 'menu', name: 'Right-click', entries }] },
+  }));
+  await launch('11');
+  await click('#sidebar-local-playlists button');
+  const target = '#playlist-tracks [data-song-id="42"]';
+  const open = async (selector = target) => {
+    await page.locator(selector + ' .track-title').click({ button: 'right' });
+    await wait(menuFavorite);
+  };
+  await wait(target + ' .row-favorite[data-heart="empty"]');
+  await open();
+  assert.equal(await page.locator(menuFavorite + ' small').textContent(), '本机和网易云');
+  await click(menuFavorite);
+  await wait(target + ' .row-favorite[data-heart="saved"]');
+  assert.deepEqual((await state()).writes, [['11','42','true']]);
+  await open();
+  await click(menuFavorite);
+  await click(manage + ' [data-action="removeLocal"]');
+  await wait(target + ' .row-favorite[data-heart="partial"]');
+  await open();
+  assert.equal(await page.locator(menuFavorite + ' small').textContent(), '仅网易云已收藏');
+  await click(menuFavorite);
+  await click(manage + ' [data-action="addLocal"]');
+  await wait(target + ' .row-favorite[data-heart="saved"]');
+  await open('#playlist-tracks [data-song-id="morning"]');
+  assert.ok(await page.locator('#track-menu [data-command="cloud"]').isDisabled());
+  await click(menuFavorite);
+  await wait(manage + ' [data-action="addLocal"]');
+  assert.equal(await page.locator(manage + ' [data-action]').count(), 1);
+  await page.keyboard.press('Escape');
+  await hidden(manage);
+  await open('#playlist-tracks [data-song-id="55"]');
+  await click('#track-menu [data-command="dislike"]');
+  assert.deepEqual((await state()).files, []);
+  assert.deepEqual((await state()).writes, [['11','42','true']]);
+  await exit();
+  const result = await read();
+  assert.deepEqual(result.library.hiddenRecommendations, ['55']);
+  assert.deepEqual(result.library.liked.map(item => item.song.id), ['42']);
+  assert.deepEqual(result.library.lists[0].entries.map(item => item.song.id), ['42', '55', 'morning']);
+  await launch('11');
+  await click('#coast-list');
+  await wait('#coast-track-rows [data-song-id="56"]');
+  assert.equal(await page.locator('#coast-track-rows [data-song-id="55"]').count(), 0);
+  await click('#sidebar-local-playlists button');
+  await open('#playlist-tracks [data-song-id="55"]');
+  await click('#track-menu [data-command="dislike"]');
+  await click('#nav-search');
+  if (!await page.locator('#coast-track-rows').isVisible()) await click('#coast-list');
+  await wait('#coast-track-rows [data-song-id="55"]');
+  assert.deepEqual((await state()).writes, []);
+  await exit();
+  console.log('PASS explicit dual save from a playlist, repair one side, local-only demo, local recommendation exclusion and undo across restart');
+}
+
 async function checkMergeUi(previous) {
   // Exactly one overlap, one same-named edition and one demo. No user profile
   // or network service is involved.
@@ -323,6 +404,30 @@ async function checkMergeUi(previous) {
     try { await window.music.setFavorite('11', '40', false); return false; }
     catch { return true; }
   }), true, 'local + merge may not mutate NetEase, even directly through IPC');
+  await context(41, 'empty', '本机');
+  assert.equal((await state()).visited, 0);
+  const target = '#track-destinations [data-command="list"]';
+  const cloudBranch = '#track-menu [data-branch="cloud"]';
+  await page.locator(cloudBranch).hover();
+  await wait(target);
+  assert.deepEqual(await page.locator(target + ' span').allTextContents(), ['自建甲']);
+  assert.deepEqual((await state()).files, []);
+  await page.keyboard.press('Escape');
+  await hidden('#track-destinations');
+  assert.deepEqual((await state()).files, []);
+  await click(cloudBranch);
+  await click(target);
+  await hidden('#track-menu');
+  await page.waitForFunction(() => document.body.innerText.includes('已添加到网易云歌单「自建甲」'));
+  assert.deepEqual((await state()).files, [['801', '41']]);
+  await context(41, 'empty', '本机');
+  await click(cloudBranch);
+  await click(target);
+  await page.waitForFunction(() => document.body.innerText.includes('歌单里已有这首歌'));
+  assert.deepEqual((await state()).files, [['801', '41']]);
+  assert.deepEqual((await state()).writes, []);
+  assert.deepEqual(await idsIn('#collection-results'), [...local, '41']);
+  console.log('PASS cloud filing: hover and cancel never write, only owned lists, single explicit add, readback and dedup independent of likes');
   for (const [tab, expected] of [['local', local], ['cloud', ['40', '41']], ['common', ['40']], ['all', [...local, '41']]]) {
     await click(filter(tab));
     await wait(filter(tab) + '[aria-pressed="true"]');
@@ -347,7 +452,8 @@ async function checkMergeUi(previous) {
     assert.equal(bad, false, 'overlap or clipping at width ' + width);
   }
   await click(filter('common'));
-  await click(row(40) + ' .row-favorite');
+  await context(40, 'saved', '本机');
+  await click(menuFavorite);
   await counts([5, 3, 2, 0]);
   await wait('#collection-message');
   assert.equal(await page.locator('#collection-results .track-row').count(), 0);
@@ -367,6 +473,20 @@ async function checkMergeUi(previous) {
   await wait(filter('all') + '[aria-pressed="true"]');
   await counts([5, 4, 2, 1]);
   await wait(row(41) + ' .row-favorite[data-heart="partial"]');
+  for (const [id, heart, hint, actions] of [
+    [41, 'partial', '仅网易云已收藏', ['addLocal', 'removeCloud']],
+    [49, 'partial', '仅本机已收藏', ['addCloud', 'removeLocal']],
+    [40, 'saved', '本机和网易云', ['removeLocal', 'removeCloud', 'removeBoth']],
+  ]) {
+    await context(id, heart, hint);
+    await click(menuFavorite);
+    await wait(manage + '[open]');
+    assert.deepEqual(await page.locator(manage + ' [data-action]').evaluateAll(nodes => nodes.map(n => n.dataset.action)), actions);
+    await page.keyboard.press('Escape');
+    await hidden(manage);
+    assert.deepEqual((await state()).writes, []);
+  }
+  console.log('PASS dual-mode context menu: correctly labelled local-only, cloud-only and shared tracks, cancellation causes no writes');
   await click('#favorite-configure');
   await click(mode(popup, 'local'));
   await click(popup + ' .fav-merge-choice input');
@@ -430,7 +550,8 @@ async function checkMergeUi(previous) {
   await click('#appearance-settings-dialog .appearance-close');
   await wait(origin(41, 'cloud'));
   await wait(row(41) + ' .row-favorite[data-heart="saved"]');
-  await click(row(40) + ' .row-favorite');
+  await context(40, 'saved', '网易云');
+  await click(menuFavorite);
   await counts([5, 4, 1, 0]);
   await wait(origin(40, 'local'));
   await click(row(40) + ' .row-favorite');
@@ -644,6 +765,7 @@ try {
   console.log('PASS existing profile preserved; no migration or cloud writes on upgrade');
   await checkMergeUi(upgrade);
   await checkSyncUi();
+  await checkPlaylistHearts();
   assert.deepEqual(errors, []);
 } finally {
   if (errors.length) console.error(errors.map(error => error.slice(0, 90)));

@@ -3,7 +3,7 @@ import { normalizeStage } from './refined.js';
 import { normalizeMaterial } from './material.js';
 import { barSnapshot, normalizeBar } from './lyric-bar.js';
 import { normalizeIsrc } from './recording.js';
-import { favoriteSyncHistory, normalizeFavoriteMerge, normalizeFavoriteModes } from './favorites.js';
+import { favoriteSyncHistory, isFavoriteId, normalizeFavoriteMerge, normalizeFavoriteModes } from './favorites.js';
 
 export const libraryLimits = { lists: 200, tracks: 12_000, recent: 100, history: 12 } as const;
 
@@ -211,6 +211,8 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
   }
   const queries = rows(data.searchHistory, libraryLimits.history, mode);
   const favoriteSync = favoriteSyncHistory(data.favoriteSync);
+  const hidden = Array.isArray(data.hiddenRecommendations)
+    ? [...new Set(data.hiddenRecommendations.filter(isFavoriteId))].slice(0, libraryLimits.tracks) : [];
   // An invalid optional selection must never make the rest of the library unreadable.
   const lastSelection = playbackSelection(data.lastSelection);
   return {
@@ -218,6 +220,7 @@ export function normalizeLibrary(value: unknown, mode: ReadMode = 'normalize'): 
     ...(lastSelection ? { lastSelection } : {}),
     liked: entries(data.liked, libraryLimits.tracks, mode),
     ...(favoriteSync && { favoriteSync }),
+    ...(hidden.length && { hiddenRecommendations: hidden }),
     recent: entries(data.recent, libraryLimits.recent, mode),
     lists: [...unique.values()],
     pinned: pinnedLists(data.pinned, mode),

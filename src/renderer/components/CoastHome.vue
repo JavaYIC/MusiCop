@@ -22,6 +22,7 @@ const props = defineProps<{
   language: Language;
   currentKey?: string;
   fmTracks?: readonly Song[];
+  hiddenRecommendations?: ReadonlySet<string>;
   playing: boolean;
   hearts: HeartLookup;
   opening?: string;

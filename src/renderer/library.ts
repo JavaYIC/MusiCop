@@ -18,6 +18,17 @@ export class Library {
     return this.value.liked.some(entry => songKey(entry.song) === songKey(song));
   }
 
+  toggleDislike(song: Song): boolean | undefined {
+    const id = cloudSongId(song);
+    if (!id) return;
+    const hidden = new Set(this.value.hiddenRecommendations);
+    const hide = !hidden.delete(id);
+    if (hide && hidden.size >= libraryLimits.tracks) { this.atLimit(); return; }
+    if (hide) hidden.add(id);
+    this.save({ hiddenRecommendations: [...hidden] });
+    return hide;
+  }
+
   toggleLiked(song: Song, sharedOwner?: string): boolean {
     const key = songKey(song);
     const liked = !this.liked(song);

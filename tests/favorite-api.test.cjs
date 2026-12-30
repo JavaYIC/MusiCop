@@ -88,10 +88,10 @@ test('manual cloud filing lists just owned normal playlists and never changes th
   assert.deepEqual(written, []);
   const add = provider.addPlaylistSong(owner, '234', '45');
   await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
-  assert.equal(await add, 'added');
+  assert.deepEqual(await add, { status: 'added', count: 2 });
   await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
   await provider.ownedPlaylists(owner, '45');
-  assert.equal(await provider.addPlaylistSong(owner, '234', '45'), 'exists');
+  assert.deepEqual(await provider.addPlaylistSong(owner, '234', '45'), { status: 'exists', count: 2 });
   assert.deepEqual(written, [{ pid: '234', song: '45' }]);
 });
 
@@ -131,7 +131,7 @@ test('never retry a cloud mutation or report success without readback', async t 
   const { provider } = await desktop(t, client);
   for (const id of ['45', '46']) {
     await provider.ownedPlaylists(owner, id);
-    assert.equal(await provider.addPlaylistSong(owner, '234', id), 'unconfirmed');
+    assert.equal((await provider.addPlaylistSong(owner, '234', id)).status, 'unconfirmed');
     await assert.rejects(provider.addPlaylistSong(owner, '234', id));
   }
   assert.equal(sent, 2);

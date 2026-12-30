@@ -816,21 +816,24 @@ export class NeteaseProvider {
         throw new NeteaseError('无法确认目标歌单，请刷新重试。');
       }
       const ids = row.trackIds.map(item => requireId(record(item).id));
-      return ids.includes(songId);
+      return { present: ids.includes(songId), count: ids.length };
     };
     try {
-      const present = await contains();
+      const { present, count } = await contains();
       if (!valid()) throw new NeteaseError('请重新选择网易云歌单。');
       // Consume this choice once. A timeout must never replay a mutation.
       this.destinations = undefined;
-      if (present) return 'exists';
+      if (present) return { status: 'exists', count };
       try {
         await this.favoriteRequest(owner, cookie => this.client().playlist_track_add({
           ...requestOptions, pid: listId, ids: songId, cookie,
         }));
-        if (target.metadata === this.metadata && await contains()) return 'added';
+        if (target.metadata === this.metadata) {
+          const current = await contains();
+          if (current.present) return { status: 'added', count: current.count };
+        }
       } catch { /* A transport failure after sending has an unknown outcome. */ }
-      return 'unconfirmed';
+      return { status: 'unconfirmed' };
     } finally {
       this.addingTrack = false;
     }

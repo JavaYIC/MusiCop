@@ -1,5 +1,7 @@
 import { shallowRef } from 'vue';
-import type { LyricPreferences, RendererMusicApi } from '../shared/contracts.js';
+import type { LyricPreferences, RendererMusicApi, Song } from '../shared/contracts.js';
+import { readLrc } from '../shared/lyrics.js';
+import { attachTiming, readYrc } from '../shared/timed-lyrics.js';
 import type { GenerationAction, GenerationInput, GenerationStatus } from '../shared/lyric-generation.js';
 import type { LyricsPanel } from './lyrics.js';
 import { get } from './dom.js';
@@ -30,6 +32,7 @@ export function lyricJobs(
   let current: GenerationInput | undefined;
   let status: GenerationStatus = { configured: false, libraryConfigured: false, state: 'idle' };
   let choosing = false;
+  let preparing = false;
   let timer = 0;
   const sameTrack = (a: GenerationInput, b: Pick<GenerationStatus, 'id' | 'source'>) =>
     a.id === b.id && a.source === b.source;
@@ -38,12 +41,12 @@ export function lyricJobs(
 
   function render() {
     if (!invoke) return;
-    view.value = { ...status, queued: queue.length, choosing, canGenerate: !!current };
+    view.value = { ...status, queued: queue.length, choosing: choosing || preparing, canGenerate: !!current };
   }
 
   function advance() {
     window.clearTimeout(timer);
-    if (choosing) return;
+    if (choosing || preparing) return;
     if (status.state === 'running') {
       timer = window.setTimeout(() => void run({ type: 'status' }), 1100);
     } else if (automatic() && queue.length) {
@@ -94,6 +97,45 @@ export function lyricJobs(
     if (status.configured && current === input) await run({ type, input });
   }
 
+  async function save(song: Song) {
+    if (!api.saveLyrics) return;
+    try {
+      const result = await api.saveLyrics(song.source, song.id, [song.title, song.artist].filter(Boolean).join(' - '));
+      if (result !== 'cancelled') notify(t(result === 'empty' ? 'track.noLrc' : 'track.savedLrc'));
+    } catch { notify(t('track.lrcFailure')); }
+  }
+
+  // The context menu can target a different song from the one currently
+  // playing. Leave the player's input, automatic queue and playback alone.
+  async function generate(song: Song, valid: () => boolean) {
+    if (!invoke || preparing || choosing || engineRunning() ||
+        (song.source !== 'netease' && song.source !== 'plugin') || !song.durationMs) return;
+    preparing = true;
+    render();
+    try {
+      const { primary, yrc, generatedYrc } = await api.lyrics(song.source, song.id);
+      if (!valid()) return;
+      const { timed } = readLrc(primary);
+      if (!timed.some(line => line.text)) return notify(t('track.noTiming'));
+      if ([yrc, generatedYrc].some(words => words && attachTiming(timed, readYrc(words)).some(line => line.words.length))) {
+        return notify(t('track.hasWords'));
+      }
+      const { source, id, title, artist, durationMs } = song;
+      if (engineRunning() || choosing) return;
+      if (!status.configured) await run({ type: 'engine' });
+      if (valid() && status.configured && !choosing && !engineRunning()) {
+        await run({ type: 'manual', input: { source, id, title, artist, durationMs, primary } });
+      }
+    } catch {
+      if (valid()) notify(t('lyrics.generationError'));
+    } finally {
+      preparing = false;
+      render();
+      advance();
+    }
+  }
+  function engineRunning() { return status.state === 'running'; }
+
   if (invoke) {
     let lastLookup: GenerationInput | undefined;
     panel.onGenerationInput = input => {
@@ -130,5 +172,5 @@ export function lyricJobs(
     }, true);
     void run({ type: 'status' });
   }
-  return { view, command };
+  return { view, command, save, generate };
 }

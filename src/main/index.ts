@@ -3,6 +3,7 @@ import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron';
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import type { ApiReply, DesktopCommand, DesktopLyricsState, DesktopApi as MusicApi, Lyrics, PluginInfo, Song } from '../shared/contracts.js';
 import { favoriteApi } from '../shared/favorites.js';
 import { playlistPreviewSize } from '../shared/contracts.js';
@@ -347,7 +348,7 @@ function connectWindow(
     if (!link) throw new UserError('不支持该链接。');
     await shell.openExternal(link);
   });
-  handle('lyrics', async (source, id) => {
+  const readLyrics: MusicApi['lyrics'] = async (source, id) => {
     const key = validateId(id);
     let lyrics: Lyrics;
     switch (source) {
@@ -365,6 +366,32 @@ function connectWindow(
     }
     const generatedYrc = await generation.lookup(source, key, lyrics.primary);
     return generatedYrc ? { ...lyrics, generatedYrc } : lyrics;
+  };
+  handle('lyrics', readLyrics);
+  let savingLyrics = false;
+  handle('saveLyrics', async (source, id, title) => {
+    if (!window || savingLyrics) return 'cancelled';
+    const parent = window;
+    savingLyrics = true;
+    try {
+      const { primary } = await readLyrics(source, id);
+      if (!primary.trim()) return 'empty';
+      if (parent.isDestroyed()) return 'cancelled';
+      const name = typeof title === 'string'
+        ? title.slice(0, 142).replace(/[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '_').trim().replace(/[ .]+$/, '') : '';
+      const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+      const result = await dialog.showSaveDialog(parent, {
+        title: language() === 'zh-CN' ? '保存歌词' : 'Save lyrics',
+        defaultPath: (name && !reserved.test(name) ? name : 'MusiCop') + '.lrc',
+        filters: [{ name: 'LRC', extensions: ['lrc'] }],
+      });
+      if (result.canceled || !result.filePath || parent.isDestroyed()) return 'cancelled';
+      if (path.extname(result.filePath).toLowerCase() !== '.lrc') throw new UserError('请选择 LRC 文件。');
+      await writeFile(result.filePath, primary, { encoding: 'utf8', flag: 'wx' });
+      return 'saved';
+    } finally {
+      savingLyrics = false;
+    }
   });
 
   handle('prepareNext', async id => {

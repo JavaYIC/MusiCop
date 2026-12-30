@@ -60,11 +60,12 @@ export function usePlaylistDownload(
     stop();
     progress.value = selection.value = undefined;
   }
-  async function save() {
-    if (!chosen.value.length || progress.value || !api.downloadPlaylist) return;
-    const total = chosen.value.length;
-    const ids = chosen.value.flatMap(({ song }) => song.source === 'netease' ? [song.id] : []);
+  async function download(songs: Song[], single = false) {
+    if (!songs.length || progress.value || !api.downloadPlaylist) return;
+    const total = songs.length;
+    const ids = songs.flatMap(song => song.source === 'netease' ? [song.id] : []);
     if (!ids.length) { notify(t('list.denied')); return; }
+    if (single) selection.value = new Set([songKey(songs[0])]);
     const ticket = ++revision;
     progress.value = { saved: 0, skipped: 0, failed: 0, stopped: false, total: ids.length };
     unsubscribe = api.onPlaylistDownload?.(value => { if (ticket === revision) progress.value = value; });
@@ -75,7 +76,7 @@ export function usePlaylistDownload(
       const skipped = result.skipped + total - ids.length;
       const message = t('list.results', { saved, failed, skipped });
       notify(stopped ? t('list.stopped') + ' ' + message : message);
-      if (!stopped) selection.value = undefined;
+      if (!stopped && !single) selection.value = undefined;
     } catch {
       if (ticket === revision) notify(t('list.error'));
     } finally {
@@ -83,10 +84,15 @@ export function usePlaylistDownload(
         unsubscribe?.();
         unsubscribe = undefined;
         progress.value = undefined;
+        if (single) selection.value = undefined;
       }
     }
   }
+  function save() { return download(chosen.value.map(row => row.song)); }
+  function saveOne(song: Song) {
+    if (!selection.value) return download([song], true);
+  }
   watch(identity, reset);
   onBeforeUnmount(reset);
-  return { available, selection, progress, chosen, all, toggleAll, toggle, stop, save };
+  return { available, selection, progress, chosen, all, toggleAll, toggle, stop, save, saveOne };
 }

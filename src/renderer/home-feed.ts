@@ -25,6 +25,7 @@ interface HomeSession {
   connected: boolean;
   samples: readonly Song[];
   fmTracks?: readonly Song[];
+  hiddenRecommendations?: ReadonlySet<string>;
 }
 
 // The parent keys the component by session. Old requests can only write to
@@ -68,11 +69,14 @@ export function useHomeFeed(session: HomeSession) {
     window.removeEventListener('online', refresh);
   });
 
-  const hasDaily = computed(() => daily.items.value.length > 0);
-  const personal = computed(() => stations.items.value.length > 0);
-  const songs = computed(() => hasDaily.value ? daily.items.value :
-    releases.items.value.length ? releases.items.value : session.samples);
-  const radio = computed(() => personal.value ? stations.items.value : songs.value);
+  const recommended = (song: Song) => song.source !== 'netease' || !session.hiddenRecommendations?.has(song.id);
+  const dailySongs = computed(() => daily.items.value.filter(recommended));
+  const newSongs = computed(() => releases.items.value.filter(recommended));
+  const fm = computed(() => stations.items.value.filter(recommended));
+  const hasDaily = computed(() => dailySongs.value.length > 0);
+  const personal = computed(() => fm.value.length > 0);
+  const songs = computed(() => hasDaily.value ? dailySongs.value : newSongs.value.length ? newSongs.value : session.samples);
+  const radio = computed(() => personal.value ? fm.value : songs.value);
   const busy = computed(() => daily.busy.value || releases.busy.value || playlists.busy.value || stations.busy.value);
   const loading = computed(() => !session.active || !hasDaily.value && (daily.busy.value ||
     (!releases.items.value.length && releases.busy.value)));
@@ -89,6 +93,6 @@ export function useHomeFeed(session: HomeSession) {
     else if (count > 1) page.value = (page.value + 1) % count;
     else void playlists.load();
   }
-  return { date, songs, hasDaily, radio, personal, cards, releases: releases.items,
+  return { date, songs, hasDaily, radio, personal, cards, releases: newSongs,
     loading, unavailable, refresh, rotate, stations, playlists };
 }

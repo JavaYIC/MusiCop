@@ -139,6 +139,8 @@ export interface UserLibrary {
   liked: LibraryEntry[];
   /** Previously shared track IDs, scoped to each account. Never a list of pending writes. */
   favoriteSync?: Record<string, string[]>;
+  /** Explicit local recommendation exclusions. Never sent to the provider. */
+  hiddenRecommendations?: string[];
   recent: LibraryEntry[];
   lists: LocalPlaylist[];
   pinned: Playlist[];
@@ -304,11 +306,12 @@ export interface PlaylistDownloadProgress {
 }
 
 interface PlaylistDownloads {
+  saveLyrics(source: SongSource, id: string, title: string): Promise<'saved' | 'empty' | 'cancelled'>;
   downloadPlaylist(ids: string[]): Promise<PlaylistDownloadProgress>;
   cancelPlaylistDownload(): Promise<void>;
 }
 
-export type CloudPlaylistResult = 'added' | 'exists' | 'unconfirmed';
+export type CloudPlaylistResult = { status: 'added' | 'exists'; count: number } | { status: 'unconfirmed' };
 interface PlaylistTargets {
   ownedPlaylists(owner: string, songId: string): Promise<Playlist[]>;
   addPlaylistSong(owner: string, listId: string, songId: string): Promise<CloudPlaylistResult>;

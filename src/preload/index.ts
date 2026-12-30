@@ -43,6 +43,7 @@ const music: RendererMusicApi = {
   stream: (source, id, failedSources, needDuration) => call('stream', source, id, failedSources, needDuration),
   prepareNext: (id) => call('prepareNext', id),
   downloadPlaylist: ids => call('downloadPlaylist', ids),
+  saveLyrics: (source, id, title) => call('saveLyrics', source, id, title),
   cancelPlaylistDownload: () => call('cancelPlaylistDownload'),
   onPlaylistDownload: listener => {
     const receive = (_event: Electron.IpcRendererEvent, progress: import('../shared/contracts.js').PlaylistDownloadProgress) => listener(progress);

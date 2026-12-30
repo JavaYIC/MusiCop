@@ -198,10 +198,31 @@ try {
   console.log('In-list filtering, batch selection without playback, filtered play, locating, shuffle and six-song queue passed.');
 
   await songRows.nth(2).locator('.track-title').click({ button: 'right' });
-  await page.locator('#action-dialog[open] .song-queue').waitFor();
-  assert.ok(await page.locator('#action-dialog .song-action').evaluateAll(items =>
-    items.every(el => getComputedStyle(el, '::before').maskImage !== 'none')));
+  const menu = page.locator('#track-menu');
+  const item = command => menu.locator('[data-command="' + command + '"]');
+  const sub = page.locator('#track-destinations');
+  await item('queue').waitFor();
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')));
+  await frame();
+  assert.ok(await menu.isVisible(), 'A deferred scroll notification must not dismiss a stationary menu');
+  assert.equal(await menu.locator('strong').textContent(), '单曲 2');
+  assert.equal(await menu.locator('.track-popover-head small').textContent(), '歌手 2');
+  assert.equal(await item('favorite').getAttribute('data-heart'), 'saved');
+  assert.equal(await item('favorite').locator('small').textContent(), '本机');
+  assert.ok(await item('cloud').isDisabled());
+  assert.equal(await item('remove').count(), 0);
+  assert.ok(await menu.locator('button').evaluateAll(items =>
+    items.length === 10 && items.every(el => el.offsetHeight === 36 && getComputedStyle(el, '::before').maskImage !== 'none')));
+  await item('local').focus();
+  await page.keyboard.press('ArrowRight');
+  await sub.locator('[data-command="create"]:focus').waitFor();
+  assert.ok(await sub.locator('[data-command="added"]').isDisabled());
+  await audit.run(page, 'song-menu-and-submenu', errors);
+  await page.keyboard.press('ArrowLeft');
+  assert.ok(await item('local').evaluate(el => el === document.activeElement));
   await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  assert.ok(await songRows.nth(2).locator('.row-options').evaluate(el => el === document.activeElement));
   await click('#collection-download');
   await songRows.nth(3).locator('.track-select').click();
   await songRows.nth(1).locator('.track-select').click();
@@ -247,6 +268,20 @@ try {
     assert.ok(measurements.overflow < 2 && measurements.controls && measurements.title > 0);
     assert.ok(measurements.heart <= measurements.time && measurements.row === 56);
     assert.equal(measurements.date > 0, w > 820);
+    const row = page.locator('#playlist-tracks .track-row').last();
+    await row.scrollIntoViewIfNeeded();
+    await row.click({ button: 'right', position: { x: (await row.boundingBox()).width - 9, y: 24 } });
+    await item('remove').waitFor();
+    await item('local').hover();
+    await sub.waitFor();
+    const sizes = await page.evaluate(() => [...document.querySelectorAll('.track-popover')].map(el => {
+      const box = el.getBoundingClientRect();
+      return [box.x, box.y, innerWidth - box.right, innerHeight - box.bottom, el.scrollWidth - el.clientWidth];
+    }));
+    assert.ok(sizes.length === 2 && sizes.every(rect => rect.slice(0, 4).every(side => side >= 5) && rect[4] < 2));
+    assert.ok(sizes[1][0] < sizes[0][0], 'The flyout near the right edge must open left');
+    await page.mouse.click(4, 4);
+    await menu.waitFor({ state: 'detached' });
   }
   await page.locator('#sidebar-local-playlists button').nth(1).click();
   await page.locator('#playlist-detail-message:visible').waitFor();
@@ -263,6 +298,87 @@ try {
   assert.deepEqual(saved.library.liked.map(entry => entry.song.id), liked.map(entry => entry.song.id));
   assert.equal(saved.library.lists.length, 3);
   console.log('Long titles, empty local playlists, unchanged favorites and responsive layouts passed.');
+
+  const action = async (id, name) => {
+    await page.locator('#playlist-tracks .track-row[data-song-id="' + id + '"] .track-title').click({ button: 'right' });
+    await item(name).click();
+    if (name !== 'local') await menu.waitFor({ state: 'detached' });
+  };
+  await action(51, 'play');
+  await page.waitForFunction(() => document.querySelector('#now-title').textContent === '单曲 1' && !document.querySelector('#audio').paused);
+  await click('#play-toggle');
+  await click('#play-mode');
+  assert.equal(await page.locator('#play-mode').getAttribute('data-mode'), 'repeat');
+  const held = await position();
+  await action(52, 'next');
+  await action(52, 'next');
+  assert.deepEqual(await position(), held);
+  await click('#show-queue');
+  await page.locator('#queue-results .track-row').nth(2).waitFor();
+  assert.deepEqual(await page.locator('#queue-results .track-row').evaluateAll(rows => rows.map(el => el.dataset.songId)), ['51','52','53']);
+  await page.keyboard.press('Escape');
+  await click('#next-track');
+  await page.waitForFunction(() => document.querySelector('#now-title').textContent === '单曲 2' && !document.querySelector('#audio').paused);
+  await click('#play-toggle');
+  assert.equal(await page.locator('#play-mode').getAttribute('data-mode'), 'repeat');
+  const paused = await position();
+  await action(53, 'local');
+  await sub.locator('[data-command="list"][title="空歌单"]').click();
+  await page.locator('#sidebar-local-playlists [data-count="1"]').waitFor();
+  await action(53, 'local');
+  assert.ok(await sub.locator('[title="空歌单"]').isDisabled());
+  await sub.locator('[data-command="create"]').click();
+  await page.locator('#new-list-name').fill('从右键菜单创建');
+  await page.locator('#new-list-name').press('Enter');
+  await page.locator('#sidebar-local-playlists button').nth(3).waitFor();
+  await action(51, 'dislike');
+  await page.locator('#playlist-tracks [data-song-id="51"] .track-title').click({ button: 'right' });
+  assert.equal(await item('dislike').getAttribute('aria-checked'), 'true');
+  await item('dislike').click();
+  assert.deepEqual(await position(), paused);
+  console.log('PASS play next under repeat, no duplicates or interruption, direct local add, dedup, create-with-song and undo dislike.');
+
+  // Keep all filesystem writes inside this test profile and stub the external
+  // audio provider and local alignment engine. Check the real menu and IPC.
+  const lrc = path.join(profile, 'test.lrc');
+  await app.evaluate(({ app, dialog }, lrc) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const provider = load('./dist/main/netease.js').NeteaseProvider.prototype;
+    const remote = load('./dist/main/remote-audio.js').RemoteAudio.prototype;
+    const engine = load('./dist/main/lyric-generation.js').LyricGeneration.prototype;
+    const events = globalThis.sheetEvents = [];
+    remote.downloadPlaylist = async (_win, ids) => {
+      events.push(['download', ...ids]);
+      return { total: 1, saved: 0, skipped: 1, failed: 0, stopped: false };
+    };
+    provider.lyrics = async id => ({ primary: '[00:00.00]Fixture ' + id, translated: '' });
+    dialog.showSaveDialog = async (_win, options) => {
+      events.push(['save', options.defaultPath]);
+      return { filePath: lrc, canceled: false };
+    };
+    dialog.showOpenDialog = async () => ({ filePaths: [app.getPath('userData')], canceled: false });
+    engine.status = () => ({ configured: true, libraryConfigured: false, state: 'idle' });
+    engine.configure = async () => engine.status();
+    engine.lookup = async () => undefined;
+    engine.start = async input => { events.push(['align', input.id, input.primary]); return engine.status(); };
+  }, lrc);
+  await action(51, 'audio');
+  await page.locator('.sheet-batch').waitFor({ state: 'detached' });
+  await action(53, 'lyrics');
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('已保存 LRC'));
+  assert.equal(await readFile(lrc, 'utf8'), '[00:00.00]Fixture 53');
+  await action(51, 'lyrics');
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('无法保存歌词'));
+  assert.equal(await readFile(lrc, 'utf8'), '[00:00.00]Fixture 53');
+  await action(53, 'generate');
+  const events = await app.evaluate(async () => {
+    for (let i = 0; i < 50 && globalThis.sheetEvents.length < 4; i++) await new Promise(done => setTimeout(done, 40));
+    return globalThis.sheetEvents;
+  });
+  assert.deepEqual(events, [['download','51'], ['save','单曲 3 - 歌手 3.lrc'], ['save','单曲 1 - 歌手 1.lrc'],
+    ['align','53','[00:00.00]Fixture 53']]);
+  assert.deepEqual(await position(), paused);
+  console.log('PASS single track download permission route, LRC export without overwrite, alignment targeting another song, playback unchanged.');
   assert.deepEqual(errors, []);
 } finally {
   if (app) await app.close();

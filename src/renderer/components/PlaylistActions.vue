@@ -65,6 +65,7 @@ function advance(action: Action): void {
 function back(): void {
   const action = previous.pop();
   if (action) show(action);
+  else dialog.value?.close();
 }
 
 function reset(): void {

@@ -323,8 +323,11 @@ try {
       parseFloat(getComputedStyle(button).borderRadius) >= height / 2;
   };
   assert.ok(await selectedPlaylist.evaluate(isPill), 'Current local playlist has the selected pill shape');
-  const decide = async accept => {
-    await click('#action-body .action-danger');
+  const decide = async (accept, track = false) => {
+    if (track) {
+      await click('#playlist-tracks .row-options');
+      await click('#track-menu [data-command="remove"]');
+    } else await click('#action-body .action-danger');
     await page.locator('#action-confirmation').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement.id), 'action-cancel');
     if (accept) await click('#action-confirm');
@@ -332,12 +335,11 @@ try {
       await inspect('confirm-removal');
       await key('Enter');
       await page.locator('#action-cancel').waitFor({ state: 'detached' });
-      assert.equal(await attr('#action-dialog', 'open'), '');
+      assert.equal(await attr('#action-dialog', 'open'), track ? null : '');
     }
   };
-  await click('#playlist-tracks .row-options');
-  await decide(false);
-  await decide(true);
+  await decide(false, true);
+  await decide(true, true);
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 0);
   assert.deepEqual(await counts(), ['0', '0']);
   await click('#playlist-pin');

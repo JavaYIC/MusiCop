@@ -108,6 +108,7 @@ export class Player {
     private readonly timelineChanged: () => void,
     private mode: PlaybackMode,
     private readonly modeChanged: (mode: PlaybackMode) => void,
+    private readonly canRecommend: (song: Song) => boolean = () => true,
   ) {
     this.audio.volume = Number(this.volumeInput.value);
     this.playButton.addEventListener('click', () => this.toggle());
@@ -895,7 +896,7 @@ export class Player {
     try { batch = await this.api.homeFM(); }
     catch { session.exhausted = true; return; }
     if (this.fm !== session) return;
-    const fresh = fmSongs(batch, this.entries);
+    const fresh = fmSongs(batch, this.entries).filter(this.canRecommend);
     session.exhausted = !fresh.length;
     if (!fresh.length) return;
     const drop = Math.max(0, this.index - fmHistory);

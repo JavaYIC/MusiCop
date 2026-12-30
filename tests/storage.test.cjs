@@ -471,6 +471,41 @@ test('migration preserves existing settings and never restores a signed-out sess
   await assert.rejects(readFile(path.join(current, session)), { code: 'ENOENT' });
 });
 
+test('only the edited list drops its full, pending and preview data', async () => {
+  const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
+  const cache = new PlaylistCache();
+  cache.set('a', [demoSongs[0]]);
+  cache.set('b', [demoSongs[1]]);
+  cache.invalidate('a');
+  assert.equal(cache.get('a'), undefined);
+  assert.deepEqual(cache.get('b'), [demoSongs[1]]);
+  await cache.preview('a', async () => [demoSongs[2]]);
+  assert.deepEqual(cache.readyPreview('a'), [demoSongs[2]]);
+  const pending = Promise.withResolvers();
+  const before = cache.read('a', () => pending.promise);
+  cache.invalidate('a');
+  assert.equal(cache.readyPreview('a'), undefined);
+  assert.deepEqual(await cache.read('a', async () => [demoSongs[0]]), [demoSongs[0]]);
+  pending.resolve([]);
+  await before;
+});
+
+test('local recommendation preferences accept only exact NetEase IDs and never affect favorites', () => {
+  const writes = [];
+  const liked = [{ song: demoSongs[0], addedAt: 100 }];
+  const lib = new Library({ ...defaults.library, liked }, snapshot => writes.push(snapshot), () => {}, assert.fail);
+  const track = { ...demoSongs[0], source: 'netease', id: '345' };
+  for (const value of [demoSongs[0], { ...track, source: 'local' }, { ...track, id: '345,346' }]) {
+    assert.equal(lib.toggleDislike(value), undefined);
+  }
+  assert.equal(writes.length, 0);
+  assert.equal(lib.toggleDislike(track), true);
+  assert.deepEqual(normalizeUiState({ library: writes[0] }).library.hiddenRecommendations, ['345']);
+  assert.equal(lib.toggleDislike(track), false);
+  assert.equal(normalizeUiState({ library: writes[1] }).library.hiddenRecommendations, undefined);
+  assert.equal(lib.value.liked, liked);
+});
+
 test('playlist cache limits total tracks, shares requests and isolates sign-in changes', async () => {
   const { PlaylistCache } = require('../.test-build/renderer/playlist-cache.js');
   const cache = new PlaylistCache();

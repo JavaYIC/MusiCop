@@ -22,7 +22,8 @@ const props = defineProps<{
   language: string;
 }>();
 const emit = defineEmits<{ select: [index: number]; favorite: [song: Song]; enqueue: [song: Song];
-  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; cloudMore: [];
+  options: [song: Song, trigger: HTMLElement, index: number, point?: { x: number; y: number }];
+  remove: [index: number]; more: []; earlier: []; cloudMore: [];
   check: [song: Song]; artist: [song: Song]; }>();
 
 const dateFormat = computed(() => new Intl.DateTimeFormat(props.language, { dateStyle: props.playlist ? 'long' : 'short' }));
@@ -61,7 +62,7 @@ const visible = computed(() => {
     @artist="emit('artist', row.entry.song)"
     @favorite="emit('favorite', row.entry.song)"
     @enqueue="emit('enqueue', row.entry.song)"
-    @options="emit('options', row.entry.song, $event)"
+    @options="(button, point) => emit('options', row.entry.song, button, row.index, point)"
     @remove="emit('remove', row.index)"
   />
   <div v-if="entries.length > limit" role="listitem">

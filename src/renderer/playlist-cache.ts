@@ -111,6 +111,13 @@ export class PlaylistCache {
     this.entries.delete(key);
   }
 
+  invalidate(key: string): void {
+    this.queued.delete(key);
+    this.pending.delete(key);
+    this.previews.delete(key);
+    this.remove(key);
+  }
+
   clear(): void {
     this.stopWarming();
     this.warming.clear();
