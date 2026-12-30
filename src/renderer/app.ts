@@ -280,6 +280,8 @@ const pageActions = {
     if (shuffle) player.shuffleFrom(songs, fromAccount);
     else player.playFrom(songs, 0, fromAccount);
   },
+  onQueue: (songs: Song[]) => player.enqueueMany(songs, fromAccount),
+  onCopy: (songs: Song[], from: HTMLElement) => actions.value?.open({ kind: 'choose', songs }, from),
   onNotice: notify,
   onArtist(song: Song) {
     if (song.source !== 'netease' || !song.artistId) return;
@@ -1018,14 +1020,17 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   lists: localPlaylists.value,
   language: language.value,
   onEnqueue: song => player.enqueue(song, fromAccount(song) || song === homeActionSong),
-  onAdd: (list, song) => {
-    const added = library.add(list.id, song);
-    if (added !== undefined) notify(added ? t('app.addedToPlaylist', { name: list.name }) : t('app.playlistAlreadyContains'));
+  onAdd: (list, songs) => {
+    const added = library.addMany(list.id, songs);
+    if (added === undefined) return;
+    if (!added) notify(t('app.playlistAlreadyContains'));
+    else if (songs.length === 1) notify(t('app.addedToPlaylist', { name: list.name }));
+    else notify(t('list.copied', { count: added, name: list.name }));
   },
-  onCreate: (name, song) => {
-    const id = library.create(name, song);
+  onCreate: (name, songs) => {
+    const id = library.create(name, songs);
     if (!id) return;
-    if (song) notify(t('app.addedToPlaylist', { name }));
+    if (songs) notify(t('app.addedToPlaylist', { name }));
     else navigate({ view: 'local', id });
   },
   onRename: (id, name) => library.rename(id, name),
@@ -1120,7 +1125,7 @@ function changePin(trigger: HTMLElement): void {
 }
 get('main-favorite').addEventListener('click', () => { if (player.current) toggleFavorite(player.current); });
 get('main-add-playlist').addEventListener('click', () => {
-  if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
+  if (player.current) actions.value?.open({ kind: 'choose', songs: [player.current] }, get('main-add-playlist'));
 });
 get('show-now').addEventListener('click', () => {
   if (root.dataset.miniLayout) restoreMini();
@@ -1202,6 +1207,16 @@ bindQueuePanel(renderQueue, () => queueRows([]), () => player.clearQueue());
 document.addEventListener('keydown', event => {
   if (event.isComposing || event.defaultPrevented) return;
   const modal = document.querySelector('dialog[open]');
+  if (!modal && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' &&
+      root.dataset.presentation === 'library' && root.dataset.windowMode === 'normal') {
+    const filter = document.querySelector<HTMLInputElement>('.playlist-page input[type="search"]:not(:disabled)');
+    if (filter?.getClientRects().length) {
+      event.preventDefault();
+      filter.focus();
+      filter.select();
+      return;
+    }
+  }
   if (!modal && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     if (root.dataset.windowMode !== 'normal') fireWindow('normal');

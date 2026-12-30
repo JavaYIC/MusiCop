@@ -395,13 +395,19 @@ export class Player {
   }
 
   enqueue(song: Song, fromAccount = false): void {
-    if (this.entries.length >= libraryLimits.tracks) {
-      this.notify(t('player.queueFull', { limit: libraryLimits.tracks }));
+    this.enqueueMany([song], () => fromAccount);
+  }
+
+  enqueueMany(songs: readonly Song[], fromAccount: (song: Song) => boolean): void {
+    if (!songs.length) return;
+    if (this.entries.length + songs.length > libraryLimits.tracks) {
+      this.notify(t(this.entries.length === libraryLimits.tracks ? 'player.queueFull' : 'list.queueLimit',
+        { limit: libraryLimits.tracks }));
       return;
     }
     this.cancelPreparation();
     this.fm = undefined;
-    this.entries.push({ song, addedAt: 0, fromAccount });
+    for (const song of songs) this.entries.push({ song, addedAt: 0, fromAccount: fromAccount(song) });
     if (this.index < 0) {
       this.restoredAt = 0;
       this.index = 0;
@@ -409,7 +415,9 @@ export class Player {
     }
     this.queueChanged();
     this.syncControls();
-    this.notify(t('player.addedToQueue', { title: song.title }));
+    this.notify(songs.length === 1
+      ? t('player.addedToQueue', { title: songs[0].title })
+      : t('list.queued', { count: songs.length }));
   }
 
   signOut(): void {

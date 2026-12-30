@@ -281,6 +281,7 @@ try {
   assert.deepEqual((await fixture()).streams, ['10046']);
   await click('#play-toggle');
   await click(detail + '.row-favorite');
+  await page.locator(detail + '.row-favorite[data-heart="saved"]').waitFor();
   assert.equal(await page.getAttribute(detail + '.row-favorite', 'aria-pressed'), 'true');
   await click(detail + '.catalog-back');
   await page.locator('.podcast-card strong:text-is("Story")').waitFor();

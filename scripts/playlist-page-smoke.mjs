@@ -158,6 +158,8 @@ try {
   console.log('Desktop geometry, four-cover mosaic, dark palette, artist and quality labels, keyboard actions and date sorting passed.');
 
   const filter = page.locator('#collection-filter');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+  assert.equal(await filter.evaluate(el => document.activeElement === el), true);
   for (const [term, ids] of [['Alternate', [50]], ['歌手 3', [53]], ['唱片 4', [54]], ['不存在', []]]) {
     await filter.fill(term);
     assert.deepEqual(await order(), ids);
@@ -195,6 +197,41 @@ try {
   await page.keyboard.press('Escape');
   console.log('In-list filtering, batch selection without playback, filtered play, locating, shuffle and six-song queue passed.');
 
+  await songRows.nth(2).locator('.track-title').click({ button: 'right' });
+  await page.locator('#action-dialog[open] .song-queue').waitFor();
+  assert.ok(await page.locator('#action-dialog .song-action').evaluateAll(items =>
+    items.every(el => getComputedStyle(el, '::before').maskImage !== 'none')));
+  await page.keyboard.press('Escape');
+  await click('#collection-download');
+  await songRows.nth(3).locator('.track-select').click();
+  await songRows.nth(1).locator('.track-select').click();
+  const position = () => page.evaluate(() => {
+    const audio = document.querySelector('#audio');
+    return [document.querySelector('#player-title').textContent, audio.paused, audio.currentTime];
+  });
+  const before = await position();
+  assert.ok(before[0] && before[1]);
+  await click('#collection-queue');
+  assert.deepEqual(await position(), before);
+  await click('#show-queue');
+  await page.locator('#queue-dialog[open]').waitFor();
+  const queue = await page.locator('#queue-results .track-row').evaluateAll(items => items.map(el => el.dataset.songId));
+  assert.equal(queue.length, 8);
+  assert.deepEqual(queue.slice(-2), ['51', '53']);
+  await page.keyboard.press('Escape');
+  await click('#collection-copy');
+  await click('#action-body .action-choice');
+  await page.locator('#new-list-name').fill('来自收藏');
+  await page.locator('#new-list-name').press('Enter');
+  await page.locator('#sidebar-local-playlists button').nth(2).waitFor();
+  await click('#collection-download');
+  await filter.fill('单曲 2');
+  await click('#collection-copy');
+  await page.locator('#action-body .action-choice[title="来自收藏"]').click();
+  await page.locator('#sidebar-local-playlists [data-count="3"]').waitFor();
+  assert.deepEqual(await position(), before);
+  console.log('Row options, menu icons, selected queue append and copying to local playlists kept playback intact.');
+
   await page.locator('#sidebar-local-playlists button').first().click();
   await page.locator('#playlist-title[data-long]').waitFor();
   assert.equal(await page.locator('#playlist-title').textContent(), title);
@@ -219,9 +256,12 @@ try {
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 0);
   await audit.run(page, 'empty-playlist', errors);
   audit.report();
+  await page.locator('#sidebar-local-playlists button').nth(2).click();
+  await page.locator('#playlist-tracks .track-row').nth(2).waitFor();
+  assert.deepEqual(await page.locator('#playlist-tracks .track-row').evaluateAll(items => items.map(el => el.dataset.songId)), ['51', '53', '52']);
   const saved = JSON.parse(await readFile(state, 'utf8'));
   assert.deepEqual(saved.library.liked.map(entry => entry.song.id), liked.map(entry => entry.song.id));
-  assert.equal(saved.library.lists.length, 2);
+  assert.equal(saved.library.lists.length, 3);
   console.log('Long titles, empty local playlists, unchanged favorites and responsive layouts passed.');
   assert.deepEqual(errors, []);
 } finally {

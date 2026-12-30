@@ -22,6 +22,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: []; check: []; artist: []; favorite: []; enqueue: []; options: [trigger: HTMLElement]; remove: [] }>();
 const artistLink = computed(() => props.playlist && !props.selecting && props.entry.song.artistId && props.entry.song.artist);
+function contextOptions(event: MouseEvent) {
+  if (!props.playlist || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
+  const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.row-options');
+  if (!trigger) return;
+  event.preventDefault();
+  emit('options', trigger);
+}
 
 const labels = computed(() => {
   const { song, addedAt } = props.entry;
@@ -46,6 +53,7 @@ const labels = computed(() => {
     :data-rank="entry.chartRank"
     :data-source="entry.song.source"
     :data-queue-index="queue ? index : undefined"
+    @contextmenu="contextOptions"
   >
     <button
       type="button"

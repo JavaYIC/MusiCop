@@ -120,6 +120,7 @@ try {
   await page.locator(current).hover();
   assert.equal(await remove.evaluate(el => getComputedStyle(el).opacity), '1');
   await click(current + ' .row-favorite');
+  await page.locator(current + ' .row-favorite[data-heart="saved"]').waitFor();
   assert.equal(await page.getAttribute(current + ' .row-favorite', 'aria-pressed'), 'true');
   await click(current + ' .queue-toggle');
   await page.waitForFunction(() => document.querySelector('#audio').currentTime > 6.1);

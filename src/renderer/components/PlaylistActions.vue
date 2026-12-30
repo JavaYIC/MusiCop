@@ -5,8 +5,8 @@ import { t, type MessageKey } from '../i18n.js';
 
 type Action =
   | { kind: 'track'; song: Song; listId?: string }
-  | { kind: 'choose'; song: Song }
-  | { kind: 'name'; song?: Song; list?: LocalPlaylist }
+  | { kind: 'choose'; songs: Song[] }
+  | { kind: 'name'; songs?: Song[]; list?: LocalPlaylist }
   | { kind: 'manage'; list: LocalPlaylist }
   | { kind: 'removeTrack'; song: Song; listId: string }
   | { kind: 'removeList'; list: LocalPlaylist };
@@ -14,8 +14,8 @@ type Action =
 defineProps<{ lists: readonly LocalPlaylist[]; language: string }>();
 const emit = defineEmits<{
   enqueue: [song: Song];
-  add: [list: LocalPlaylist, song: Song];
-  create: [name: string, song?: Song];
+  add: [list: LocalPlaylist, songs: Song[]];
+  create: [name: string, songs?: Song[]];
   rename: [id: string, name: string];
   removeTrack: [id: string, song: Song];
   removeList: [id: string];
@@ -86,7 +86,7 @@ function save(): void {
   }
   dialog.value?.close();
   if (action.list) emit('rename', action.list.id, value);
-  else emit('create', value, action.song);
+  else emit('create', value, action.songs);
 }
 
 function confirmRemoval(): void {
@@ -110,15 +110,15 @@ function confirmRemoval(): void {
       </div>
       <div id="action-body">
         <template v-if="step.kind === 'track'">
-          <button class="action-choice" @click="advance({ kind: 'choose', song: step.song })">{{ t('ui.addToPlaylist') }}</button>
-          <button class="action-choice" @click="dialog?.close(); emit('enqueue', step.song)">{{ t('app.queueSong') }}</button>
-          <button v-if="step.listId" class="action-choice action-danger"
+          <button class="action-choice song-action song-copy" @click="advance({ kind: 'choose', songs: [step.song] })">{{ t('ui.addToPlaylist') }}</button>
+          <button class="action-choice song-action song-queue" @click="dialog?.close(); emit('enqueue', step.song)">{{ t('app.queueSong') }}</button>
+          <button v-if="step.listId" class="action-choice song-action song-delete action-danger"
             @click="advance({ kind: 'removeTrack', listId: step.listId, song: step.song })">{{ t('app.removeTrack') }}</button>
         </template>
         <template v-else-if="step.kind === 'choose'">
-          <button class="action-choice" @click="advance({ kind: 'name', song: step.song })">{{ t('app.createPlaylistChoice') }}</button>
+          <button class="action-choice" @click="advance({ kind: 'name', songs: step.songs })">{{ t('app.createPlaylistChoice') }}</button>
           <button v-for="list in lists" :key="list.id" class="action-choice" :title="list.name"
-            @click="dialog?.close(); emit('add', list, step.song)">{{ list.name }}</button>
+            @click="dialog?.close(); emit('add', list, step.songs)">{{ list.name }}</button>
         </template>
         <form v-else-if="step.kind === 'name'" class="action-form" @submit.prevent="save">
           <label for="new-list-name">{{ t('app.playlistName') }}</label>

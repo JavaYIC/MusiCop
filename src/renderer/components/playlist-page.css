@@ -56,7 +56,7 @@
 .sheet-art:empty { place-items: center; --glyph: url('@tabler/icons/outline/playlist.svg?inline'); }
 .sheet-art.heart:empty { --glyph: url('@tabler/icons/outline/heart.svg?inline'); }
 .sheet-art:empty::before, .sheet-clear::before, .header-duration[role="img"]::before,
-.sheet-menu .sheet-find::before, .sheet-menu .sheet-save::before, .sheet-check.checked::after,
+.sheet-menu .sheet-find::before, .sheet-menu .sheet-save::before, .sheet-check.checked::after, .song-action::before,
 .playlist-page .track-header button::after {
   content: "";
   display: block;
@@ -267,6 +267,11 @@
 }
 .sheet-menu .sheet-find { --glyph: url('@tabler/icons/outline/current-location.svg?inline'); }
 .sheet-menu .sheet-save { --glyph: url('@tabler/icons/outline/download.svg?inline'); }
+.action-choice.song-action { display: flex; align-items: center; gap: 10px; }
+.song-action::before { flex: none; }
+.song-queue { --glyph: url('@tabler/icons/outline/playlist-add.svg?inline'); }
+.song-copy { --glyph: url('@tabler/icons/outline/library-plus.svg?inline'); }
+.song-delete { --glyph: url('@tabler/icons/outline/playlist-x.svg?inline'); }
 .sheet-menu > button:hover:not(:disabled), .sheet-menu #favorite-toolbar > button:hover:not(:disabled) {
   background: var(--wash); color: var(--accent);
 }

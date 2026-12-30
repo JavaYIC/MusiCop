@@ -378,6 +378,27 @@ test('playlist add, deduplicate, remove and capacity checks preserve prior entri
   assert.equal(library.value.liked.length, libraryLimits.tracks);
 });
 
+test('copying tracks respects the visible order and applies one complete, deduplicated update', () => {
+  let saves = 0, warnings = 0;
+  const library = new Library(normalizeUiState({}).library, () => saves++, () => {}, () => warnings++);
+  const [a, b, c] = demoSongs;
+  const id = library.create('Subset', [c, a, c]);
+  assert.deepEqual(library.playlist(id).entries.map(row => row.song), [c, a]);
+  const snapshot = library.playlist(id);
+  assert.equal(library.addMany(id, [a, b, b, c]), 1);
+  assert.deepEqual(library.playlist(id).entries.map(row => row.song), [c, a, b]);
+  assert.equal(snapshot.entries.length, 2);
+  assert.equal(library.addMany(id, [a, b, c]), 0);
+  assert.equal(saves, 2);
+  const overflow = Array.from({ length: libraryLimits.tracks }, (_, n) => ({ ...c, id: String(n) }));
+  const unchanged = library.value;
+  assert.equal(library.addMany(id, overflow), undefined);
+  assert.equal(library.create('Too many', [...overflow, c]), undefined);
+  assert.equal(warnings, 2);
+  assert.equal(saves, 2);
+  assert.equal(library.value, unchanged);
+});
+
 test('legacy partial profiles and repeated song IDs remain readable', () => {
   const entry = { song: demoSongs[0], addedAt: 7 };
   const state = parseUiState(JSON.stringify({ library: { liked: [entry, entry], lists: [{ id: 'old', name: 'Old' }] } }));

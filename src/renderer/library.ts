@@ -103,10 +103,25 @@ export class Library {
 
   clearSearches(): void { this.save({ searchHistory: [] }); }
 
-  create(name: string, song?: Song): string | undefined {
+  private additions(songs: readonly Song[], entries: readonly LibraryEntry[] = []): LibraryEntry[] | undefined {
+    const seen = new Set(entries.map(entry => songKey(entry.song)));
+    const next: LibraryEntry[] = [];
+    for (const song of songs) {
+      const key = songKey(song);
+      if (seen.has(key)) continue;
+      if (entries.length + next.length >= libraryLimits.tracks) { this.atLimit(); return; }
+      next.push(this.entry(song));
+      seen.add(key);
+    }
+    return next;
+  }
+
+  create(name: string, song?: Song | Song[]): string | undefined {
     if (this.value.lists.length >= libraryLimits.lists) { this.atLimit(); return; }
+    const entries = this.additions(Array.isArray(song) ? song : song ? [song] : []);
+    if (!entries) return;
     const id = crypto.randomUUID();
-    this.save({ lists: [...this.value.lists, { id, name, entries: song ? [this.entry(song)] : [] }] });
+    this.save({ lists: [...this.value.lists, { id, name, entries }] });
     return id;
   }
 
@@ -121,12 +136,18 @@ export class Library {
   }
 
   add(id: string, song: Song): boolean | undefined {
+    const count = this.addMany(id, [song]);
+    return count === undefined ? undefined : count > 0;
+  }
+
+  addMany(id: string, songs: readonly Song[]): number | undefined {
     const list = this.playlist(id);
-    if (!list || list.entries.some(entry => songKey(entry.song) === songKey(song))) return false;
-    if (list.entries.length >= libraryLimits.tracks) { this.atLimit(); return; }
+    if (!list) return 0;
+    const extra = this.additions(songs, list.entries);
+    if (!extra?.length) return extra?.length;
     this.save({ lists: this.value.lists.map(item =>
-      item.id === id ? { ...item, entries: [...item.entries, this.entry(song)] } : item) });
-    return true;
+      item.id === id ? { ...item, entries: [...item.entries, ...extra] } : item) });
+    return extra.length;
   }
 
   removeTrack(id: string, song: Song): void {

@@ -22,6 +22,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   play: [songs: Song[], shuffle: boolean]; back: []; retry: []; pin: [trigger: HTMLElement];
+  queue: [songs: Song[]]; copy: [songs: Song[], from: HTMLElement];
   more: []; artist: [song: Song]; notice: [message: string]; resetFilter: [];
 }>();
 const favorite = computed(() => props.page.kind === 'favorites');
@@ -120,6 +121,17 @@ async function play(shuffle: boolean) {
   if (busy.value || !await complete() || !filtered.value.length) return;
   emit('play', filtered.value.map(({ song }) => song), shuffle);
 }
+async function addSongs(target: 'queue' | 'copy') {
+  if (busy.value || !await complete()) return;
+  const rows = selection.value ? chosen.value : filtered.value;
+  if (!rows.length) return;
+  const songs = rows.map(row => row.song);
+  if (target === 'queue') emit('queue', songs);
+  else {
+    const trigger = document.getElementById(menuId.value);
+    if (trigger) emit('copy', songs, trigger);
+  }
+}
 async function selectBatch(everything = false) {
   if (busy.value || !await complete() || !filtered.value.length) return;
   selection.value = new Set();
@@ -192,6 +204,10 @@ function clearSearch() {
           :title="t('ui.locateTrack')" @click="locate">{{ t('ui.locateTrack') }}</button>
         <button v-if="page.kind === 'local' || page.pinned !== undefined" id="playlist-pin" type="button"
           :title="pinLabel" :aria-pressed="page.pinned" @click="manage">{{ pinLabel }}</button>
+        <button :id="prefix + '-queue'" class="song-action song-queue" type="button"
+          :disabled="busy || !showHeader || (!!selection && !chosen.length)" @click="addSongs('queue')">{{ t('list.queue') }}</button>
+        <button :id="prefix + '-copy'" class="song-action song-copy" type="button"
+          :disabled="busy || !showHeader || (!!selection && !chosen.length)" @click="addSongs('copy')">{{ t('list.copy') }}</button>
         <button v-if="batch.available" :id="prefix + '-download-all'" type="button" class="sheet-save"
           :disabled="busy || !showHeader" @click="selectBatch(true)">{{ t('list.downloadAll') }}</button>
         <template v-if="favorite">
@@ -218,6 +234,7 @@ function clearSearch() {
         <label><input type="checkbox" :checked="all" :indeterminate="!!chosen.length && !all" @change="batch.toggleAll" /> {{ t('list.selectAll') }}</label>
         <span>{{ t('list.selected', { count: chosen.length }) }}</span>
         <button type="button" class="primary-button" :disabled="!chosen.length" @click="batch.save">{{ t('list.begin') }}</button>
+        <button type="button" class="secondary-button" :disabled="!chosen.length" @click="addSongs('copy')">{{ t('list.copy') }}</button>
         <button type="button" class="text-button" @click="batch.stop">{{ t('list.cancel') }}</button>
         <span class="sheet-policy">{{ t('list.policy') }}</span>
       </template>
