@@ -32,6 +32,12 @@ const music: RendererMusicApi = {
   charts: () => call('charts'),
   discover: query => call('discover', query),
   localMusic: action => call('localMusic', action),
+  podcastDownloads: action => call('podcastDownloads', action),
+  onPodcastDownload: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, update: import('../shared/podcast-downloads.js').DownloadUpdate) => listener(update);
+    ipcRenderer.on('music:podcast-download', receive);
+    return () => ipcRenderer.removeListener('music:podcast-download', receive);
+  },
   homeDaily: () => call('homeDaily'),
   homePlaylists: () => call('homePlaylists'),
   homeNewSongs: () => call('homeNewSongs'),

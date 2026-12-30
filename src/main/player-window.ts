@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { RemoteAudio } from './remote-audio.js';
 import type { LocalRecordings } from './local-recordings.js';
 import { LocalMusic } from './local-music.js';
+import type { PodcastQueue } from './podcast-queue.js';
 
 export const playerUrl = 'app://player/index.html';
 
@@ -105,6 +106,7 @@ async function localResponse(request: Request): Promise<Response> {
 }
 
 export class PlayerSession {
+  podcasts?: PodcastQueue;
   readonly library = new LocalMusic(app.getPath('userData'));
   private readonly browserSession = session.fromPartition('musicop-player');
   private readonly mediaUrls = new Map<string, number>();
@@ -114,6 +116,8 @@ export class PlayerSession {
       const url = new URL(request.url);
       const audio = /^app:\/\/player\/library-audio\/([a-f0-9-]{36})$/.exec(request.url);
       if (audio) return this.library.response(audio[1], request);
+      const episode = /^app:\/\/player\/podcast-audio\/([a-f0-9-]{36})$/.exec(request.url);
+      if (episode && this.podcasts) return this.podcasts.response(episode[1], request);
       const artwork = /^app:\/\/player\/library-art\/([a-f0-9]{64})$/.exec(request.url);
       if (artwork) return this.library.artwork(artwork[1], request);
       const recording = /^app:\/\/player\/local-recording\/([a-f0-9-]{36})$/.exec(request.url);

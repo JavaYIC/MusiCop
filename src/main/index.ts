@@ -22,6 +22,7 @@ import { mappingStore } from './mapping-store.js';
 import { IncompetechProvider } from './incompetech.js';
 import { catalogMp3Bytes, NeteaseError, NeteasePlaybackError, NeteaseProvider } from './netease.js';
 import { PlayerSession, playerUrl } from './player-window.js';
+import { PodcastQueue } from './podcast-queue.js';
 import { LxPlugins } from './lx-plugins.js';
 import { LxSandbox } from './lx-runtime.js';
 import { PluginCatalog, PluginError } from './plugins.js';
@@ -188,12 +189,13 @@ function connectWindow(
   let draining = false;
   let wallpaper: WallpaperService | undefined;
   let closingWallpapers: Promise<void> | undefined;
+  let closingPodcasts: Promise<void> | undefined;
   // Explicit app.quit() skips window-all-closed. Wait only once the player has
   // actually closed, so a cancelled prompt never tears down the desktop session.
   app.on('will-quit', event => {
-    if (!closingWallpapers) return;
+    if (!closingWallpapers && !closingPodcasts) return;
     event.preventDefault();
-    void closingWallpapers.then(() => app.quit());
+    void Promise.all([closingWallpapers, closingPodcasts]).then(() => app.quit());
   });
   app.on('before-quit', event => {
     if (!ui.saving && !generation.busy && !closingWallpapers) return;
@@ -209,6 +211,11 @@ function connectWindow(
     'fullscreen', 'exit-fullscreen', 'cover-move', 'cover-resize', 'cover-drag', 'cover-release',
   ]);
   let window: BrowserWindow | null = null;
+  const podcasts = new PodcastQueue(userData, (key, signal) => netease.podcastGrant(key, signal), update => {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+        window.webContents.getURL() === playerUrl) window.webContents.send('music:podcast-download', update);
+  });
+  player.podcasts = podcasts;
   const palette = new PaletteService(status => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
         window.webContents.getURL() === playerUrl) {
@@ -260,6 +267,9 @@ function connectWindow(
     if (ui.read().paletteHud) desktop.paletteHud.enable();
     desktop.setLanguage(language());
     window.once('closed', () => {
+      if (podcasts.busy) {
+        closingPodcasts = podcasts.suspend().catch(() => {}).finally(() => { closingPodcasts = undefined; });
+      }
       if (wallpaper) {
         screen.off('display-added', changed);
         screen.off('display-removed', changed);
@@ -295,6 +305,32 @@ function connectWindow(
   handle('searchHint', () => netease.searchHint());
   handle('charts', () => netease.charts());
   handle('discover', query => netease.discover(query));
+  handle('podcastDownloads', async action => {
+    const owner = window;
+    if (!owner) throw new UserError('播放器窗口已关闭。');
+    const english = language() === 'en';
+    try {
+      return await podcasts.act(action, {
+        async choose() {
+          if (owner.isDestroyed()) return;
+          const selected = await dialog.showOpenDialog(owner, {
+            title: english ? 'Choose podcast download folder' : '选择播客下载目录',
+            properties: ['openDirectory', 'createDirectory'],
+          });
+          if (!selected.canceled && !owner.isDestroyed() && selected.filePaths.length === 1) {
+            return path.resolve(selected.filePaths[0]);
+          }
+        },
+        async open(folder) {
+          if (!owner.isDestroyed() && await shell.openPath(folder)) throw new Error('Folder unavailable');
+        },
+        reveal(file) { if (!owner.isDestroyed()) shell.showItemInFolder(file); },
+      });
+    } catch {
+      throw new UserError(english ? 'Check the podcast download folder and available space.'
+        : '请检查播客下载目录、可用空间和读写权限。');
+    }
+  });
   let choosingMusic = false;
   handle('localMusic', async action => {
     const library = player.library;
@@ -410,6 +446,8 @@ function connectWindow(
     switch (source) {
       case 'netease': return planner.play(key, failedSources, needDuration);
       case 'podcast': {
+        const saved = await podcasts.stream(key).catch(() => undefined);
+        if (saved) return { ok: true, url: saved };
         // Only the official stream for this episode is eligible. The music
         // planner can match a similarly named song, which is never correct here.
         const audio = await netease.stream(key);

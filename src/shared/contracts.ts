@@ -1,4 +1,5 @@
 import type { GenerationApi } from './lyric-generation.js';
+import type { PodcastDownloads, DownloadUpdate } from './podcast-downloads.js';
 
 export type SongSource = 'netease' | 'demo' | 'plugin' | 'local' | 'podcast';
 export type PlaylistSource = 'netease' | 'demo';
@@ -320,9 +321,10 @@ interface PlaylistTargets {
   addPlaylistSong(owner: string, listId: string, songId: string): Promise<CloudPlaylistResult>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery, PlaylistDownloads, PlaylistTargets {}
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery, PlaylistDownloads, PlaylistTargets, PodcastDownloads {}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery>, Partial<PlaylistDownloads>, Partial<PlaylistTargets> {
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery>, Partial<PlaylistDownloads>, Partial<PlaylistTargets>, Partial<PodcastDownloads> {
+  onPodcastDownload?(listener: (update: DownloadUpdate) => void): () => void;
   onPlaylistDownload?(listener: (progress: PlaylistDownloadProgress) => void): () => void;
   onPaletteStatus?(listener: (state: import('./palette.js').PaletteStatus) => void): () => void;
   onPaletteHudStatus?(listener: (state: import('./palette.js').PaletteHudStatus) => void): () => void;
