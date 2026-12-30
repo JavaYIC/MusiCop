@@ -101,7 +101,7 @@ MusiCop 是一款独立开发的音乐播放器。桌面端提供 Windows 和 ma
 
 点击色卡复制对应的六位 HEX 色码。拖动色卡或底部短条可以跨屏移动、贴边，或与迷你播放器上下贴靠。靠近后两者等宽、无间隙，拖开即可分离。程序会记住开关、自由摆放的位置和贴靠偏好。更换显示器后可在插件页点「重置位置」。
 
-Windows 迷你窗口显示期间，随程序构建的无控制台助手 `mini-frame.exe` 按当前屏幕的物理像素裁掉系统边框、对齐色卡。它只接收窗口标识和布局信息，空闲时等待读取指令，隐藏迷你窗口或恢复主界面时退出。主窗口保留系统缩放与贴边行为。
+Windows 播放器自行绘制不透明背景。迷你窗口显示期间，无控制台助手 `mini-frame.exe` 按当前屏幕的物理像素裁切窗口并对齐色卡。它在确认系统背景已关闭后，临时关闭系统绘制的外框，防止高缩放副屏出现白边。助手只接收窗口标识和布局信息，空闲时等待指令，隐藏迷你窗口或恢复主界面时还原外框并退出。主窗口保留系统缩放与贴边行为。
 
 ### 封面色壁纸（Windows）
 
@@ -157,7 +157,7 @@ Windows 迷你窗口显示期间，随程序构建的无控制台助手 `mini-fr
 | `npm run build` → `node scripts/podcast-download-smoke.mjs` | 隔离验证单集与批量下载、续传、失败重试、拒绝收费节目、重启后离线播放和拖动。可加 `--exe=<路径>` 检查打包版 |
 | `npm run build` → `node scripts/favorites-smoke.mjs` | 独立测试资料与模拟网易云服务，验证三种方式、合并去重、来源筛选、双向补齐、冲突处理、分页播放、重启和旧资料保留。可加 `--exe=<路径>` 验证候选程序 |
 | `npm run build` → `node scripts/palette-smoke.mjs` | 隔离端口验证封面取色、配色快照与订阅、冲突接管、切歌和开关持久化。可加 `--exe=<路径>` 验证候选程序 |
-| `npm run build` → `node scripts/palette-hud-smoke.mjs` | 隔离验证悬浮色卡、两种开关组合、复制、跨屏拖动、双向贴靠和重启恢复。可加 `--exe=<路径>` 验证候选程序 |
+| `npm run build` → `node scripts/palette-hud-smoke.mjs` | 隔离验证悬浮色卡、两种开关组合、复制、跨屏拖动、双向贴靠和重启恢复。可加 `--exe=<路径>` 验证候选程序。在可见的 Windows 桌面加 `--sample-edges`，逐屏短暂显示两种底色，检测迷你窗口左、右、下方各 5 个物理像素内的实际颜色，不保存截图 |
 | `npm run build` → `node scripts/wallpaper-smoke.mjs` | Windows 下只读检测本机屏幕，用隔离配置和模拟三屏验证壁纸取色、真实起播、手动保护与退出恢复。可加 `--exe=<路径>` 验证候选程序 |
 | `npm run build` → `npm run test:smoke` | Electron 播放、队列、插件、语言和隔离的登录会话 |
 | `npm run build` → `node scripts/charts-smoke.mjs` | 排行榜加载和重试、筛选和排名、返回定位、切榜和播放。加 `--exe=<路径>` 验证指定安装版 |

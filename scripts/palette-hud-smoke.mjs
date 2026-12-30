@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { sampleMiniEdges } from './mini-edge-samples.mjs';
 import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -153,6 +154,7 @@ async function checkWindowsDock(displays, original) {
       assert.ok(Math.abs(width-original.width) <= 1 && Math.abs(height-original.height) <= 1,
         'Repeated dragging changed the mini size at scale ' + scale);
     }
+    if (process.argv.includes('--sample-edges')) await sampleMiniEdges(app, mainWin, probe, scale);
     await move({ x:area.x+102, y:area.y+3 });
     check('below');
   }

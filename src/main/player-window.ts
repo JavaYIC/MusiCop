@@ -172,6 +172,9 @@ export class PlayerSession {
       minHeight: 560,
       title: 'MusiCop',
       frame: false,
+      // The player paints an opaque surface. Letting DWM supply its own
+      // backdrop leaves a light band outside the client at mixed DPI.
+      backgroundMaterial: 'none',
       icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
       backgroundColor: '#11131c',
       show: false,

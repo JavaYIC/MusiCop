@@ -14,6 +14,7 @@ export class MiniFrame {
   private helper?: ChildProcess;
   private failed = false;
   private pending?: NodeJS.Immediate;
+  private lastPlacement = '';
 
   constructor(private readonly player: BrowserWindow) {}
 
@@ -30,7 +31,8 @@ export class MiniFrame {
         const dock = side !== 'free' && hud && !hud.isDestroyed() && hud.isVisible();
         const message = dock ? side + ' ' + handle(hud) : 'free 0';
         const child = this.helper ?? this.start();
-        child.stdin?.write(message + '\n');
+        this.lastPlacement = message + '\n';
+        child.stdin?.write(this.lastPlacement);
       } catch { this.fallback(); }
     });
   }
@@ -63,7 +65,11 @@ export class MiniFrame {
     const clear = () => {
       if (!this.helper && !this.player.isDestroyed()) this.player.setShape([]);
     };
-    child.once('close', clear);
+    child.once('close', () => {
+      // An older helper can finish restoring DWM after a fast return to mini.
+      if (this.helper) this.helper.stdin?.write(this.lastPlacement);
+      else clear();
+    });
     child.stdin?.end();
     clear();
   }
