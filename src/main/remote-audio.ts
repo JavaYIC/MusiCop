@@ -2,12 +2,13 @@ import { audioContentType, audioTypes, extensionByType } from './audio-content-t
 import { dialog, type BrowserWindow, type SaveDialogOptions, type SaveDialogReturnValue } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { lstat, rename, rm } from 'node:fs/promises';
+import { constants, copyFile, lstat, rename, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { addAbortSignal, Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Language, ResolvedAudio, Song, StreamResult } from '../shared/contracts.js';
+import type { Language, PlaylistDownloadProgress, ResolvedAudio, Song, StreamResult } from '../shared/contracts.js';
+import { libraryLimits } from '../shared/ui-state.js';
 import { openPublicHttps, publicHttpsUrl } from './public-https.js';
 import { probeMedia, type MediaProbeResult } from './media-probe.js';
 import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
@@ -72,6 +73,7 @@ export class RemoteAudio {
   private readonly entries = new Map<string, Entry>();
   private readonly pluginScopes = new Map<string, AbortController>();
   private transfer?: { cancel(): Promise<void> };
+  private playlistTransfer?: AbortController;
   private prepared?: {
     key: string; incoming: IncomingMessage; prefix: Buffer[]; timer: ReturnType<typeof setTimeout>;
   };
@@ -168,20 +170,26 @@ export class RemoteAudio {
     }
   }
 
-  register(song: Song, media: ResolvedAudio): StreamResult {
+  private grant(song: Song, media: ResolvedAudio): Entry {
     const url = publicHttpsUrl(media.url);
     if (!url) throw new AudioSourceError('音源地址格式有误。');
-    const token = randomUUID();
-    const now = Date.now();
-    for (const [key, entry] of this.entries) {
-      if (entry.expires <= now || this.entries.size >= 128) this.entries.delete(key);
-    }
     let revoked: AbortController | undefined;
     if (media.providerKind === 'plugin') {
       revoked = this.pluginScopes.get(media.providerId) ?? new AbortController();
       this.pluginScopes.set(media.providerId, revoked);
     }
-    this.entries.set(token, { media, song, url, expires: now + lifetimeMs, revoked });
+    return { media, song, url, expires: Date.now() + lifetimeMs, revoked };
+  }
+
+  register(song: Song, media: ResolvedAudio): StreamResult {
+    const entry = this.grant(song, media);
+    const { revoked } = entry;
+    const token = randomUUID();
+    const now = Date.now();
+    for (const [key, entry] of this.entries) {
+      if (entry.expires <= now || this.entries.size >= 128) this.entries.delete(key);
+    }
+    this.entries.set(token, entry);
     return {
       ok: true,
       url: 'app://player/stream/' + token,
@@ -290,16 +298,80 @@ export class RemoteAudio {
     }
   }
 
-  private async save(owner: BrowserWindow, entry: Entry, language: Language, cancellation: AbortSignal): Promise<'saved' | 'cancelled'> {
+  cancelPlaylist(): void { this.playlistTransfer?.abort(); }
+
+  /** One native directory choice for the entire selection. The renderer cannot
+   * specify a file, URL or permission. Batch grants never evict playback URLs. */
+  async downloadPlaylist(
+    owner: BrowserWindow, ids: string[], language: Language,
+    resolve: (id: string, signal: AbortSignal) => Promise<{ song: Song; media: ResolvedAudio } | undefined>,
+    progress: (value: PlaylistDownloadProgress) => void,
+    choose: () => Promise<string | undefined> = async () => {
+      const selection = await dialog.showOpenDialog(owner, {
+        title: language === 'en' ? 'Choose download folder' : '选择批量下载目录',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (!selection.canceled) return selection.filePaths[0];
+    },
+  ): Promise<PlaylistDownloadProgress> {
+    if (this.transfer) throw new AudioSourceError('已有一首歌正在下载。');
+    if (!Array.isArray(ids) || !ids.length || ids.length > libraryLimits.tracks ||
+        !Array.from(ids).every(id => typeof id === 'string' && /^[1-9]\d{0,19}$/.test(id))) {
+      throw new AudioSourceError('无效的歌曲列表。');
+    }
+    const queue = new Set(ids);
+    const state = { total: queue.size, saved: 0, skipped: 0, failed: 0, stopped: false };
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.playlistTransfer = controller;
+    const run = async () => {
+      let folder: string | undefined;
+      let failures = 0;
+      for (const id of queue) {
+        if (signal.aborted) break;
+        try {
+          const item = await resolve(id, signal);
+          if (signal.aborted) break;
+          if (!item || item.song.source !== 'netease' || item.song.id !== id || item.media.downloadAllowed !== true) {
+            state.skipped++;
+          } else {
+            const entry = this.grant(item.song, item.media);
+            folder ??= await choose();
+            if (!folder || signal.aborted) { controller.abort(); break; }
+            const task = entry.revoked ? AbortSignal.any([signal, entry.revoked.signal]) : signal;
+            const result = await this.save(owner, entry, language, task, folder);
+            if (result === 'saved') state.saved++;
+            else state.skipped++;
+          }
+          failures = 0;
+        } catch {
+          if (signal.aborted) break;
+          state.failed++;
+          if (++failures >= 2) { state.stopped = true; break; }
+        }
+        progress({ ...state });
+      }
+      state.stopped ||= signal.aborted;
+      return state;
+    };
+    const job = Promise.resolve().then(run);
+    this.transfer = { async cancel() { controller.abort(); await job.catch(() => {}); } };
+    try { return await job; }
+    finally { this.transfer = undefined; this.playlistTransfer = undefined; }
+  }
+
+  private async save(owner: BrowserWindow, entry: Entry, language: Language, cancellation: AbortSignal, folder?: string): Promise<'saved' | 'cancelled'> {
+    this.checkGrant(entry, cancellation);
     const knownExtension = path.extname(entry.url.pathname).toLowerCase();
     const knownType = Object.hasOwn(audioTypes, knownExtension)
       ? audioTypes[knownExtension]
       : await this.probeType(entry.url, cancellation);
     this.checkGrant(entry, cancellation);
     const expectedExtension = extensionByType.get(knownType);
-    const chosen = await this.selectDestination(owner, {
+    const filename = filenameFor(entry.song, knownType, language);
+    const chosen = folder ? { canceled: false, filePath: path.join(folder, filename) } : await this.selectDestination(owner, {
       title: language === 'en' ? 'Download track' : '下载歌曲',
-      defaultPath: filenameFor(entry.song, knownType, language),
+      defaultPath: filename,
       filters: expectedExtension ? [{ name: language === 'en' ? 'Audio' : '音频', extensions: [expectedExtension.slice(1)] }] : undefined,
     });
     if (chosen.canceled || !chosen.filePath) return 'cancelled';
@@ -310,6 +382,7 @@ export class RemoteAudio {
       throw new AudioSourceError('请选择与音频格式一致的文件扩展名。');
     }
     const existing = await fileIdentity(destination);
+    if (folder && existing !== null) return 'cancelled';
     const temporary = path.join(path.dirname(destination), '.musicop-' + randomUUID() + '.tmp');
     const deadline = AbortSignal.timeout(5 * 60 * 1000);
     const signal = AbortSignal.any([cancellation, deadline]);
@@ -331,7 +404,8 @@ export class RemoteAudio {
         throw new AudioSourceError('下载目标在保存期间发生了变化，请重新选择。');
       }
       this.checkGrant(entry, cancellation);
-      await rename(temporary, destination);
+      if (folder) await copyFile(temporary, destination, constants.COPYFILE_EXCL);
+      else await rename(temporary, destination);
       return 'saved';
     } catch (error) {
       if (error instanceof AudioSourceError) throw error;

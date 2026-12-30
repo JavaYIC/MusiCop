@@ -175,6 +175,7 @@ function connectWindow(
     grant: url => /^app:\/\/player\/stream\/[a-f0-9-]{36}$/.test(url) ? url : player.allowMedia(url),
   });
   netease.onSessionChange = () => {
+    remoteAudio.cancelPlaylist();
     player.local?.clear();
     remoteAudio.discardPrepared();
     planner.resetSession();
@@ -416,6 +417,23 @@ function connectWindow(
     return remoteAudio.download(window, validateId(token), language());
   });
 
+  handle('downloadPlaylist', async ids => {
+    const owner = window;
+    if (!owner) throw new UserError('播放器窗口已关闭。');
+    return remoteAudio.downloadPlaylist(owner, ids, language(), async (id, signal) => {
+      // A playback URL (including an official stream, LX or a local match)
+      // never implies permission to save. Only the two opt-in providers apply.
+      const song = await netease.song(id);
+      if (!song || signal.aborted) return;
+      const open = await incompetech.resolve(song);
+      if (signal.aborted) return;
+      const media = open ?? await catalog.resolve(id, song.durationMs, signal, { tried: new Set(), spentMs: 0 });
+      if (media?.downloadAllowed && !signal.aborted) return { song, media };
+    }, progress => {
+      if (window === owner && !owner.isDestroyed()) owner.webContents.send('music:playlist-download', progress);
+    });
+  });
+  handle('cancelPlaylistDownload', async () => { remoteAudio.cancelPlaylist(); });
   handle('qrStart', () => netease.qrStart());
   handle('qrCheck', (id) => netease.qrCheck(validateId(id)));
   handle('qrCancel', async (id) => { await netease.qrCancel(validateId(id)); });

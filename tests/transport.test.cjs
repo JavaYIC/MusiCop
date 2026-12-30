@@ -160,6 +160,56 @@ test('the relay refuses redirection, invalid media, network failures and excessi
   }
 });
 
+test('playlist download only saves explicitly allowed audio, skips duplicates and never overwrites existing files', async t => {
+  const dir = await folder(t);
+  const audio = new RemoteAudio();
+  let prompts = 0, requests = 0;
+  const progress = [];
+  t.mock.method(network, 'openPublicHttps', async () => { requests++; return incoming(); });
+  const resolve = async id => ({
+    song: { ...demoSongs[0], source: 'netease', id: id === '6' ? '99' : id, title: 'Track ' + id, artist: 'Band' },
+    media: { ...media, downloadAllowed: id !== '2' },
+  });
+  const choose = async () => { prompts++; return dir; };
+  await writeFile(path.join(dir, 'Track 3 - Band.wav'), 'mine');
+  const result = await audio.downloadPlaylist(null, ['1', '2', '3', '1', '5', '6'], 'en', resolve, p => progress.push(p), choose);
+  assert.deepEqual(result, { total: 5, saved: 2, skipped: 3, failed: 0, stopped: false });
+  assert.equal(prompts, 1);
+  assert.equal(requests, 2);
+  assert.equal(progress.length, 5);
+  assert.equal(progress[0].saved, 1);
+  assert.equal(await readFile(path.join(dir, 'Track 3 - Band.wav'), 'utf8'), 'mine');
+  assert.equal(await readFile(path.join(dir, 'Track 5 - Band.wav'), 'utf8'), 'RIFF');
+  assert.equal((await readdir(dir)).length, 3);
+  assert.equal(audio.activeDownload, undefined);
+  for (const ids of [null, [], [1], ['../file'], ['1', 'invalid'], Array(12001).fill('1')]) {
+    await assert.rejects(audio.downloadPlaylist(null, ids, 'en', resolve, () => {}, choose), /无效/);
+  }
+  assert.equal(prompts, 1);
+});
+
+test('playlist cancellation stops after the current lookup, before the folder prompt, without revoking playback', async () => {
+  const audio = new RemoteAudio();
+  const hold = Promise.withResolvers(), started = Promise.withResolvers();
+  let calls = 0, prompts = 0;
+  const choose = async () => { prompts++; };
+  const pending = audio.downloadPlaylist(null, ['1', '2'], 'en', async id => {
+    calls++; started.resolve(); await hold.promise;
+    return { song: { ...demoSongs[0], source: 'netease', id }, media };
+  }, () => {}, choose);
+  await started.promise;
+  await assert.rejects(audio.downloadPlaylist(null, ['3'], 'en', async () => {}, () => {}, choose), /正在下载/);
+  const closing = audio.activeDownload.cancel();
+  hold.resolve();
+  await closing;
+  assert.equal((await pending).stopped, true);
+  assert.equal(audio.activeDownload, undefined);
+  assert.equal(prompts, 0);
+  assert.equal(calls, 1);
+  const result = await audio.downloadPlaylist(null, ['1', '2', '3'], 'en', async () => { throw new Error('offline'); }, () => {}, choose);
+  assert.deepEqual(result, { total: 3, saved: 0, skipped: 0, failed: 2, stopped: true });
+});
+
 test('download cancellation, wrong extension, short file and changed destination preserve user data', async t => {
   const dir = await folder(t);
   const output = path.join(dir, 'recording.wav');

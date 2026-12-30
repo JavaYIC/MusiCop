@@ -290,9 +290,23 @@ interface DesktopDiscovery {
   homeFM(): Promise<Song[]>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery {}
+export interface PlaylistDownloadProgress {
+  total: number;
+  saved: number;
+  skipped: number;
+  failed: number;
+  stopped: boolean;
+}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery> {
+interface PlaylistDownloads {
+  downloadPlaylist(ids: string[]): Promise<PlaylistDownloadProgress>;
+  cancelPlaylistDownload(): Promise<void>;
+}
+
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery, PlaylistDownloads {}
+
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery>, Partial<PlaylistDownloads> {
+  onPlaylistDownload?(listener: (progress: PlaylistDownloadProgress) => void): () => void;
   onPaletteStatus?(listener: (state: import('./palette.js').PaletteStatus) => void): () => void;
   onPaletteHudStatus?(listener: (state: import('./palette.js').PaletteHudStatus) => void): () => void;
   onWallpaperStatus?(listener: (state: import('./wallpaper.js').WallpaperView) => void): () => void;

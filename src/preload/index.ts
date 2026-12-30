@@ -42,6 +42,13 @@ const music: RendererMusicApi = {
   lyricGeneration: action => call('lyricGeneration', action),
   stream: (source, id, failedSources, needDuration) => call('stream', source, id, failedSources, needDuration),
   prepareNext: (id) => call('prepareNext', id),
+  downloadPlaylist: ids => call('downloadPlaylist', ids),
+  cancelPlaylistDownload: () => call('cancelPlaylistDownload'),
+  onPlaylistDownload: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, progress: import('../shared/contracts.js').PlaylistDownloadProgress) => listener(progress);
+    ipcRenderer.on('music:playlist-download', receive);
+    return () => ipcRenderer.removeListener('music:playlist-download', receive);
+  },
   download: (token) => call('download', token),
   qrStart: () => call('qrStart'),
   qrCheck: (sessionId) => call('qrCheck', sessionId),
