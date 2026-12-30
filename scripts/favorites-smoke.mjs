@@ -128,6 +128,185 @@ async function search() {
   await wait('#search-results [data-song-id="55"]');
 }
 
+const filter = value => '#favorite-filters [data-filter="' + value + '"]';
+const origin = (id, name) => row(id) + ' [data-origin="' + name + '"]';
+const idsIn = selector => page.locator(selector + ' .track-row').evaluateAll(rows => rows.map(node => node.dataset.songId));
+const counts = async expected => {
+  await page.waitForFunction(values => {
+    const labels = [...document.querySelectorAll('#favorite-filters .fav-count')].map(node => node.textContent);
+    return JSON.stringify(labels) === JSON.stringify(values.map(String));
+  }, expected);
+};
+
+async function checkMergeUi(previous) {
+  // Exactly one overlap, one same-named edition and one demo. No user profile
+  // or network service is involved.
+  previous.library.liked.unshift({ song: song(40), addedAt: 4000 },
+    { song: { ...song(49), title: song(41).title }, addedAt: 3000 });
+  const local = previous.library.liked.map(entry => entry.song.id);
+  assert.equal(local.length, 4);
+  await writeFile(file, JSON.stringify(previous));
+  await launch();
+  await click('#nav-collection');
+  await click('#favorite-merge-open');
+  await wait(popup + ' .fav-merge-choice input:checked');
+  await click(popup + ' .fav-save');
+  await click('#start-login');
+  await hidden('#account-dialog');
+  await wait(popup + ' .fav-merge-choice input:checked');
+  assert.equal((await state()).reads, 0);
+  await click(popup + ' .fav-save');
+  await hidden(popup);
+  await counts([5, 4, 2, 1]);
+  await wait(origin(40, 'common'));
+  await wait(origin(41, 'cloud'));
+  await wait(origin(49, 'local'));
+  assert.deepEqual(await idsIn('#collection-results'), [...local, '41']);
+  assert.deepEqual((await state()).details, [1]);
+  assert.equal(await page.locator(row(41) + ' .row-favorite').getAttribute('data-heart'), 'empty');
+  assert.equal(await page.locator(row(40) + ' .row-favorite').getAttribute('data-heart'), 'saved');
+  assert.equal(await page.evaluate(async () => {
+    try { await window.music.setFavorite('11', '40', false); return false; }
+    catch { return true; }
+  }), true, 'local + merge may not mutate NetEase, even directly through IPC');
+  for (const [tab, expected] of [['local', local], ['cloud', ['40', '41']], ['common', ['40']], ['all', [...local, '41']]]) {
+    await click(filter(tab));
+    await wait(filter(tab) + '[aria-pressed="true"]');
+    assert.deepEqual(await idsIn('#collection-results'), expected);
+  }
+  for (const [width, height] of [[820, 560], [1024, 660], [1440, 900]]) {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      const player = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('app://player'));
+      if (player.isMaximized()) player.unmaximize();
+      player.setContentSize(...size);
+    }, [width, height]);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await checkLayout('#favorite-filters');
+    const bad = await page.locator('#collection-results .track-row').evaluateAll(nodes => nodes.some(node => {
+      const tag = node.querySelector('.fav-origin');
+      const title = node.querySelector('.track-title');
+      if (!tag || !title || !tag.offsetWidth || !title.offsetWidth) return true;
+      const a = title.getBoundingClientRect(), b = tag.getBoundingClientRect();
+      return node.scrollWidth > node.clientWidth + 1 || tag.scrollWidth > tag.clientWidth + 1 ||
+        (a.right > b.left + 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1);
+    }));
+    assert.equal(bad, false, 'overlap or clipping at width ' + width);
+  }
+  await click(filter('common'));
+  await click(row(40) + ' .row-favorite');
+  await counts([5, 3, 2, 0]);
+  await wait('#collection-message');
+  assert.equal(await page.locator('#collection-results .track-row').count(), 0);
+  await click(filter('cloud'));
+  await wait(origin(40, 'cloud'));
+  await click(row(40) + ' .row-favorite');
+  await counts([5, 4, 2, 1]);
+  await wait(origin(40, 'common'));
+  assert.equal(await page.locator(row(40)).count(), 1);
+  assert.deepEqual((await state()).writes, []);
+  assert.deepEqual((await state()).details, [1]);
+  await click('#favorite-configure');
+  await wait(popup + ' .fav-merge-choice input:checked');
+  await checkLayout(popup);
+  await press(popup, 'both');
+  await hidden(popup);
+  await wait(filter('all') + '[aria-pressed="true"]');
+  await counts([5, 4, 2, 1]);
+  await wait(row(41) + ' .row-favorite[data-heart="partial"]');
+  await click('#favorite-configure');
+  await click(mode(popup, 'local'));
+  await click(popup + ' .fav-merge-choice input');
+  await click(popup + ' .fav-save');
+  await hidden(popup);
+  await wait(origin(41, 'cloud'));
+  await exit();
+  const saved = await read();
+  assert.deepEqual(saved.favoriteMerge, ['11']);
+  assert.equal(saved.favoriteModes['11'], 'local');
+  assert.deepEqual(saved.library.lists, previous.library.lists);
+  assert.deepEqual(saved.library.liked.map(item => item.song.id), local);
+  console.log('PASS merge opt-in after login, read-only IPC, exact dedup, 4 source counts, live filtering, 3 layouts and dual mode');
+
+  await launch('11');
+  await click('#nav-collection');
+  await counts([5, 4, 2, 1]);
+  await wait(origin(41, 'cloud'));
+  await click(filter('cloud'));
+  await click(row(40) + ' .track-select');
+  await page.waitForFunction(() => document.querySelector('#audio').currentTime > 0 && !document.querySelector('#audio').paused);
+  await click('#show-queue');
+  await wait('#queue-results .playing');
+  assert.deepEqual(await idsIn('#queue-results'), ['40', '41']);
+  await page.keyboard.press('Escape');
+  await hidden('#queue-dialog');
+  await click('#play-toggle');
+  await state({ offline: true });
+  await click('#favorite-refresh');
+  await wait('#favorite-status .error');
+  await counts([5, 4, 2, 1]);
+  await wait(origin(41, 'cloud'));
+  await state({ offline: false });
+  await click('#favorite-refresh');
+  await hidden('#favorite-status .error');
+  await click('#account-button');
+  await click('#sign-out');
+  await hidden('#account-dialog');
+  await hidden('#favorite-filters');
+  await hidden(row(41));
+  assert.deepEqual(await idsIn('#collection-results'), local);
+  await click('#show-queue');
+  await wait('#queue-results .track-row');
+  assert.deepEqual(await idsIn('#queue-results'), ['40']);
+  await page.keyboard.press('Escape');
+  await hidden('#queue-dialog');
+  await exit();
+  console.log('PASS merged restart, cloud filter playback, offline last known counts, logout and per-row queue ownership');
+
+  await launch('11');
+  await click('#nav-collection');
+  await wait(origin(41, 'cloud'));
+  const snapshot = (await read()).library.liked;
+  await click('#app-settings');
+  await page.locator('.appearance-tab').last().click();
+  await wait(settings + ' .fav-merge-choice input:checked');
+  await click(mode(settings, 'cloud'));
+  await click(settings + ' .fav-merge-choice input');
+  await click(settings + ' .fav-save');
+  await wait(settings + ' .fav-feedback');
+  await click('#appearance-settings-dialog .appearance-close');
+  await wait(origin(41, 'cloud'));
+  await wait(row(41) + ' .row-favorite[data-heart="saved"]');
+  await click(row(40) + ' .row-favorite');
+  await counts([5, 4, 1, 0]);
+  await wait(origin(40, 'local'));
+  await click(row(40) + ' .row-favorite');
+  await counts([5, 4, 2, 1]);
+  await wait(origin(40, 'common'));
+  assert.deepEqual((await state()).writes, [['11', '40', 'false'], ['11', '40', 'true']]);
+  await click('#app-settings');
+  await page.locator('#appearance-settings-dialog .appearance-tab').first().click();
+  await page.locator('#appearance-settings-dialog').getByText('English', { exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  await click('#appearance-settings-dialog .appearance-close');
+  await checkLayout('#favorite-filters');
+  assert.equal(await page.locator(filter('common') + ' span').first().textContent(), 'Both');
+  await click('#favorite-configure');
+  await checkLayout(popup);
+  await click(popup + ' .fav-merge-choice input');
+  await click(popup + ' .fav-save');
+  await hidden(popup);
+  await hidden('#favorite-filters');
+  await checkLayout('#favorite-toolbar');
+  await wait(row(41));
+  assert.deepEqual(await idsIn('#collection-results'), ['41', '40']);
+  await exit();
+  const single = await read();
+  assert.deepEqual(single.library.liked, snapshot);
+  assert.equal(single.favoriteMerge, undefined);
+  assert.equal(single.favoriteModes[11], 'cloud');
+  console.log('PASS NetEase-only + merge writes to the selected side, toggle-off restores the original separate views');
+}
+
 try {
   await launch();
   await checkLayout('.fav-welcome');
@@ -280,8 +459,18 @@ try {
   await click('#favorite-configure');
   await press(popup, 'both');
   await hidden(popup);
+  await counts([205, 2, 203, 0]);
+  await wait(row(2097));
+  await click('#collection-results .load-tracks');
+  await wait(row(2197));
+  assert.equal(await page.locator('#collection-results .track-row').count(), 200);
+  await click('#collection-results .load-tracks');
+  await wait(row(2202));
+  assert.equal((await idsIn('#collection-results')).length, 205);
+  assert.deepEqual((await state()).details.slice(-3), [100, 100, 3]);
+  await hidden('#collection-results .load-tracks');
   await exit();
-  console.log('PASS logout, second account defaults, stale-state protection, per-account restart and 203-song paging');
+  console.log('PASS logout, account isolation, stale states, restart and paging 203 cloud / 205 merged in two clicks');
   const existing = await read();
   delete existing.favoriteModes;
   existing.library.lists = [{ id: 'local-test', name: 'Library', entries: [{ song: song(42), addedAt: 1000 }] }];
@@ -299,6 +488,8 @@ try {
   assert.deepEqual(upgrade.appearance, existing.appearance);
   assert.deepEqual(errors, []);
   console.log('PASS existing profile preserved; no migration or cloud writes on upgrade');
+  await checkMergeUi(upgrade);
+  assert.deepEqual(errors, []);
 } finally {
   if (errors.length) console.error(errors.map(error => error.slice(0, 90)));
   if (app) await app.close().catch(() => {});

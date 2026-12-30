@@ -249,6 +249,40 @@ try {
   await page.locator('#nav-collection').tap();
   await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
   await inspect('favorite-cloud');
+  await page.locator('#favorite-merge-open').tap();
+  await page.locator('#favorite-setup .fav-merge-choice input:checked').waitFor();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#collection-results [data-origin="cloud"]').waitFor();
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('favorite-filters');
+    const fit = await page.evaluate(() => [...document.querySelectorAll(
+      '#favorite-filters button, #collection-results .fav-origin, #collection-results .track-title',
+    )].every(node => node.clientWidth && node.scrollWidth <= node.clientWidth + 1));
+    assert.equal(fit, true, 'favorite filters and origin labels at ' + width);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('#favorite-filters [data-filter="local"]').tap();
+  await page.locator('#collection-message').waitFor();
+  await page.locator('#favorite-filters [data-filter="cloud"]').tap();
+  await page.locator('#collection-results [data-origin="cloud"]').waitFor();
+  await page.locator('#favorite-configure').tap();
+  await page.locator('#favorite-setup [data-mode="local"]').tap();
+  await page.locator('#favorite-setup .fav-merge-choice input').tap();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#collection-results .row-favorite[data-heart="empty"]').tap();
+  await page.locator('#collection-results [data-origin="common"]').waitFor();
+  await page.locator('#favorite-filters [data-filter="common"]').tap();
+  assert.equal(await page.locator('#collection-results .track-row').count(), 1);
+  await page.locator('#collection-results .row-favorite').tap();
+  await page.locator('#collection-message').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.favoriteChanges), []);
+  await page.locator('#favorite-configure').tap();
+  await page.locator('#favorite-setup [data-mode="cloud"]').tap();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#favorite-filters').waitFor({ state: 'hidden' });
+  await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
+  console.log('Mobile merged source tabs, local-only edits and per-row labels passed.');
   await page.locator('#collection-results .row-favorite').tap();
   await page.locator('#collection-message').waitFor();
   assert.deepEqual(await page.evaluate(() => window.favoriteChanges), ['?trackId=610&like=false']);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { LibraryEntry } from '../../shared/contracts.js';
+import type { FavoriteRow } from '../favorite-index.js';
 import { coverFor, formatTime } from '../dom.js';
 import { t } from '../i18n.js';
 import CoverArt from './CoverArt.vue';
@@ -8,7 +8,7 @@ import type { HeartState } from '../favorites.js';
 import { heartAttributes } from '../heart.js';
 
 const props = defineProps<{
-  entry: LibraryEntry & { chartRank?: number };
+  entry: FavoriteRow & { chartRank?: number };
   index: number;
   active: boolean;
   heart: HeartState;
@@ -56,7 +56,7 @@ const labels = computed(() => {
         <span class="track-wave" aria-hidden="true"><i></i><i></i><i></i></span>
       </span>
       <CoverArt class="track-art" :url="coverFor(entry.song)" />
-      <span class="track-text">
+      <span class="track-text" :class="{ 'fav-track': entry.favoriteSource }">
         <span v-if="queue" class="queue-caption">
           <span class="track-title">{{ entry.song.title }}</span>
           <span v-if="entry.song.durationMs" class="queue-extra queue-badge">{{ formatTime(entry.song.durationMs / 1000) }}</span>
@@ -64,6 +64,9 @@ const labels = computed(() => {
         </span>
         <span v-else class="track-title">{{ entry.song.title }}</span>
         <span class="track-subtitle">{{ entry.song.artist }}</span>
+        <span v-if="entry.favoriteSource" class="fav-origin" :data-origin="entry.favoriteSource">
+          <i class="fav-icon" aria-hidden="true"></i>{{ t(`fav.source.${entry.favoriteSource}`) }}
+        </span>
       </span>
       <span class="track-album">{{ entry.song.source === 'demo' ? t('app.demoTracks') : entry.song.album }}</span>
       <span class="track-date">{{ labels.date }}</span>

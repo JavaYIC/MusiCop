@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue';
 import type { FavoriteMode } from '../../shared/contracts.js';
 import { cloudSongId } from '../../shared/favorites.js';
 import type { FavoriteAction, FavoriteView } from '../favorites.js';
+import { favoriteFilters, type FavoriteFilter } from '../favorite-index.js';
 import { t } from '../i18n.js';
 import FavoriteChoice from './FavoriteChoice.vue';
 import './favorites.css';
@@ -11,16 +12,18 @@ const props = defineProps<{
   view: FavoriteView;
   name?: string;
   language: string;
-  choose: (mode: FavoriteMode) => Promise<boolean>;
+  choose: (mode: FavoriteMode, merge?: boolean) => Promise<boolean>;
 }>();
-const emit = defineEmits<{ login: []; refresh: []; closeManager: []; select: [action: FavoriteAction] }>();
+const emit = defineEmits<{ login: []; refresh: []; closeManager: []; select: [action: FavoriteAction]; filter: [filter: FavoriteFilter] }>();
 const setup = ref<HTMLDialogElement>();
 const manage = ref<HTMLDialogElement>();
 const initial = ref<FavoriteMode>();
+const initialMerge = ref(false);
 const modes = ['local', 'cloud', 'both'] as const;
 
-async function open(mode: FavoriteMode): Promise<void> {
+async function open(mode: FavoriteMode, merge = props.view.merged): Promise<void> {
   initial.value = mode;
+  initialMerge.value = mode !== 'both' && merge;
   await nextTick();
   setup.value?.showModal();
 }
@@ -51,7 +54,11 @@ watch(() => props.view.manager, manager => {
     <FavoriteChoice :view="view" :name="name" :choose="choose" :language="language" @login="emit('login')" />
   </Teleport>
   <Teleport to="#favorite-toolbar">
-    <button v-if="view.mode !== 'local' || view.accountUnknown" id="favorite-refresh" class="icon-button" type="button"
+    <button v-if="!view.merged && !view.accountUnknown" id="favorite-merge-open" type="button" aria-haspopup="dialog"
+      :disabled="!view.ready || view.busy" @click="open(view.mode, true)">
+      <i class="fav-icon" aria-hidden="true"></i>{{ t('fav.merge') }}
+    </button>
+    <button v-if="view.mode !== 'local' || view.merged || view.accountUnknown" id="favorite-refresh" class="icon-button" type="button"
       :title="t('fav.refresh')" :aria-label="t('fav.refresh')" :disabled="view.busy || view.read === 'loading'"
       @click="emit('refresh')"><i class="fav-icon" aria-hidden="true"></i></button>
     <button id="favorite-configure" type="button" :data-mode="view.mode" aria-haspopup="dialog"
@@ -63,9 +70,20 @@ watch(() => props.view.manager, manager => {
     <div v-if="view.accountUnknown" class="fav-summary" role="status">
       <span class="error">{{ t('fav.accountUnknown') }}</span>
     </div>
-    <div v-else-if="view.mode !== 'local'" class="fav-summary" role="status" :lang="language">
-      <span v-if="view.mode === 'both'">{{ t('fav.localCount', { count: view.localCount }) }}</span>
-      <span v-if="view.cloudCount != null">{{ t('fav.cloudCount', { count: view.cloudCount }) }}</span>
+    <div v-if="view.merged" class="fav-filter-bar" :lang="language">
+      <div id="favorite-filters" role="group" :aria-label="t('fav.filter')">
+        <button v-for="filter in favoriteFilters" :key="filter" type="button" :data-filter="filter"
+          :aria-pressed="view.filter === filter"
+          :disabled="view.counts[filter] == null && filter !== 'all'"
+          @click="emit('filter', filter)">
+          <span>{{ t(`fav.source.${filter}`) }}</span>
+          <span class="fav-count">{{ view.counts[filter] ?? '—' }}</span>
+        </button>
+      </div>
+      <p class="fav-guide">{{ t(`fav.guide.${view.mode}`) }}</p>
+    </div>
+    <div v-if="!view.accountUnknown && (view.mode !== 'local' || view.merged)" class="fav-summary" role="status" :lang="language">
+      <span v-if="!view.merged && view.cloudCount != null">{{ t('fav.cloudCount', { count: view.cloudCount }) }}</span>
       <span v-if="view.read === 'loading' || view.page === 'loading'">{{ t('fav.loading') }}</span>
       <span v-else-if="view.read === 'failed'" class="error">{{ t(view.cloudCount == null ? 'fav.unconfirmed' : 'fav.stale') }}</span>
       <span v-else-if="view.page === 'failed'" class="error">{{ t('fav.pageFailed') }}</span>
@@ -79,7 +97,7 @@ watch(() => props.view.manager, manager => {
         <span>{{ t(view.first ? 'fav.first' : 'fav.title') }}</span>
         <h2 id="fav-heading">{{ t('fav.question') }}</h2>
       </div>
-      <FavoriteChoice :view="view" :name="name" :choose="choose" :initial="initial" dialog :language="language"
+      <FavoriteChoice :view="view" :name="name" :choose="choose" :initial="initial" :initial-merge="initialMerge" dialog :language="language"
         @login="emit('login')" @close="setup?.close()" />
     </template>
   </dialog>

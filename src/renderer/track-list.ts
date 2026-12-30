@@ -28,7 +28,12 @@ export function trackLists(actions: TrackControls) {
     const start = shallowRef(0);
     const end = shallowRef(100);
     const select = (index: number) => actions.select(index, rows.value, queue);
-    const more = () => { end.value += 100; };
+    const more = () => {
+      end.value += 100;
+      // Local rows can leave only a few cached tracks past the current page.
+      // Fill the rest on the same click without fetching while a full page is ready.
+      if (rows.value.length < end.value && cloudPage?.label()) cloudPage.more();
+    };
     const earlier = () => { start.value = Math.max(0, start.value - 100); };
     createApp({ render: () => h(TrackList, {
       entries: rows.value,

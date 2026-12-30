@@ -210,8 +210,8 @@ mountView('lyric-plugins', () => h(LyricPlugins, {
   onUpdate: (patch: Partial<LyricPreferences>) => appearances.update(patch),
 }));
 const remote = (entry: Route) => entry.view === 'remote' && entry.playlist.source === 'netease';
-const fromAccount = (song?: Song) => login.connected && (remote(route) || (route.view === 'collection' &&
-  (favorites.mode === 'cloud' || (favorites.mode === 'both' && !!song && !localKeys.value.has(songKey(song))))));
+const fromAccount = (song?: Song) => login.connected && (remote(route) ||
+  (route.view === 'collection' && !!song && favorites.fromAccount(song)));
 const homeSession = shallowRef(0);
 const homeActive = shallowRef(true);
 const discoveryView = shallowRef<Route['view']>('home');
@@ -253,7 +253,8 @@ async function retryFavoriteAccount(): Promise<void> {
 
 mountView('favorite-dialogs', () => h(FavoritePanel, {
   view: favoriteView.value, name: login.current?.name, language: language.value,
-  choose: mode => favorites.choose(mode), onLogin: () => login.open(),
+  choose: (mode, merge) => favorites.choose(mode, merge), onLogin: () => login.open(),
+  onFilter: filter => favorites.setFilter(filter),
   onRefresh: () => {
     if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
     else void favorites.refresh();
@@ -661,11 +662,15 @@ function trackChanged(keepHistory = false): void {
 function favoriteChanged(): void {
   const previous = favoriteView.value;
   const view = favorites.view;
-  const reset = previous.owner !== view.owner || previous.mode !== view.mode;
+  const reset = previous.owner !== view.owner || previous.mode !== view.mode ||
+    previous.merged !== view.merged || previous.filter !== view.filter;
   favoriteView.value = view;
   hearts.value = favorites.hearts(localKeys.value);
   updateFavorite();
-  if (route.view === 'collection') renderPersonal('collection', !reset);
+  if (route.view === 'collection') {
+    if (reset) get('collection-view').parentElement!.scrollTop = 0;
+    renderPersonal('collection', !reset, false);
+  }
   else if (reset) favoriteRows([]);
 }
 
@@ -967,19 +972,20 @@ function showLocal(id: string): void {
   setDetail(list.entries);
 }
 
-function renderPersonal(view: 'collection' | 'recent', preserve = false): void {
+function renderPersonal(view: 'collection' | 'recent', preserve = false, refresh = !preserve): void {
   if (view === 'recent') {
     const entries = library.value.recent;
     showText('recent-message', entries.length ? undefined : 'app.recentEmpty');
     recentRows(entries, true, -1, preserve);
     return;
   }
-  if (!preserve) void favorites.refresh(true);
+  if (refresh) void favorites.refresh(true);
   const rows = favorites.entries();
-  const { mode, read, cloudCount } = favorites.view;
-  const empty = !rows.length && (mode === 'local' || (read === 'ready' && cloudCount === 0));
-  showText('collection-message', empty ? 'app.collectionEmpty' : undefined);
-  favoriteRows(rows, mode === 'local', -1, preserve);
+  const { mode, merged, read, filter, counts, cloudCount } = favorites.view;
+  const empty = merged ? counts[filter] === 0 && (filter === 'local' || read === 'ready')
+    : !rows.length && (mode === 'local' || (read === 'ready' && cloudCount === 0));
+  showText('collection-message', !empty ? undefined : filter === 'all' ? 'app.collectionEmpty' : `fav.none.${filter}`);
+  favoriteRows(rows, !merged && mode === 'local', -1, preserve);
   void favorites.loadPage(true);
 }
 
