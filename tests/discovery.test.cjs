@@ -144,11 +144,13 @@ test('only the matching podcast recording is eligible, even on a page of preview
   const result = discoveryResult(episodes, { code: 200, more: true, programs: [program, program, ...skipped] });
   assert.equal(result.next, skipped.length + 2);
   assert.deepEqual(result.items, [{ id: '11', source: 'podcast', title: 'Episode 01', album: 'Radio', artist: 'Host',
-    durationMs: 142000, publishedAt: program.createTime, cover: undefined }]);
+    durationMs: 142000, publishedAt: program.createTime, cover: undefined, radioId: '42', programId: '899' }]);
   const { normalizeLibrary } = require('../.test-build/shared/ui-state.js');
   const saved = normalizeLibrary({ liked: [result.items[0], { ...result.items[0], id: 'invalid' },
     { ...result.items[0], source: 'netease' }].map(song => ({ addedAt: 1, song })) });
   assert.deepEqual(saved.liked.map(entry => entry.song.source), ['podcast', 'netease']);
+  assert.equal(saved.liked[0].song.programId, '899');
+  assert.equal(saved.liked[1].song.programId, undefined);
 });
 
 test('desktop program lookup requests a specific public radio without reading a session or searching music', async () => {

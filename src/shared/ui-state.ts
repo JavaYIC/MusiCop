@@ -120,6 +120,9 @@ function entries(value: unknown, limit: number, mode: ReadMode): LibraryEntry[] 
       addedAt: number(source.addedAt) <= 8.64e15 ? number(source.addedAt) : 0,
       song: {
         id, title, source: song.source, artist: boundedText(song.artist, 240),
+        ...(song.source === 'podcast' && typeof song.radioId === 'string' && /^[1-9]\d{0,19}$/.test(song.radioId) &&
+          typeof song.programId === 'string' && /^[1-9]\d{0,19}$/.test(song.programId)
+          ? { radioId: song.radioId, programId: song.programId } : {}),
         ...(song.source === 'netease' && typeof song.artistId === 'string' && /^[1-9]\d{0,18}$/.test(song.artistId)
           ? { artistId: song.artistId } : {}),
         ...(song.source === 'netease' && (song.catalogueQuality === 'HQ' || song.catalogueQuality === 'SQ' || song.catalogueQuality === 'Hi-Res')

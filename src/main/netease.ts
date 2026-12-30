@@ -20,6 +20,8 @@ import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, releaseKeywo
 import { SourceCircuit } from '../shared/source-circuit.js';
 import { isFavoriteId, orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 import type { CloudPlaylistResult } from '../shared/contracts.js';
+import { episodeKey, type EpisodeKey } from '../shared/podcast-downloads.js';
+import { permittedDownload, PodcastError, publicEpisode } from './podcast-grant.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -378,6 +380,33 @@ export class NeteaseProvider {
     const page = discoveryResult(query, data, song);
     if (page.kind === 'artist' || page.kind === 'album') metadata.remember(page.items);
     return page;
+  }
+
+  async podcastGrant(selection: EpisodeKey, signal: AbortSignal) {
+    const key = episodeKey(selection);
+    if (!key) throw new PodcastError('changed');
+    signal.throwIfAborted();
+    const client = this.client();
+    try {
+      // Public programs only. Neither a user session nor a playback URL is
+      // forwarded to the download endpoint, including on retry or resume.
+      const detail = await request(() => client.dj_program_detail({ ...requestOptions, id: key.programId }));
+      signal.throwIfAborted();
+      if (detail.status !== 200) throw new PodcastError('network');
+      const episode = publicEpisode(key, record(detail.body).program);
+      const reply = await request(() => client.song_download_url_v1({
+        ...requestOptions, id: episode.id, level: 'standard' as NeteaseApi.SoundQualityType,
+      }));
+      signal.throwIfAborted();
+      if (reply.status !== 200) throw new PodcastError('network');
+      return permittedDownload(episode, record(reply.body).data);
+    } catch (error) {
+      if (error instanceof NeteaseError) {
+        if ([406, 429].includes(error.statusCode ?? 0)) throw new PodcastError('busy');
+        throw new PodcastError(error.temporary ? 'network' : 'restricted');
+      }
+      throw error;
+    }
   }
 
   async charts() {

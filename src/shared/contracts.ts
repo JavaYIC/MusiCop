@@ -12,6 +12,9 @@ export interface Song {
   artist: string;
   /** Display hints from the catalogue. Never used to authorize media. */
   artistId?: string;
+  /** A podcast recording can be listed in the library after its catalogue page closes. */
+  radioId?: string;
+  programId?: string;
   catalogueQuality?: 'HQ' | 'SQ' | 'Hi-Res';
   album: string;
   isrc?: string;

@@ -38,7 +38,7 @@ export interface Podcast {
   summary: string;
   episodes: number;
 }
-export interface PodcastEpisode extends Song { source: 'podcast'; publishedAt?: number }
+export interface PodcastEpisode extends Song { source: 'podcast'; radioId: string; publishedAt?: number }
 export type DiscoveryQuery =
   | { kind: 'podcasts'; category: number; query: string; cursor: number }
   | { kind: 'episodes'; id: string; ascending: boolean; cursor: number }
@@ -169,7 +169,8 @@ function episode(item: Record<string, unknown>, radioId: string): PodcastEpisode
       (item.programFeeType !== undefined && item.programFeeType !== 0 && item.buyed !== true) ||
       item.preview || item.freeTrialInfo || recording.freeTrialInfo) return;
   const date = number(item.createTime);
-  return { id, title, source: 'podcast', artist: label(record(item.dj).nickname) || label(radio.name),
+  return { id, title, source: 'podcast', radioId, programId: identifier(item.id) || undefined,
+    artist: label(record(item.dj).nickname) || label(radio.name),
     album: label(radio.name), cover: neteaseCdnUrl(item.coverUrl ?? radio.picUrl)?.href,
     publishedAt: date && date < 8.64e15 ? date : undefined,
     durationMs: number(recording.duration) || number(item.duration) };
