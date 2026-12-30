@@ -138,6 +138,148 @@ const counts = async expected => {
   }, expected);
 };
 
+async function checkSyncUi() {
+  const profileState = await read();
+  const original = profileState.library;
+  const demo = original.liked.find(entry => entry.song.source === 'demo');
+  assert.ok(demo);
+  profileState.favoriteModes['11'] = 'local';
+  delete profileState.favoriteMerge;
+  delete original.favoriteSync;
+  original.liked = [song(40), song(45), song(46), { ...song(49), title: song(42).title }]
+    .map(item => ({ song: item, addedAt: 1000 })).concat(demo);
+  await writeFile(file, JSON.stringify(profileState));
+  const dialog = '#favorite-sync-dialog';
+  const stage = value => dialog + '[data-stage="' + value + '"]';
+  const result = value => dialog + '[data-result="' + value + '"]';
+  const item = id => dialog + ' [data-sync-id="' + id + '"]';
+  const group = key => dialog + ' button[data-group="' + key + '"]';
+  const remote = list => app.evaluate(({}, values) => { globalThis.favoriteSmoke.libs['11'] = new Set(values); }, list);
+  const openPreview = async () => { await click('#favorite-sync'); await wait(stage('preview')); };
+  const selected = async id => page.locator(item(id) + ' input').isChecked();
+  const groupCounts = async expected => {
+    assert.deepEqual(await page.locator(dialog + ' .sync-groups strong').allTextContents(), expected.map(String));
+  };
+  await launch('11');
+  await click('#nav-collection');
+  await wait(row(45));
+  await click('#favorite-sync');
+  await wait(mode(popup, 'both') + ' input:checked');
+  await checkLayout(popup);
+  await page.keyboard.press('Escape');
+  await hidden(popup);
+  assert.equal((await state()).reads, 0);
+  assert.equal((await read()).favoriteModes['11'], 'local');
+  await remote(['40','41','42','43']);
+  await click('#favorite-sync');
+  await click(popup + ' .fav-save');
+  await hidden(popup);
+  await wait(origin(41, 'cloud'));
+  await openPreview();
+  await groupCounts([2,2,2,1]);
+  for (const [width, height] of [[820,560],[1024,660],[1440,900]]) {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      const player = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('app://player'));
+      if (player.isMaximized()) player.unmaximize();
+      player.setContentSize(...size);
+    }, [width,height]);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await checkLayout(dialog);
+    assert.ok(await page.locator(dialog).evaluate(node => {
+      const body = node.querySelector('.sync-list').getBoundingClientRect();
+      const footer = node.querySelector('footer').getBoundingClientRect();
+      return body.height >= 100 && body.bottom <= footer.top && footer.bottom <= innerHeight;
+    }));
+  }
+  await click(group('conflict'));
+  assert.equal(await selected(42), false);
+  assert.equal(await selected(49), false);
+  assert.equal(await page.locator('#sync-bulk').count(), 0);
+  await wait(item(49) + '[data-reason="edition"]');
+  await click(group('skipped'));
+  await wait(dialog + ' [data-reason="unsupported"]');
+  await click('#sync-clear');
+  await click('#sync-review');
+  await wait(stage('review'));
+  await page.keyboard.press('Escape');
+  await wait(stage('preview'));
+  await page.keyboard.press('Escape');
+  await hidden(dialog);
+  assert.deepEqual((await read()).library.liked, original.liked);
+  assert.deepEqual((await state()).writes, []);
+
+  await openPreview();
+  await click('#sync-review');
+  await remote(['40','41','42','44']);
+  await click('#sync-apply');
+  await wait(result('changed'));
+  assert.deepEqual((await state()).writes, []);
+  assert.deepEqual((await read()).library.liked, original.liked);
+  await remote(['40','41','42','43']);
+  await click('#sync-again');
+  await wait(stage('preview'));
+  await click(group('cloud'));
+  await click('#sync-bulk');
+  assert.equal(await selected(45), false);
+  await click(item(45));
+  await click(group('conflict'));
+  await click(item(42));
+  await click('#sync-review');
+  await checkLayout(dialog);
+  assert.deepEqual(await page.locator('.sync-totals strong').allTextContents(), ['+3','+1']);
+  await click('#sync-apply');
+  await wait(result('done'));
+  assert.deepEqual((await state()).writes, [['11','45','true']]);
+  await click('#sync-close');
+  await hidden(dialog);
+  await counts([8,8,5,5]);
+  await wait(origin(42,'common'));
+  await wait(origin(49,'local'));
+  const committed = (await read()).library;
+  assert.deepEqual(committed.liked.slice(-original.liked.length), original.liked);
+  assert.deepEqual(committed.lists, original.lists);
+  assert.deepEqual(committed.pinned, original.pinned);
+  assert.deepEqual(new Set(committed.favoriteSync[11]), new Set(['40','41','42','43','45']));
+  await exit();
+  console.log('PASS gated sync, staged preview, 3 layouts, conflict decisions, zero-write cancellation, freshness and verified 3+1');
+
+  await launch('11');
+  await click('#nav-collection');
+  await wait(origin(45,'local'));
+  await openPreview();
+  await click(group('conflict'));
+  await wait(item(45) + '[data-reason="separated"]');
+  assert.equal(await selected(45), false);
+  await click('#sync-clear');
+  await click(item(45));
+  await state({ reject: true });
+  await click('#sync-review');
+  await click('#sync-apply');
+  await wait(result('writeFailed'));
+  assert.deepEqual((await state()).writes, [['11','45','true']]);
+  await state({ offline: true });
+  await click('#sync-again');
+  await wait(result('readFailed'));
+  await state({ offline: false, large: true });
+  await click('#sync-again');
+  await wait(stage('preview'));
+  assert.equal(await page.locator('.sync-list .sync-track').count(), 32);
+  await click('.sync-pager button:last-child');
+  await wait(item(2032));
+  await page.locator('#sync-search').fill('2202');
+  await wait(item(2202));
+  assert.equal(await page.locator('.sync-list .sync-track').count(), 1);
+  await click('#sync-bulk');
+  assert.equal(await selected(2202), false);
+  await click('#sync-cancel');
+  await hidden(dialog);
+  await exit();
+  const final = (await read()).library;
+  assert.deepEqual(final.liked, committed.liked);
+  assert.deepEqual(final.favoriteSync, committed.favoriteSync);
+  console.log('PASS persisted conflict guard, rejected writes, offline stop, 203-song preview, paged search and filtered selection');
+}
+
 async function checkMergeUi(previous) {
   // Exactly one overlap, one same-named edition and one demo. No user profile
   // or network service is involved.
@@ -489,6 +631,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS existing profile preserved; no migration or cloud writes on upgrade');
   await checkMergeUi(upgrade);
+  await checkSyncUi();
   assert.deepEqual(errors, []);
 } finally {
   if (errors.length) console.error(errors.map(error => error.slice(0, 90)));

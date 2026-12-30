@@ -27,6 +27,7 @@ export interface SyncPlan {
   capacity: number;
   guarded: ReadonlySet<string>;
   hasHistory: boolean;
+  historyChanged: boolean;
 }
 
 function editionKey(song: Song): string | undefined {
@@ -56,6 +57,7 @@ export function planFavoriteSync(
   const plan: SyncPlan = {
     local: [], cloud: [], conflict: [], skipped: [], shared: 0,
     capacity: Math.max(0, libraryLimits.tracks - entries.length), guarded, hasHistory: previous.length > 0,
+    historyChanged: false,
   };
   for (const { song } of entries) {
     const id = cloudSongId(song);
@@ -78,6 +80,7 @@ export function planFavoriteSync(
   // Keep a previously shared ID guarded for as long as either copy survives.
   // A skipped conflict must not turn into a default addition next time.
   for (const id of previous) if (ids.has(id) || local.has(id)) guarded.add(id);
+  plan.historyChanged = guarded.size !== previous.length || previous.some(id => !guarded.has(id));
   const classify = (song: Song, to: SyncCandidate['to'], other: Map<string, Song>) => {
     const id = song.id;
     const counterpart = other.get(editionKey(song) ?? '');

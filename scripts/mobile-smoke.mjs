@@ -141,9 +141,11 @@ try {
         if (options.authenticated && signedIn && api.pathname === '/api/song/detail/' && api.searchParams.get('ids') === '[610]') {
           return { status: 200, data: { code: 200, songs: [{ id: 610, name: 'Private track', dt: 24000 }] } };
         }
-        if (options.authenticated && signedIn && api.pathname === '/api/radio/like' && api.search === '?trackId=610&like=false') {
+        if (options.authenticated && signedIn && api.pathname === '/api/radio/like' &&
+            ['?trackId=610&like=false','?trackId=610&like=true'].includes(api.search)) {
           window.favoriteChanges.push(api.search);
-          liked.delete('610');
+          if (api.searchParams.get('like') === 'true') liked.add('610');
+          else liked.delete('610');
           return { status: 200, data: { code: 200 } };
         }
         if (api.pathname === '/api/user/playlist' && options.authenticated && signedIn) {
@@ -283,9 +285,58 @@ try {
   await page.locator('#favorite-filters').waitFor({ state: 'hidden' });
   await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
   console.log('Mobile merged source tabs, local-only edits and per-row labels passed.');
+  await page.locator('#favorite-sync').tap();
+  await page.locator('#favorite-setup [data-mode="both"] input:checked').waitFor();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#collection-results .row-favorite[data-heart="partial"]').waitFor();
+  await page.locator('#favorite-sync').tap();
+  const preview = page.locator('#favorite-sync-dialog[data-stage="preview"]');
+  await preview.locator('[data-sync-id="610"][data-to="local"] input:checked').waitFor();
+  for (const [width,height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await inspect('favorite-sync');
+    const fit = await preview.evaluate(node => {
+      const footer = node.querySelector('footer').getBoundingClientRect();
+      return footer.bottom <= innerHeight && footer.top > node.querySelector('header').getBoundingClientRect().bottom &&
+        [...node.querySelectorAll('button,.sync-workspace,.sync-track')].every(el => el.scrollWidth <= el.clientWidth + 1);
+    });
+    assert.equal(fit, true, 'sync preview at ' + width);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('#sync-review').tap();
+  await inspect('favorite-review');
+  assert.deepEqual(await page.evaluate(() => window.favoriteChanges), []);
+  await page.locator('#sync-apply').tap();
+  await page.locator('#favorite-sync-dialog[data-result="done"] #sync-close').tap();
+  await page.locator('#collection-results [data-origin="common"]').waitFor();
+  await page.locator('#favorite-sync').tap();
+  await preview.waitFor();
+  assert.equal(await preview.locator('#sync-review, #sync-apply, #sync-clear').count(), 0);
+  await preview.locator('#sync-cancel').tap();
+  await page.locator('#collection-results .row-favorite').tap();
+  await page.locator('#favorite-manage [data-action="removeCloud"]').tap();
+  await page.locator('#collection-results [data-origin="local"]').waitFor();
+  await page.locator('#favorite-sync').tap();
+  const conflict = preview.locator('[data-reason="separated"][data-to="cloud"] input');
+  await conflict.waitFor();
+  assert.equal(await conflict.isChecked(), false);
+  await conflict.tap();
+  await page.locator('#sync-review').tap();
+  await page.locator('#sync-apply').tap();
+  await page.locator('#favorite-sync-dialog[data-result="done"] #sync-close').tap();
+  assert.deepEqual(await page.evaluate(() => window.favoriteChanges), ['?trackId=610&like=false','?trackId=610&like=true']);
+  await page.locator('#collection-results .row-favorite').tap();
+  await page.locator('#favorite-manage [data-action="removeLocal"]').tap();
+  await page.locator('#collection-results [data-origin="cloud"]').waitFor();
+  await page.locator('#favorite-configure').tap();
+  await page.locator('#favorite-setup [data-mode="cloud"]').tap();
+  await page.locator('#favorite-setup .fav-save').tap();
+  await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
+  console.log('Mobile two-way sync, read-only preview, explicit conflict repair and eight viewports passed.');
   await page.locator('#collection-results .row-favorite').tap();
   await page.locator('#collection-message').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.favoriteChanges), ['?trackId=610&like=false']);
+  assert.deepEqual(await page.evaluate(() => window.favoriteChanges),
+    ['?trackId=610&like=false','?trackId=610&like=true','?trackId=610&like=false']);
   await page.locator('#favorite-configure').tap();
   await inspect('favorite-chooser');
   await page.locator('#favorite-setup [data-mode="local"]').tap();

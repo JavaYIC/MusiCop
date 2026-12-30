@@ -112,7 +112,6 @@ async function flushChanges(): Promise<boolean> {
   const saved = await flushSaves(appearanceWrites, libraryWrites);
   return saved && !changedWhileReadOnly;
 }
-api.onBeforeClose?.(flushChanges);
 storageRetry.addEventListener('click', async () => {
   storageRetry.disabled = true;
   try { await flushChanges(); }
@@ -145,6 +144,10 @@ const favorites = new Favorites(api, state, library,
   async () => !changedWhileReadOnly && await libraryWrites.flush(),
   favoriteChanged, key => notify(t(`fav.${key}`)));
 const favoriteView = shallowRef(favorites.view);
+api.onBeforeClose?.(() => {
+  favorites.cancelSync();
+  return flushChanges();
+});
 const hearts = shallowRef(favorites.hearts(localKeys.value));
 const toggleFavorite = (song: Song) => {
   if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
@@ -254,6 +257,9 @@ async function retryFavoriteAccount(): Promise<void> {
 mountView('favorite-dialogs', () => h(FavoritePanel, {
   view: favoriteView.value, name: login.current?.name, language: language.value,
   choose: (mode, merge) => favorites.choose(mode, merge), onLogin: () => login.open(),
+  onPreviewSync: () => { void favorites.previewSync(); },
+  onApplySync: (plan, selection) => { void favorites.applySync(plan, selection); },
+  onCancelSync: () => favorites.cancelSync(),
   onFilter: filter => favorites.setFilter(filter),
   onRefresh: () => {
     if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
@@ -665,6 +671,9 @@ function favoriteChanged(): void {
   const reset = previous.owner !== view.owner || previous.mode !== view.mode ||
     previous.merged !== view.merged || previous.filter !== view.filter;
   favoriteView.value = view;
+  // Progress does not change a row. Keep a large collection out of the per-track update path.
+  if (!reset && previous.sync?.phase === view.sync?.phase &&
+      (view.sync?.phase === 'reading' || view.sync?.phase === 'applying')) return;
   hearts.value = favorites.hearts(localKeys.value);
   updateFavorite();
   if (route.view === 'collection') {

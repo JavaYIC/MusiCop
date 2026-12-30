@@ -56,9 +56,10 @@
 }
 #collection-view .view-header { flex-wrap: wrap; }
 #favorite-toolbar { gap: 5px; }
+#favorite-sync > .fav-icon { --fav-glyph: url('@tabler/icons/outline/arrows-exchange.svg?inline'); }
 .fav-summary { margin: -7px 0 15px; gap: 4px 18px; }
 .fav-owner { justify-content: space-between; }
-.fav-picks button, #favorite-configure, #favorite-merge-open, .fav-actions button {
+.fav-picks button, #favorite-configure, #favorite-merge-open, #favorite-sync, .fav-actions button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -73,7 +74,7 @@
   text-align: start;
 }
 #favorite-configure { background: var(--fav-tint); color: var(--fav-ink); border-color: transparent; }
-.fav-picks button:hover, #favorite-configure:hover, #favorite-merge-open:hover, .fav-actions button:hover {
+.fav-picks button:hover, #favorite-configure:hover, #favorite-merge-open:hover, #favorite-sync:hover, .fav-actions button:hover {
   border-color: var(--fav-line);
   color: var(--fav-ink);
   background: var(--fav-tint);
@@ -278,7 +279,7 @@
   .fav-origin[data-origin="common"] { background: none; }
   .fav-origin[data-origin="unconfirmed"] { white-space: normal; }
   #favorite-toolbar { gap: 4px; }
-  #favorite-configure, #favorite-merge-open { font-size: 12px; padding-inline: 8px; }
+  #favorite-configure, #favorite-merge-open, #favorite-sync { font-size: 12px; padding-inline: 8px; }
 }
 
 @media (max-width: 560px) {

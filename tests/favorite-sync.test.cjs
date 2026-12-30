@@ -95,6 +95,7 @@ test('two-way sync commits the device first, verifies the cloud and is idempoten
   events.length = 0;
   const again = await preview();
   assert.equal(again.shared, 3);
+  assert.equal(again.historyChanged, false);
   assert.equal(defaultSelection(again).size, 0);
   await model.applySync(again, ids());
   assert.deepEqual(events, ['ids:11','ids:11']);
@@ -104,6 +105,7 @@ test('a confirmed baseline catches later removals, keeps conflicts on skip and s
   const { model, local, remote, events, preview } = await prepare([1,2],[1,2]);
   const plan = await preview();
   assert.equal(local.value.favoriteSync, undefined);
+  assert.equal(plan.historyChanged, true);
   await model.applySync(plan, ids());
   local.toggleLiked(song(1));
   remote.delete('2');

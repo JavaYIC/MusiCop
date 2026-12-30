@@ -6,6 +6,8 @@ import type { FavoriteAction, FavoriteView } from '../favorites.js';
 import { favoriteFilters, type FavoriteFilter } from '../favorite-index.js';
 import { t } from '../i18n.js';
 import FavoriteChoice from './FavoriteChoice.vue';
+import FavoriteSyncDialog from './FavoriteSyncDialog.vue';
+import type { SyncPlan } from '../favorite-sync-plan.js';
 import './favorites.css';
 
 const props = defineProps<{
@@ -14,14 +16,19 @@ const props = defineProps<{
   language: string;
   choose: (mode: FavoriteMode, merge?: boolean) => Promise<boolean>;
 }>();
-const emit = defineEmits<{ login: []; refresh: []; closeManager: []; select: [action: FavoriteAction]; filter: [filter: FavoriteFilter] }>();
+const emit = defineEmits<{
+  login: []; refresh: []; closeManager: []; select: [action: FavoriteAction]; filter: [filter: FavoriteFilter];
+  previewSync: []; applySync: [plan: SyncPlan, selection: ReadonlySet<string>]; cancelSync: [];
+}>();
 const setup = ref<HTMLDialogElement>();
 const manage = ref<HTMLDialogElement>();
 const initial = ref<FavoriteMode>();
 const initialMerge = ref(false);
+const syncIntro = ref(false);
 const modes = ['local', 'cloud', 'both'] as const;
 
-async function open(mode: FavoriteMode, merge = props.view.merged): Promise<void> {
+async function open(mode: FavoriteMode, merge = props.view.merged, forSync = false): Promise<void> {
+  syncIntro.value = forSync;
   initial.value = mode;
   initialMerge.value = mode !== 'both' && merge;
   await nextTick();
@@ -54,6 +61,12 @@ watch(() => props.view.manager, manager => {
     <FavoriteChoice :view="view" :name="name" :choose="choose" :language="language" @login="emit('login')" />
   </Teleport>
   <Teleport to="#favorite-toolbar">
+    <button v-if="!view.accountUnknown" id="favorite-sync" type="button" aria-haspopup="dialog"
+      :disabled="!view.ready || view.busy || view.readOnly || view.read === 'loading'"
+      :title="t(view.readOnly ? 'app.storageUnavailable' : 'sync.title')"
+      @click="view.mode === 'both' ? emit('previewSync') : open('both', false, true)">
+      <i class="fav-icon" aria-hidden="true"></i>{{ t('sync.open') }}
+    </button>
     <button v-if="!view.merged && !view.accountUnknown" id="favorite-merge-open" type="button" aria-haspopup="dialog"
       :disabled="!view.ready || view.busy" @click="open(view.mode, true)">
       <i class="fav-icon" aria-hidden="true"></i>{{ t('fav.merge') }}
@@ -94,13 +107,16 @@ watch(() => props.view.manager, manager => {
     :lang="language" @close="initial = undefined" @cancel="view.saving && $event.preventDefault()">
     <template v-if="initial">
       <div class="fav-heading">
-        <span>{{ t(view.first ? 'fav.first' : 'fav.title') }}</span>
+        <span>{{ t(syncIntro ? 'sync.title' : view.first ? 'fav.first' : 'fav.title') }}</span>
         <h2 id="fav-heading">{{ t('fav.question') }}</h2>
+        <p v-if="syncIntro">{{ t('sync.enable') }}</p>
       </div>
       <FavoriteChoice :view="view" :name="name" :choose="choose" :initial="initial" :initial-merge="initialMerge" dialog :language="language"
         @login="emit('login')" @close="setup?.close()" />
     </template>
   </dialog>
+  <FavoriteSyncDialog :state="view.sync" :name="name" :language="language"
+    @preview="emit('previewSync')" @apply="(plan, selection) => emit('applySync', plan, selection)" @cancel="emit('cancelSync')" />
   <dialog ref="manage" id="favorite-manage" class="dialog fav-dialog" :lang="language" aria-labelledby="fav-song"
     @cancel.prevent="emit('closeManager')">
     <template v-if="view.manager">
