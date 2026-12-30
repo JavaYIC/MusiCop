@@ -56,7 +56,7 @@ test('docking matches the mini player width, flips near edges and falls back if 
   const top = attachPalette(mini, left, 'above');
   assert.equal(top.bounds.x, mini.x);
   assert.equal(top.bounds.width, mini.width);
-  assert.equal(top.bounds.y + top.bounds.height + 4, mini.y);
+  assert.equal(top.bounds.y + top.bounds.height, mini.y);
   assert.equal(attachPalette({ ...mini, y: left.y }, left, 'above').side, 'below');
   assert.equal(attachPalette({ ...mini, y: left.y+10 }, left, 'above',
     freePalette(5, left, { x: mini.x, y: left.y+4 })).side, 'below');
@@ -64,7 +64,27 @@ test('docking matches the mini player width, flips near edges and falls back if 
   assert.equal(attachPalette({ ...mini, y: left.y, height: left.height }, left, 'above'), undefined);
   const resized = attachPalette({ ...mini, width: 561 }, left, 'below');
   assert.equal(resized.bounds.width, 561);
-  assert.equal(resized.bounds.y, mini.y + mini.height + 4);
+  assert.equal(resized.bounds.y, mini.y + mini.height);
+});
+
+test('both drag directions share an exact seam even if the strip only just fits', () => {
+  const strip = freePalette(5, left);
+  const area = { ...left, height: mini.height + strip.height };
+  for (const side of ['above', 'below']) {
+    const player = { ...mini, width: 281, y: area.y + (side === 'above' ? strip.height : 0) };
+    const dock = attachPalette(player, area, side);
+    assert.equal(dock.side, side);
+    assert.equal(dock.bounds.x, player.x);
+    assert.equal(dock.bounds.width, player.width);
+    const upper = side === 'above' ? dock.bounds : player;
+    const lower = side === 'above' ? player : dock.bounds;
+    assert.equal(upper.y + upper.height, lower.y);
+    assert.equal(upper.y, area.y);
+    assert.equal(lower.y + lower.height, area.y + area.height);
+    const proposed = { ...player, y: player.y + (side === 'above' ? -9 : 9) };
+    assert.deepEqual(attachPlayer(proposed, dock.bounds, area, false), { bounds: player, side });
+    assert.deepEqual(attachPalette(player, area, side, dock.bounds), dock);
+  }
 });
 
 test('a strip attaches from either side with hysteresis and detaches when dragged away', () => {
@@ -81,7 +101,7 @@ test('a strip attaches from either side with hysteresis and detaches when dragge
 test('dragging the player to the strip aligns it without jumping to another monitor', () => {
   const anchor = { ...freePalette(5, left), x: -690, y: 171 };
   const joined = attachPlayer(mini, anchor, left, false);
-  assert.deepEqual(joined.bounds, { ...mini, x: -690, y: 261 });
+  assert.deepEqual(joined.bounds, { ...mini, x: -690, y: anchor.y + anchor.height });
   assert.equal(joined.side, 'above');
   assert.equal(attachPlayer(mini, anchor, main, true), undefined);
   assert.equal(attachPlayer({ ...mini, y: 87 }, anchor, left, false).side, 'below');

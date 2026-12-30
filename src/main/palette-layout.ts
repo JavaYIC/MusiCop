@@ -1,7 +1,6 @@
 import type { Point, Rectangle } from 'electron';
 
 // All coordinates here and in desktop-windows are work-area DIPs, including negative origins.
-const gap = 4;
 const margin = 24;
 const stripHeight = 86;
 const edge = 12;
@@ -44,7 +43,7 @@ export function freePalette(count: number, area: Rectangle, origin?: Point, drag
 }
 
 function docked(player: Rectangle, area: Rectangle, height: number, side: 'above' | 'below'): PalettePlacement {
-  const y = side === 'above' ? player.y - gap - height : player.y + player.height + gap;
+  const y = side === 'above' ? player.y - height : player.y + player.height;
   return { bounds: fitWindow({ ...player, y, height }, area), side };
 }
 
@@ -57,8 +56,8 @@ export function attachPalette(player: Rectangle, area: Rectangle, preferred: 'ab
                               proposed?: Rectangle, latched = false): PalettePlacement | undefined {
   const height = Math.min(area.height, stripHeight);
   if (proposed && !aligned(proposed, player)) return;
-  const top = player.y - area.y >= height + gap;
-  const bottom = area.y + area.height - player.y - player.height >= height + gap;
+  const top = player.y - area.y >= height;
+  const bottom = area.y + area.height - player.y - player.height >= height;
   if (!top && !bottom) return;
   const choices = [
     ...(top ? [docked(player, area, height, 'above')] : []),
@@ -77,7 +76,7 @@ export function attachPlayer(player: Rectangle, palette: Rectangle, area: Rectan
       palette.y + palette.height <= area.y || palette.y >= area.y + area.height) return;
   const limit = latched ? release : snap;
   for (const side of ['above', 'below'] as const) {
-    const y = side === 'above' ? palette.y + palette.height + gap : palette.y - player.height - gap;
+    const y = side === 'above' ? palette.y + palette.height : palette.y - player.height;
     if (Math.abs(y - player.y) > limit) continue;
     const bounds = fitWindow({ ...player, x: palette.x, y }, area);
     if (bounds.y === y) return { bounds, side };

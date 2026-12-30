@@ -241,20 +241,23 @@ try {
   const stuck = await box(hudWin);
   assert.equal(stuck.width, mini.width, JSON.stringify(stuck));
   assert.equal(stuck.x,mini.x);
-  assert.equal(stuck.y + stuck.height + 4, mini.y);
+  assert.equal(stuck.y + stuck.height, mini.y);
+  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderBottomLeftRadius), '0px');
   await layout(280);
   const top = { ...mini, y:firstArea.y+5, x:mini.x+30, width:356 };
   await mainWin.evaluate((w,b) => w.setBounds(b), top);
   await waitFor(async () => {
     const b = await box(hudWin);
-    return b.width === top.width && b.x === top.x && b.y === top.y + top.height + 4;
+    return b.width === top.width && b.x === top.x && b.y === top.y + top.height;
   }, 'mini player dock and flip');
+  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderTopLeftRadius), '0px');
   // A small adjustment inside the release threshold must not accidentally detach it.
   await dragTo({ x: top.x + 20, y: top.y + top.height + 24 });
   assert.equal((await box(hudWin)).x, top.x);
   await dragTo(free);
   assert.equal((await box(hudWin)).x, free.x);
   assert.equal((await box(hudWin)).width, pos.width);
+  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderTopLeftRadius), '18px');
   await page.evaluate(() => window.music.desktopCommand('normal'));
   await page.waitForFunction(() => window.innerWidth >= 820);
   assert.deepEqual(await copies(), [first[0]]);
@@ -302,7 +305,7 @@ try {
   await page.evaluate(() => window.music.desktopCommand('cover-release'));
   await waitFor(async () => {
     const m = await box(mainWin), h = await box(hudWin);
-    return m.x === pos.x && m.x === h.x && m.width === h.width && m.y + m.height + 4 === h.y;
+    return m.x === pos.x && m.x === h.x && m.width === h.width && m.y + m.height === h.y;
   }, 'reverse docking from mini player');
   await page.evaluate(() => window.music.desktopCommand('normal'));
   await page.waitForFunction(() => window.innerWidth >= 820);
