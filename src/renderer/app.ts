@@ -4,6 +4,9 @@ import { AppearanceController } from './appearance.js';
 import { NowPage } from './refined/now-page.js';
 import PlaylistActions from './components/PlaylistActions.vue';
 import PlaylistCatalog from './components/PlaylistCatalog.vue';
+import PlaylistPage from './components/PlaylistPage.vue';
+import type { PlaylistPageInfo } from './playlist-page.js';
+import { playlistEntries } from '../shared/playlist-detail.js';
 import CoastHome from './components/CoastHome.vue';
 import ChartBrowser from './components/ChartBrowser.vue';
 import PlaylistSquare from './discovery/PlaylistSquare.vue';
@@ -29,7 +32,7 @@ import { bindSearch } from './search-history.js';
 import { bindQueuePanel } from './queue-panel.js';
 import './shell-chrome.css';
 import './library-player.css';
-import { coverFor, errorDetail, formatTime, get, message, setImage } from './dom.js';
+import { coverFor, errorDetail, get, message } from './dom.js';
 import { clearLocalization, getLanguage, localize, localizeAttribute, onLanguageChange, t, translateApiMessage, type MessageKey } from './i18n.js';
 import { Library, songKey } from './library.js';
 import { Favorites } from './favorites.js';
@@ -60,13 +63,7 @@ const api = window.music;
 const root = document.documentElement;
 const searchInput = get<HTMLInputElement>('search-input');
 const playSamples = get<HTMLButtonElement>('play-samples');
-const playlistFilter = get<HTMLInputElement>('playlist-filter');
-const playlistTracks = get('playlist-tracks');
 const refreshButton = get<HTMLButtonElement>('refresh-playlists');
-const playPlaylist = get<HTMLButtonElement>('play-playlist');
-const shufflePlaylist = get<HTMLButtonElement>('playlist-shuffle');
-const locateButton = get<HTMLButtonElement>('playlist-locate');
-const playlistPin = get<HTMLButtonElement>('playlist-pin');
 const queueDialog = get<HTMLDialogElement>('queue-dialog');
 const actions = shallowRef<InstanceType<typeof PlaylistActions>>();
 const installButton = get<HTMLButtonElement>('install-plugin');
@@ -79,12 +76,11 @@ let route: Route = routes[0];
 const playlistList = shallowRef<readonly Playlist[]>([]);
 const pluginList = shallowRef<readonly PluginInfo[]>([]);
 const pluginBusy = shallowRef(false);
-let detailEntries: LibraryEntry[] = [];
+const blankPage: PlaylistPageInfo = { kind: 'remote', identity: '', title: '', rows: [] };
+const detail = shallowRef<PlaylistPageInfo>(blankPage);
+const collection = shallowRef<PlaylistPageInfo>({ ...blankPage, kind: 'favorites' });
 let homeSongs: Song[] | undefined;
 let noticeTimer: number | undefined;
-let visibleTracks: LibraryEntry[] = [];
-let detailDuration = 0;
-let locatedIndex = -1;
 let pluginRequest = 0;
 let lastPlayed = '';
 let desktopSnapshot = '';
@@ -254,20 +250,6 @@ async function retryFavoriteAccount(): Promise<void> {
   } finally { checkingFavorites = false; }
 }
 
-mountView('favorite-dialogs', () => h(FavoritePanel, {
-  view: favoriteView.value, name: login.current?.name, language: language.value,
-  choose: (mode, merge) => favorites.choose(mode, merge), onLogin: () => login.open(),
-  onPreviewSync: () => { void favorites.previewSync(); },
-  onApplySync: (plan, selection) => { void favorites.applySync(plan, selection); },
-  onCancelSync: () => favorites.cancelSync(),
-  onFilter: filter => favorites.setFilter(filter),
-  onRefresh: () => {
-    if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
-    else void favorites.refresh();
-  },
-  onCloseManager: () => favorites.closeManager(),
-  onSelect: action => { void favorites.select(action); },
-}));
 window.addEventListener('focus', () => { void favorites.refresh(true); });
 
 const searchHistory = bindSearch(library, query => navigate({ view: 'search', query }));
@@ -292,14 +274,48 @@ const catalogControls: CatalogControls = {
 const mountTrackList = trackLists(catalogControls);
 const searchRows = mountTrackList('search-results');
 const homeRecentRows = mountTrackList('home-recent-results');
-const playlistRows = mountTrackList('playlist-tracks');
-const favoriteRows = mountTrackList('collection-results', false, {
-  label() {
-    const { page } = favoriteView.value;
-    return favorites.more && page !== 'loading' ? t(page === 'failed' ? 'app.retry' : 'fav.more') : '';
+const pageActions = {
+  controls: catalogControls,
+  onPlay: (songs: Song[], shuffle: boolean) => {
+    if (shuffle) player.shuffleFrom(songs, fromAccount);
+    else player.playFrom(songs, 0, fromAccount);
   },
-  more() { void favorites.loadPage(); },
+  onNotice: notify,
+  onArtist(song: Song) {
+    if (song.source !== 'netease' || !song.artistId) return;
+    const artist = { id: song.artistId, name: song.artist, songs: 0, albums: 0 };
+    navigate({ view: 'artist', detail: { artist } });
+  },
+};
+mountView('playlist-detail', () => h(PlaylistPage, {
+  ...pageActions, page: detail.value, language: language.value,
+  onBack: backFromList, onPin: changePin, onRetry: renderRoute,
+}));
+mountView('collection-view', () => {
+  const view = favoriteView.value;
+  return h(PlaylistPage, {
+    ...pageActions, page: collection.value, language: language.value, favorites: view,
+    cloudPage: favorites.more && view.page !== 'loading' ? t(view.page === 'failed' ? 'app.retry' : 'fav.more') : undefined,
+    onMore: () => { void favorites.loadPage(); },
+    onResetFilter: () => favorites.setFilter('all'),
+    complete: current => favorites.completeList(() => route.view === 'collection' && current()),
+  });
 });
+// The collection menu and status hosts must exist before the favorites dialog teleports into them.
+mountView('favorite-dialogs', () => h(FavoritePanel, {
+  view: favoriteView.value, name: login.current?.name, language: language.value,
+  choose: (mode, merge) => favorites.choose(mode, merge), onLogin: () => login.open(),
+  onPreviewSync: () => { void favorites.previewSync(); },
+  onApplySync: (plan, selection) => { void favorites.applySync(plan, selection); },
+  onCancelSync: () => favorites.cancelSync(),
+  onFilter: filter => favorites.setFilter(filter),
+  onRefresh: () => {
+    if (favoriteView.value.accountUnknown) void retryFavoriteAccount();
+    else void favorites.refresh();
+  },
+  onCloseManager: () => favorites.closeManager(),
+  onSelect: action => { void favorites.select(action); },
+}));
 const recentRows = mountTrackList('recent-results');
 const queueRows = mountTrackList('queue-results', true);
 for (const type of ['playing', 'pause', 'ended', 'emptied']) {
@@ -661,7 +677,6 @@ function trackChanged(keepHistory = false): void {
   }
   fmTracks.value = player.fmTracks;
   updateFavorite();
-  updateLocator();
   publishTimeline();
 }
 
@@ -680,7 +695,7 @@ function favoriteChanged(): void {
     if (reset) get('collection-view').parentElement!.scrollTop = 0;
     renderPersonal('collection', !reset, false);
   }
-  else if (reset) favoriteRows([]);
+  else if (reset) collection.value = { ...blankPage, kind: 'favorites' };
 }
 
 function updateFavorite(): void {
@@ -778,9 +793,7 @@ function renderRoute(): void {
   updateNavigation();
   renderSidebar();
   get('search-retry').hidden = true;
-  get('playlist-detail-retry').hidden = true;
   get('search-results').removeAttribute('aria-busy');
-  playlistTracks.removeAttribute('aria-busy');
   const scrollTop = detailScroll.get(route) ?? catalogScroll.get(route.view) ?? 0;
   scroller.scrollTo(0, scrollTop);
   if (discoveryView.value === 'artists' || discoveryView.value === 'podcasts') void nextTick(() => {
@@ -790,17 +803,10 @@ function renderRoute(): void {
     // Release the previous list's rows and metadata, including private tracks
     // when leaving an account playlist. A return visit reuses the bounded cache.
     get('playlist-detail').hidden = true;
-    detailEntries = visibleTracks = [];
-    detailDuration = 0;
-    locatedIndex = -1;
-    playlistRows([]);
-    const title = get('playlist-title');
-    clearLocalization(title);
-    clearLocalization(title, 'title');
-    title.textContent = title.title = title.dataset.creator = '';
-    get('playlist-meta').textContent = '';
-    setImage(get<HTMLImageElement>('playlist-art'));
-    playlistFilter.value = '';
+    detail.value = blankPage;
+  }
+  if (previous === 'collection' && route.view !== 'collection') {
+    collection.value = { ...blankPage, kind: 'favorites' };
   }
   if (route.view === 'home') void showHome(ticket);
   if (route.view === 'search') void runSearch(route.query, ticket);
@@ -914,53 +920,38 @@ async function listPlaylists(ticket: number): Promise<void> {
   }
 }
 
-function setPlaylistHeader(name: string, cover?: string, creator?: string, demo = false): void {
-  const origin = route.view === 'remote' ? route.origin : undefined;
-  localize(get('playlist-back'), origin === 'square' ? 'square.back'
-    : origin === 'charts' ? 'charts.back' : origin === 'home' ? 'home.back' : 'ui.backToPlaylists');
-  localizeAttribute(playlistFilter, 'placeholder', origin === 'charts' ? 'charts.filter' : 'ui.filterPlaylist');
-  get('playlist-detail').toggleAttribute('data-chart', origin === 'charts');
+function openDetail(page: PlaylistPageInfo): void {
+  get('playlist-detail').toggleAttribute('data-chart', page.kind === 'chart');
   get('playlist-catalog').hidden = true;
   get('playlist-detail').hidden = false;
   refreshButton.hidden = true;
-  const title = get('playlist-title');
-  if (demo) {
-    localize(title, 'app.demoTracks');
-    localizeAttribute(title, 'title', 'app.demoTracks');
-  } else {
-    clearLocalization(title);
-    clearLocalization(title, 'title');
-    title.textContent = title.title = name;
-  }
-  title.dataset.creator = creator ?? '';
-  setImage(get<HTMLImageElement>('playlist-art'), cover);
-  playlistFilter.value = '';
-  setDetail([]);
+  detail.value = page;
 }
 
 async function showRemote(playlist: Playlist, ticket: number): Promise<void> {
   const demo = playlist.source === 'demo' && playlist.id === 'offline';
-  setPlaylistHeader(playlist.name, demo ? './demo-morning.webp' : playlist.cover, playlist.creator ?? (demo ? 'MusiCop' : undefined), demo);
-  playlistPin.hidden = playlist.source !== 'netease';
-  updatePin();
+  const origin = route.view === 'remote' ? route.origin : undefined;
+  const ranked = origin === 'charts';
   const key = playlist.source + ':' + playlist.id;
   const cached = trackCache.get(key);
-  const ranked = route.view === 'remote' && route.origin === 'charts';
-  playlistTracks.setAttribute('aria-busy', 'true');
-  if (cached) setDetail(asEntries(cached, ranked));
-  else showText('playlist-detail-message', 'app.tracksLoading');
+  openDetail({
+    kind: ranked ? 'chart' : demo ? 'demo' : 'remote', identity: key,
+    title: playlist.name, creator: playlist.creator ?? (demo ? 'MusiCop' : undefined),
+    cover: demo ? './demo-morning.webp' : playlist.cover,
+    back: origin === 'square' ? 'square.back' : ranked ? 'charts.back' : origin === 'home' ? 'home.back' : 'ui.backToPlaylists',
+    pinned: playlist.source === 'netease' ? library.value.pinned.some(p => p.id === playlist.id) : undefined,
+    total: cached?.length ?? playlist.trackCount, rows: cached ? playlistEntries(cached, ranked) : [],
+    loading: true, empty: 'app.playlistEmpty',
+  });
   try {
     const tracks = demo && homeSongs ? homeSongs :
       await trackCache.read(key, () => api.playlistTracks(playlist.source, playlist.id));
     if (elapsedRoute !== ticket) return;
     trackCache.set(key, tracks);
-    setDetail(asEntries(tracks, ranked), Boolean(cached));
+    detail.value = { ...detail.value, loading: false, rows: playlistEntries(tracks, ranked), total: tracks.length };
   } catch (error) {
     if (elapsedRoute !== ticket) return;
-    showApiError('playlist-detail-message', error, 'app.playlistFailed');
-    get('playlist-detail-retry').hidden = false;
-  } finally {
-    if (elapsedRoute === ticket) playlistTracks.removeAttribute('aria-busy');
+    detail.value = { ...detail.value, loading: false, failure: errorDetail(error) || t('app.playlistFailed') };
   }
 }
 
@@ -971,14 +962,8 @@ function showLocal(id: string): void {
     renderRoute();
     return;
   }
-  setPlaylistHeader(list.name, coverFor(list.entries[0]?.song));
-  playlistPin.hidden = false;
-  localizeAttribute(playlistPin, 'title', 'app.managePlaylist');
-  localizeAttribute(playlistPin, 'aria-label', 'app.managePlaylist');
-  clearLocalization(playlistPin);
-  playlistPin.textContent = '';
-  playlistPin.removeAttribute('aria-pressed');
-  setDetail(list.entries);
+  openDetail({ kind: 'local', identity: 'local:' + id, title: list.name, creator: login.current?.name || 'MusiCop',
+    rows: list.entries, back: 'ui.backToPlaylists', empty: 'app.playlistEmpty' });
 }
 
 function renderPersonal(view: 'collection' | 'recent', preserve = false, refresh = !preserve): void {
@@ -990,60 +975,24 @@ function renderPersonal(view: 'collection' | 'recent', preserve = false, refresh
   }
   if (refresh) void favorites.refresh(true);
   const rows = favorites.entries();
-  const { mode, merged, read, filter, counts, cloudCount } = favorites.view;
+  const { mode, merged, read, filter, counts, cloudCount, owner } = favorites.view;
   const empty = merged ? counts[filter] === 0 && (filter === 'local' || read === 'ready')
     : !rows.length && (mode === 'local' || (read === 'ready' && cloudCount === 0));
-  showText('collection-message', !empty ? undefined : filter === 'all' ? 'app.collectionEmpty' : `fav.none.${filter}`);
-  favoriteRows(rows, !merged && mode === 'local', -1, preserve);
+  collection.value = {
+    kind: 'favorites', title: '', identity: JSON.stringify([owner, mode, merged, filter]),
+    creator: login.current?.name || 'MusiCop',
+    total: merged ? counts[filter] : mode === 'local' ? rows.length : cloudCount,
+    empty: !empty ? undefined : filter === 'all' ? 'app.collectionEmpty' : `fav.none.${filter}`,
+    rows,
+  };
   void favorites.loadPage(true);
 }
 
-function setDetail(entries: LibraryEntry[], preserve = false): void {
-  detailEntries = entries;
-  detailDuration = entries.reduce((sum, entry) => sum + entry.song.durationMs, 0);
-  updatePlaylistMeta();
-  renderDetail(preserve);
-}
-
-function filtered(): LibraryEntry[] {
-  const term = playlistFilter.value.trim().toLowerCase();
-  if (!term) return detailEntries;
-  return detailEntries.filter(({ song }) => [song.title, song.artist, song.album].some(value => value.toLowerCase().includes(term)));
-}
-
-function updatePlaylistMeta(): void {
-  const duration = detailDuration;
-  const creator = route.view === 'local' ? t('app.ownPlaylist') : get('playlist-title').dataset.creator;
-  const count = t(detailEntries.length === 1 ? 'app.oneTrack' : 'app.trackCount', { count: detailEntries.length });
-  get('playlist-meta').textContent = [creator, count, duration ? formatTime(duration / 1000) : '']
-    .filter(Boolean).join(language.value.startsWith('en') ? ', ' : '，');
-}
-
-function renderDetail(preserve = false): void {
-  const visible = visibleTracks = filtered();
-  updateLocator();
-  playlistFilter.disabled = !detailEntries.length;
-  playPlaylist.disabled = !visible.length;
-  shufflePlaylist.disabled = !visible.length;
-  playPlaylist.hidden = detailEntries.length === 0;
-  shufflePlaylist.hidden = detailEntries.length === 0;
-  get('playlist-headers').hidden = !visible.length;
-  get('playlist-headers').dataset.dates = String(route.view === 'local');
-  showText('playlist-detail-message', visible.length ? undefined :
-    playlistFilter.value.trim() ? 'app.noPlaylistMatches' : 'app.playlistEmpty');
-  playlistRows(visible, route.view === 'local', -1, preserve);
-}
-
 function updatePin(): void {
-  if (route.view !== 'remote') return;
+  if (route.view !== 'remote' || route.playlist.source !== 'netease') return;
   const id = route.playlist.id;
-  const saved = library.value.pinned.some(entry => entry.id === id);
-  playlistPin.setAttribute('aria-pressed', String(saved));
-  const label = saved ? 'app.unpinPlaylist' : 'app.pinPlaylist';
-  localizeAttribute(playlistPin, 'title', label);
-  localizeAttribute(playlistPin, 'aria-label', label);
-  clearLocalization(playlistPin);
-  playlistPin.textContent = '';
+  const pinned = library.value.pinned.some(entry => entry.id === id);
+  if (detail.value.pinned !== pinned) detail.value = { ...detail.value, pinned };
 }
 
 function libraryChanged(): void {
@@ -1060,10 +1009,7 @@ function libraryChanged(): void {
   if (route.view === 'remote') updatePin();
   if (route.view === 'local') {
     const list = library.playlist(route.id);
-    if (list && detailEntries !== list.entries) {
-      setImage(get<HTMLImageElement>('playlist-art'), coverFor(list.entries[0]?.song));
-      setDetail(list.entries, true);
-    }
+    if (list && (detail.value.rows !== list.entries || detail.value.title !== list.name)) showLocal(list.id);
   }
 }
 
@@ -1082,11 +1028,7 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
     if (song) notify(t('app.addedToPlaylist', { name }));
     else navigate({ view: 'local', id });
   },
-  onRename: (id, name) => {
-    library.rename(id, name);
-    const title = get('playlist-title');
-    title.textContent = title.title = name;
-  },
+  onRename: (id, name) => library.rename(id, name),
   onRemoveList: id => {
     library.remove(id);
     route = routes[routeIndex] = { view: 'playlists' };
@@ -1096,7 +1038,7 @@ mountView('playlist-actions-dialog', () => h(PlaylistActions, {
   },
   onRemoveTrack: (id, song) => {
     library.removeTrack(id, song);
-    void nextTick(() => (playlistFilter.disabled ? playlistPin : playlistFilter).focus({ preventScroll: true }));
+    void nextTick(() => get(detail.value.rows.length ? 'playlist-filter' : 'playlist-more-actions').focus({ preventScroll: true }));
   },
 }));
 
@@ -1153,54 +1095,29 @@ for (const view of primaryViews) {
   get('nav-' + view).addEventListener('click', () => navigate({ view }));
 }
 get('search-retry').addEventListener('click', renderRoute);
-get('playlist-detail-retry').addEventListener('click', () => {
-  const filter = playlistFilter.value;
-  renderRoute();
-  if (filter) {
-    playlistFilter.value = filter;
-    if (detailEntries.length) renderDetail();
-  }
-});
 get('nav-back').addEventListener('click', () => stepRoute(-1));
 get('nav-forward').addEventListener('click', () => stepRoute(1));
-get('playlist-back').addEventListener('click', () => {
+function backFromList(): void {
   const previous = routes[routeIndex - 1]?.view;
   const destination = route.view === 'remote' ? route.origin ?? 'playlists' : 'playlists';
   if (previous === destination) stepRoute(-1);
   else navigate({ view: destination });
-});
+}
 refreshButton.addEventListener('click', () => { void listPlaylists(elapsedRoute); });
 get('playlist-login').addEventListener('click', () => login.open());
 get('playback-login').addEventListener('click', () => login.open());
 get('library-playback-login').addEventListener('click', () => login.open());
-playlistFilter.addEventListener('input', () => renderDetail());
-playPlaylist.addEventListener('click', () => player.playFrom(visibleTracks.map(entry => entry.song), 0, fromAccount()));
-shufflePlaylist.addEventListener('click', () => player.shuffleFrom(visibleTracks.map(entry => entry.song), fromAccount()));
-playlistPin.addEventListener('click', () => {
+function changePin(trigger: HTMLElement): void {
   if (route.view === 'local') {
     const list = library.playlist(route.id);
-    if (list) actions.value?.open({ kind: 'manage', list }, playlistPin);
+    if (list) actions.value?.open({ kind: 'manage', list }, trigger);
   }
   if (route.view === 'remote' && route.playlist.source === 'netease') {
     const active = library.togglePin(route.playlist);
     updatePin();
     if (active !== undefined) notify(t(active ? 'app.pinnedPlaylist' : 'app.unpinnedPlaylist'));
   }
-});
-function updateLocator(): void {
-  const key = playhead.value.key;
-  locatedIndex = key && (route.view === 'local' || route.view === 'remote')
-    ? visibleTracks.findIndex(item => songKey(item.song) === key) : -1;
-  locateButton.hidden = locatedIndex < 0;
 }
-locateButton.addEventListener('click', async () => {
-  if (locatedIndex < 0) return;
-  playlistRows(visibleTracks, route.view === 'local', locatedIndex, true);
-  await nextTick();
-  const active = playlistTracks.querySelector<HTMLButtonElement>('.playing .track-select');
-  active?.focus({ preventScroll: true });
-  active?.scrollIntoView({ block: 'center' });
-});
 get('main-favorite').addEventListener('click', () => { if (player.current) toggleFavorite(player.current); });
 get('main-add-playlist').addEventListener('click', () => {
   if (player.current) actions.value?.open({ kind: 'choose', song: player.current }, get('main-add-playlist'));
@@ -1339,7 +1256,6 @@ onLanguageChange(next => {
   language.value = next;
   window.clearTimeout(noticeTimer);
   message(get('notice'));
-  if (route.view === 'local' || route.view === 'remote') updatePlaylistMeta();
   for (const [id, item] of apiMessages) showApiText(id, item.raw, item.error);
   publishTimeline();
 });

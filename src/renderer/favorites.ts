@@ -239,6 +239,19 @@ export class Favorites {
     return this.needsDetails && this.read === 'ready' && this.outstanding(1).length > 0;
   }
 
+  // A collection action must not silently play just the first cloud page.
+  async completeList(current: () => boolean): Promise<boolean> {
+    const generation = this.generation;
+    const filter = this.filter;
+    while (this.more && current() && generation === this.generation && this.filter === filter) {
+      if (this.page === 'loading' || this.sync.state) return false;
+      const first = this.outstanding(1)[0];
+      await this.loadPage();
+      if (this.page === 'failed' || this.outstanding(1)[0] === first) return false;
+    }
+    return current() && generation === this.generation && this.filter === filter && !this.more;
+  }
+
   async loadPage(first = false): Promise<void> {
     if (!this.owner || this.sync.state || !this.needsDetails || this.read !== 'ready' || this.page === 'loading' ||
         (first && this.page !== 'off')) return;

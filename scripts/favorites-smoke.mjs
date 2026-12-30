@@ -1,3 +1,4 @@
+import { clickControl, exposePlaylistAction } from './playlist-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,9 +13,20 @@ const file = path.join(profile, 'ui-state.json');
 const read = async () => JSON.parse(await readFile(file, 'utf8'));
 const errors = [];
 let app, page;
-const click = selector => page.locator(selector).first().click();
-const wait = selector => page.locator(selector).first().waitFor();
-const hidden = selector => page.locator(selector).first().waitFor({ state: 'hidden' });
+const click = selector => clickControl(page, selector);
+const wait = async selector => {
+  await exposePlaylistAction(page, selector);
+  await page.locator(selector).first().waitFor();
+};
+const hidden = async selector => {
+  if (selector === '#favorite-filters') {
+    await exposePlaylistAction(page, selector);
+    await page.locator(selector).waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    return;
+  }
+  await page.locator(selector).first().waitFor({ state: 'hidden' });
+};
 const song = id => ({ source: 'netease', id: String(id), title: 'Test Song ' + id, artist: 'Tester', album: 'Test', durationMs: 24000 });
 const row = id => '#collection-results [data-song-id="' + id + '"]';
 const popup = '#favorite-setup';

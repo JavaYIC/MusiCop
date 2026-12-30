@@ -1,5 +1,22 @@
 import type { LibraryEntry, PlaylistTrack, Song } from './contracts.js';
 
+export function catalogueLabels(row: Record<string, unknown>): Pick<Song, 'artistId' | 'catalogueQuality'> {
+  const artists = row.ar ?? row.artists;
+  const first = Array.isArray(artists) && artists.length === 1 ? artists[0] : undefined;
+  const id = typeof first?.id === 'number' && Number.isSafeInteger(first.id) ? String(first.id) : first?.id;
+  const result: Pick<Song, 'artistId' | 'catalogueQuality'> = {};
+  if (typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id)) result.artistId = id;
+  for (const [level, label] of [['hr', 'Hi-Res'], ['sq', 'SQ'], ['h', 'HQ']] as const) {
+    const file = row[level];
+    if (file && typeof file === 'object' && 'size' in file && typeof file.size === 'number' &&
+        Number.isSafeInteger(file.size) && file.size > 0) {
+      result.catalogueQuality = label;
+      break;
+    }
+  }
+  return result;
+}
+
 /** An omitted or unavailable song shifts indexes. Join dates by ID after
  * resolving the song order, leaving the provider's cached Song untouched. */
 export function attachPlaylistDates(

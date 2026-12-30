@@ -6,7 +6,7 @@ import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
 import { chartCatalogUrl, musicCharts } from '../shared/charts.js';
 import { discoveryResult, discoveryUrl, type DiscoveryQuery } from '../shared/discovery.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
-import { attachPlaylistDates } from '../shared/playlist-detail.js';
+import { attachPlaylistDates, catalogueLabels } from '../shared/playlist-detail.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { neteaseCdnUrl, neteaseRestriction, officialStream } from '../shared/netease-stream.js';
 
@@ -82,6 +82,7 @@ function song(value: unknown): Song | undefined {
   return {
     id, title, source: 'netease',
     ...alternateTitle(row),
+    ...catalogueLabels(row),
     artist: text(list(row.ar ?? row.artists).map(value => text(record(value).name)).filter(Boolean).join('、')),
     album: text(album.name),
     ...(isrc ? { isrc } : {}),

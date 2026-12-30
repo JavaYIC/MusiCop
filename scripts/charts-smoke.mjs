@@ -1,3 +1,4 @@
+import { clickControl } from './playlist-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -64,7 +65,7 @@ try {
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const click = selector => page.locator(selector).first().click();
+  const click = selector => clickControl(page, selector);
   const ready = () => page.locator('html[data-ready="true"]').waitFor();
   const card = id => '[data-chart-id="' + id + '"]';
   const first = card(1);

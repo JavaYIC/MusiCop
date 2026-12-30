@@ -73,7 +73,7 @@ watch(() => props.view.manager, manager => {
     </button>
     <button v-if="view.mode !== 'local' || view.merged || view.accountUnknown" id="favorite-refresh" class="icon-button" type="button"
       :title="t('fav.refresh')" :aria-label="t('fav.refresh')" :disabled="view.busy || view.read === 'loading'"
-      @click="emit('refresh')"><i class="fav-icon" aria-hidden="true"></i></button>
+      @click="emit('refresh')"><i class="fav-icon" aria-hidden="true"></i>{{ t('fav.refresh') }}</button>
     <button id="favorite-configure" type="button" :data-mode="view.mode" aria-haspopup="dialog"
       :title="t('fav.title')" @click="open(view.mode)">
       <i class="fav-icon" aria-hidden="true"></i>{{ t(`fav.${view.mode}`) }}
@@ -83,6 +83,8 @@ watch(() => props.view.manager, manager => {
     <div v-if="view.accountUnknown" class="fav-summary" role="status">
       <span class="error">{{ t('fav.accountUnknown') }}</span>
     </div>
+  </Teleport>
+  <Teleport to="#favorite-filter-host">
     <div v-if="view.merged" class="fav-filter-bar" :lang="language">
       <div id="favorite-filters" role="group" :aria-label="t('fav.filter')">
         <button v-for="filter in favoriteFilters" :key="filter" type="button" :data-filter="filter"
@@ -95,8 +97,9 @@ watch(() => props.view.manager, manager => {
       </div>
       <p class="fav-guide">{{ t(`fav.guide.${view.mode}`) }}</p>
     </div>
+  </Teleport>
+  <Teleport to="#favorite-status">
     <div v-if="!view.accountUnknown && (view.mode !== 'local' || view.merged)" class="fav-summary" role="status" :lang="language">
-      <span v-if="!view.merged && view.cloudCount != null">{{ t('fav.cloudCount', { count: view.cloudCount }) }}</span>
       <span v-if="view.read === 'loading' || view.page === 'loading'">{{ t('fav.loading') }}</span>
       <span v-else-if="view.read === 'failed'" class="error">{{ t(view.cloudCount == null ? 'fav.unconfirmed' : 'fav.stale') }}</span>
       <span v-else-if="view.page === 'failed'" class="error">{{ t('fav.pageFailed') }}</span>

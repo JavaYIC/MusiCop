@@ -1,3 +1,4 @@
+import { clickControl, exposePlaylistAction } from './playlist-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -79,7 +80,7 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.name));
-  const click = selector => page.locator(selector).first().click();
+  const click = selector => clickControl(page, selector);
   const title = '.coast-hero h1';
   const station = '.coast-fm-label';
   const cards = '#coast-home .coast-card:visible';
@@ -354,6 +355,7 @@ try {
   await preview.waitFor({ state: 'hidden' });
   await heading('#playlist-tracks .track-title', 'List track');
   assert.equal(await page.locator('#playlist-tracks .track-row').count(), 8, 'Details must not reuse a partial preview');
+  await exposePlaylistAction(page, '#playlist-back');
   await heading('#playlist-back', '返回首页');
   await click('#playlist-back');
   await heading(title, '新歌推荐');

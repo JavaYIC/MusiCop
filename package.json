@@ -28,6 +28,7 @@
     "test:backup": "node scripts/backup-smoke.mjs",
     "bench:library": "node scripts/library-benchmark.mjs",
     "test:ui": "node scripts/ui-smoke.mjs",
+    "test:playlist": "node scripts/playlist-page-smoke.mjs",
     "test:mobile": "node scripts/mobile-smoke.mjs"
   },
   "dependencies": {

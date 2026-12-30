@@ -359,42 +359,6 @@ audio { display: none; }
 }
 .playlist-art { width: 47px; height: 47px; font-size: 19px; }
 .playlist-arrow { padding-inline-end: 4px; color: var(--muted); }
-#playlist-back { margin: -6px 0 14px -7px; font-size: 13px; color: var(--muted); }
-#playlist-pin { padding-inline: 9px; }
-#playlist-pin[aria-pressed="true"] { color: var(--accent); background: var(--wash); }
-.playlist-hero { display: flex; align-items: end; gap: clamp(16px, 3vw, 30px); margin-block-end: 21px; }
-#playlist-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.playlist-hero-art { position: relative; flex: 0 0 clamp(108px, 13vw, 164px); aspect-ratio: 1; }
-.playlist-hero-text { align-self: flex-end; min-width: 0; padding-block-end: 4px; }
-.playlist-meta { margin-block-start: 8px; color: var(--muted); overflow-wrap: anywhere; }
-.playlist-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; }
-.playlist-filter {
-  display: flex;
-  width: clamp(142px, 29cqi, 256px);
-  margin-inline-start: auto;
-  align-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--sand-3);
-  color: var(--muted);
-  padding-inline-start: 11px;
-  --icon-size: 16px;
-}
-.playlist-filter input { height: 34px; padding-inline: 7px 10px; font-size: 13px; }
-.locate-button { min-width: 36px; min-height: 36px; color: var(--accent); }
-@container library (max-width: 540px) {
-  .playlist-filter { width: 100%; margin-top: 5px; }
-  .playlist-actions { gap: 6px; }
-  .playlist-hero-art { flex-basis: 96px; }
-  .playlist-hero { gap: var(--space-md); }
-  .playlist-actions .primary-button, .playlist-actions .secondary-button { padding-inline: 9px; }
-}
 .plugin-row {
   display: flex;
   align-items: center;
@@ -414,7 +378,7 @@ audio { display: none; }
 }
 .stage-song { min-width: 0; flex: none; }
 :root:not([data-has-track]) .app-shell { visibility: hidden; }
-.artwork, .playlist-hero-art, .mini-cover {
+.artwork, .mini-cover {
   display: grid;
   place-items: center;
   position: relative;
@@ -425,7 +389,7 @@ audio { display: none; }
   color: #fff0dd;
 }
 .artwork { width: min(100%, 220px, 26dvh); aspect-ratio: 1; margin-inline: auto; }
-.artwork img, .playlist-hero-art img, .mini-cover img { position: absolute; inset: 0; }
+.artwork img, .mini-cover img { position: absolute; inset: 0; }
 .cover-line {
   width: 69%;
   height: 69%;

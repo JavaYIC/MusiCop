@@ -31,6 +31,39 @@ function setup(mode = 'local', initial = []) {
   return { model, events, notices, local, remote, api, prefs };
 }
 
+test('collection-wide actions load every page, keep order and never write back', async () => {
+  const ids = Array.from({ length: 205 }, (_, i) => String(i + 100));
+  const { model, events, api } = setup('cloud', ids);
+  await tick();
+  const calls = [];
+  api.favoriteSongs = async (_, page) => { calls.push(page.length); return page.map(id => song(id)); };
+  assert.equal(await model.completeList(() => true), true);
+  assert.deepEqual(calls, [100, 100, 5]);
+  assert.deepEqual(model.entries().map(entry => entry.song.id), ids);
+  assert.equal(await model.completeList(() => true), true);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(events, []);
+});
+
+test('switching views, switching accounts or a failed page cancels a pending collection-wide action', async () => {
+  for (const reason of ['leave', 'owner', 'failed']) {
+    const { model, api, events } = setup('cloud', Array.from({ length: 206 }, (_, i) => i + 1));
+    await tick();
+    let current = true;
+    let calls = 0;
+    api.favoriteSongs = async (_, ids) => {
+      calls++;
+      if (reason === 'failed') throw new Error('fixture offline');
+      if (reason === 'owner') model.connect(null);
+      if (reason === 'leave') current = false;
+      return ids.map(id => song(id));
+    };
+    assert.equal(await model.completeList(() => current), false, reason);
+    assert.equal(calls, 1);
+    assert.deepEqual(events, []);
+  }
+});
+
 test('a deliberate cloud-only removal remains guarded even before the first full sync', async () => {
   const { model, local, remote } = setup('both', [4]);
   local.toggleLiked(song(4));

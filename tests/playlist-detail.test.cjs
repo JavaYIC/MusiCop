@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  attachPlaylistDates, playlistEntries, playlistArtwork, visibleEntries, playlistLength,
+  attachPlaylistDates, catalogueLabels, playlistEntries, playlistArtwork, visibleEntries, playlistLength,
 } = require('../.test-build/shared/playlist-detail.js');
 
 const song = (id, changes = {}) => ({
@@ -9,6 +9,17 @@ const song = (id, changes = {}) => ({
   durationMs: 120500, cover: 'art' + id, ...changes,
 });
 const idOf = item => String(item.id);
+
+test('only confirmed catalogue information produces a quality badge or a single-artist link', () => {
+  assert.deepEqual(catalogueLabels({ ar: [{ id: 17 }], hr: { size: 2400 }, h: { size: 100 } }),
+    { artistId: '17', catalogueQuality: 'Hi-Res' });
+  assert.deepEqual(catalogueLabels({ artists: [{ id: '29' }], hr: { size: 0 }, sq: { size: 7 } }),
+    { artistId: '29', catalogueQuality: 'SQ' });
+  assert.deepEqual(catalogueLabels({ ar: [{ id: 1 }, { id: 2 }], sq: null, h: { size: 1 } }), { catalogueQuality: 'HQ' });
+  for (const id of [0, -1, null, 1.1, '2?x', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(catalogueLabels({ ar: [{ id }], hr: { size: -1 }, h: { size: '1' } }), {});
+  }
+});
 
 test('playlist addition dates follow the recording ID without contaminating another list or the player', () => {
   const originals = [song(3), song(1), song(2)];

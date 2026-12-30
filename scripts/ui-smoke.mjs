@@ -1,3 +1,4 @@
+import { clickControl } from './playlist-actions.mjs';
 import assert from 'node:assert/strict';
 import { rm, mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,7 +31,7 @@ try {
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text().slice(0, 180)); });
   page.setDefaultTimeout(9000);
   const ready = () => page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
-  const click = sel => page.locator(sel).first().click();
+  const click = selector => clickControl(page, selector);
   const content = sel => page.locator(sel).first().innerText();
   const attr = (sel, name) => page.locator(sel).first().getAttribute(name);
   const key = name => page.keyboard.press(name);

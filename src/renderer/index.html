@@ -131,43 +131,10 @@
                 <p id="no-local-lists" class="view-message" data-i18n="app.noLocalLists">还没有本机歌单</p>
               </div>
             </div>
-            <section id="playlist-detail" hidden>
-              <button type="button" class="text-button back-button" id="playlist-back" data-i18n="ui.backToPlaylists">返回歌单</button>
-              <header class="playlist-hero">
-                <div class="playlist-hero-art"><span class="cover-line" aria-hidden="true"></span><img id="playlist-art" alt="" hidden /></div>
-                <div class="playlist-hero-text">
-                  <h1 id="playlist-title"></h1>
-                  <p id="playlist-meta" class="playlist-meta"></p>
-                </div>
-              </header>
-              <div class="playlist-actions">
-                <button type="button" class="primary-button" id="play-playlist" hidden data-i18n="ui.playAll">播放全部</button>
-                <button type="button" class="secondary-button" id="playlist-shuffle" hidden data-i18n="ui.shuffle">随机播放</button>
-                <button type="button" class="secondary-button" id="playlist-pin" hidden data-i18n="ui.pinToSidebar">固定到侧栏</button>
-                <button type="button" class="icon-button locate-button" id="playlist-locate" hidden data-i18n-aria-label="ui.locateTrack" data-i18n-title="ui.locateTrack"></button>
-                <label class="playlist-filter">
-                  <span class="sr-only" data-i18n="ui.filterPlaylist">在歌单中搜索</span>
-                  <input id="playlist-filter" type="search" placeholder="在歌单中搜索" maxlength="100" autocomplete="off"  data-i18n-placeholder="ui.filterPlaylist"/>
-                </label>
-              </div>
-              <p class="view-message" id="playlist-detail-message" role="status" hidden></p>
-              <button type="button" class="secondary-button retry-button" id="playlist-detail-retry" hidden data-i18n="app.retry">重试</button>
-              <div class="track-header" id="playlist-headers" aria-hidden="true">
-                <span class="header-number">#</span><span class="header-title" data-i18n="ui.track">歌曲</span><span class="header-album" data-i18n="ui.album">专辑</span><span class="header-date" data-i18n="ui.dateAdded">添加日期</span><span class="header-duration" data-i18n="ui.duration">时长</span>
-              </div>
-              <div class="track-list" id="playlist-tracks"></div>
-            </section>
+            <section id="playlist-detail" hidden></section>
           </section>
 
-          <section id="collection-view" class="view" hidden>
-            <header class="view-header">
-              <h1 data-i18n="ui.favorites">我的收藏</h1>
-              <div id="favorite-toolbar"></div>
-            </header>
-            <div id="favorite-status"></div>
-            <p class="view-message" id="collection-message" role="status" hidden></p>
-            <div class="track-list" id="collection-results"></div>
-          </section>
+          <section id="collection-view" class="view" hidden></section>
 
           <section id="recent-view" class="view" hidden>
             <header class="view-header"><h1 data-i18n="ui.recent">最近播放</h1></header>

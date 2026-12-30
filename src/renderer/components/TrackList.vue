@@ -11,6 +11,9 @@ const props = defineProps<{
   limit: number;
   start: number;
   queue: boolean;
+  playlist?: boolean;
+  selection?: ReadonlySet<string>;
+  saving?: boolean;
   queueState?: { playing: boolean; words: boolean };
   currentKey: string | undefined;
   currentIndex: number;
@@ -19,9 +22,10 @@ const props = defineProps<{
   language: string;
 }>();
 const emit = defineEmits<{ select: [index: number]; favorite: [song: Song]; enqueue: [song: Song];
-  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; cloudMore: []; }>();
+  options: [song: Song, trigger: HTMLElement]; remove: [index: number]; more: []; earlier: []; cloudMore: [];
+  check: [song: Song]; artist: [song: Song]; }>();
 
-const dateFormat = computed(() => new Intl.DateTimeFormat(props.language, { dateStyle: 'short' }));
+const dateFormat = computed(() => new Intl.DateTimeFormat(props.language, { dateStyle: props.playlist ? 'long' : 'short' }));
 const visible = computed(() => {
   const occurrences = new Map<string, number>();
   return props.entries.slice(props.start, props.limit).map((entry, position) => {
@@ -44,11 +48,17 @@ const visible = computed(() => {
     :entry="row.entry"
     :index="row.index"
     :queue="queue"
-    :queue-state="row.index === currentIndex ? queueState : undefined"
+    :playlist="playlist"
+    :selecting="!!selection"
+    :checked="selection?.has(row.identity)"
+    :saving="saving"
+    :queue-state="(playlist ? row.identity === currentKey : row.index === currentIndex) ? queueState : undefined"
     :active="row.identity === currentKey && (!queue || row.index === currentIndex)"
     :heart="hearts(row.entry.song)"
     :date-format="dateFormat"
     @select="emit('select', row.index)"
+    @check="emit('check', row.entry.song)"
+    @artist="emit('artist', row.entry.song)"
     @favorite="emit('favorite', row.entry.song)"
     @enqueue="emit('enqueue', row.entry.song)"
     @options="emit('options', row.entry.song, $event)"

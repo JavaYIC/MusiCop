@@ -10,6 +10,9 @@ export interface Song {
   title: string;
   alias?: string;
   artist: string;
+  /** Display hints from the catalogue. Never used to authorize media. */
+  artistId?: string;
+  catalogueQuality?: 'HQ' | 'SQ' | 'Hi-Res';
   album: string;
   isrc?: string;
   cover?: string;

@@ -388,7 +388,7 @@ export class Player {
     this.modeChanged(mode);
   }
 
-  shuffleFrom(songs: readonly Song[], fromAccount = false): void {
+  shuffleFrom(songs: readonly Song[], fromAccount: boolean | ((song: Song) => boolean) = false): void {
     if (!songs.length) return;
     this.setMode('shuffle');
     this.playFrom(songs, Math.floor(Math.random() * songs.length), fromAccount);

@@ -1,3 +1,4 @@
+import { exposePlaylistAction } from './playlist-actions.mjs';
 import { strict as assert } from 'node:assert';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -251,12 +252,14 @@ try {
   await page.locator('#nav-collection').tap();
   await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
   await inspect('favorite-cloud');
+  await exposePlaylistAction(page, '#favorite-merge-open');
   await page.locator('#favorite-merge-open').tap();
   await page.locator('#favorite-setup .fav-merge-choice input:checked').waitFor();
   await page.locator('#favorite-setup .fav-save').tap();
   await page.locator('#collection-results [data-origin="cloud"]').waitFor();
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
+    await exposePlaylistAction(page, '#favorite-filters');
     await inspect('favorite-filters');
     const fit = await page.evaluate(() => [...document.querySelectorAll(
       '#favorite-filters button, #collection-results .fav-origin, #collection-results .track-title',
@@ -264,31 +267,40 @@ try {
     assert.equal(fit, true, 'favorite filters and origin labels at ' + width);
   }
   await page.setViewportSize({ width: 320, height: 568 });
+  await exposePlaylistAction(page, '#favorite-filters [data-filter="local"]');
   await page.locator('#favorite-filters [data-filter="local"]').tap();
   await page.locator('#collection-message').waitFor();
+  await exposePlaylistAction(page, '#favorite-filters [data-filter="cloud"]');
   await page.locator('#favorite-filters [data-filter="cloud"]').tap();
   await page.locator('#collection-results [data-origin="cloud"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-configure');
   await page.locator('#favorite-configure').tap();
   await page.locator('#favorite-setup [data-mode="local"]').tap();
   await page.locator('#favorite-setup .fav-merge-choice input').tap();
   await page.locator('#favorite-setup .fav-save').tap();
   await page.locator('#collection-results .row-favorite[data-heart="empty"]').tap();
   await page.locator('#collection-results [data-origin="common"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-filters [data-filter="common"]');
   await page.locator('#favorite-filters [data-filter="common"]').tap();
   assert.equal(await page.locator('#collection-results .track-row').count(), 1);
   await page.locator('#collection-results .row-favorite').tap();
   await page.locator('#collection-message').waitFor();
   assert.deepEqual(await page.evaluate(() => window.favoriteChanges), []);
+  await exposePlaylistAction(page, '#favorite-configure');
   await page.locator('#favorite-configure').tap();
   await page.locator('#favorite-setup [data-mode="cloud"]').tap();
   await page.locator('#favorite-setup .fav-save').tap();
+  await exposePlaylistAction(page, '#favorite-filters');
   await page.locator('#favorite-filters').waitFor({ state: 'hidden' });
+  await page.locator('#collection-more-actions').tap();
   await page.locator('#collection-results .row-favorite[data-heart="saved"]').waitFor();
   console.log('Mobile merged source tabs, local-only edits and per-row labels passed.');
+  await exposePlaylistAction(page, '#favorite-sync');
   await page.locator('#favorite-sync').tap();
   await page.locator('#favorite-setup [data-mode="both"] input:checked').waitFor();
   await page.locator('#favorite-setup .fav-save').tap();
   await page.locator('#collection-results .row-favorite[data-heart="partial"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-sync');
   await page.locator('#favorite-sync').tap();
   const preview = page.locator('#favorite-sync-dialog[data-stage="preview"]');
   await preview.locator('[data-sync-id="610"][data-to="local"] input:checked').waitFor();
@@ -309,6 +321,7 @@ try {
   await page.locator('#sync-apply').tap();
   await page.locator('#favorite-sync-dialog[data-result="done"] #sync-close').tap();
   await page.locator('#collection-results [data-origin="common"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-sync');
   await page.locator('#favorite-sync').tap();
   await preview.waitFor();
   assert.equal(await preview.locator('#sync-review, #sync-apply, #sync-clear').count(), 0);
@@ -316,6 +329,7 @@ try {
   await page.locator('#collection-results .row-favorite').tap();
   await page.locator('#favorite-manage [data-action="removeCloud"]').tap();
   await page.locator('#collection-results [data-origin="local"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-sync');
   await page.locator('#favorite-sync').tap();
   const conflict = preview.locator('[data-reason="separated"][data-to="cloud"] input');
   await conflict.waitFor();
@@ -328,6 +342,7 @@ try {
   await page.locator('#collection-results .row-favorite').tap();
   await page.locator('#favorite-manage [data-action="removeLocal"]').tap();
   await page.locator('#collection-results [data-origin="cloud"]').waitFor();
+  await exposePlaylistAction(page, '#favorite-configure');
   await page.locator('#favorite-configure').tap();
   await page.locator('#favorite-setup [data-mode="cloud"]').tap();
   await page.locator('#favorite-setup .fav-save').tap();
@@ -337,6 +352,7 @@ try {
   await page.locator('#collection-message').waitFor();
   assert.deepEqual(await page.evaluate(() => window.favoriteChanges),
     ['?trackId=610&like=false','?trackId=610&like=true','?trackId=610&like=false']);
+  await exposePlaylistAction(page, '#favorite-configure');
   await page.locator('#favorite-configure').tap();
   await inspect('favorite-chooser');
   await page.locator('#favorite-setup [data-mode="local"]').tap();
@@ -362,6 +378,7 @@ try {
   await page.locator('#playlist-filter').fill('Song 2');
   assert.equal(await page.locator('#playlist-tracks .track-digit').innerText(), '3');
   await inspect('chart-detail');
+  await exposePlaylistAction(page, '#playlist-back');
   await page.locator('#playlist-back').tap();
   assert.equal(await page.locator('#nav-charts').getAttribute('aria-current'), 'page');
   console.log('Mobile public charts, preserved rank, filters and navigation passed.');
@@ -384,6 +401,7 @@ try {
       await page.setViewportSize({ width, height });
       await inspect(tab + '-detail');
     }
+    await exposePlaylistAction(page, tab === 'square' ? '#playlist-back' : '#' + tab + '-view .catalog-back');
     await page.locator(tab === 'square' ? '#playlist-back' : '#' + tab + '-view .catalog-back').tap();
     await page.locator(card).first().waitFor();
   }
@@ -518,6 +536,7 @@ try {
   await page.locator('#action-confirm').tap();
   await page.locator('#playlist-detail-message').waitFor();
   assert.equal(await page.locator('#playlist-tracks .track-select').count(), 0);
+  await exposePlaylistAction(page, '#playlist-pin');
   await page.locator('#playlist-pin').tap();
   await page.locator('#action-body .action-danger').tap();
   await page.locator('#action-confirm').tap();

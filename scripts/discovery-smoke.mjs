@@ -1,3 +1,4 @@
+import { clickControl } from './playlist-actions.mjs';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -106,7 +107,7 @@ try {
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.name));
-  const click = selector => page.locator(selector).first().click();
+  const click = selector => clickControl(page, selector);
   const audio = title => page.waitForFunction(name =>
     document.querySelector('#player-title').textContent === name && !document.querySelector('#audio').paused &&
     document.querySelector('#audio').currentTime > 0, title);
@@ -203,6 +204,7 @@ try {
   await audio('Song 2003');
   await click('#play-toggle');
   await click('.artist-detail .row-favorite');
+  await page.locator('.artist-detail .row-favorite[data-heart="saved"]').waitFor();
   assert.equal(await page.getAttribute('.artist-detail .row-favorite', 'aria-pressed'), 'true');
   await click('.catalog-tabs button:text-is("专辑")');
   await page.locator('.album-open').nth(23).waitFor();

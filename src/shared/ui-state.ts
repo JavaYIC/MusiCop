@@ -120,6 +120,10 @@ function entries(value: unknown, limit: number, mode: ReadMode): LibraryEntry[] 
       addedAt: number(source.addedAt) <= 8.64e15 ? number(source.addedAt) : 0,
       song: {
         id, title, source: song.source, artist: boundedText(song.artist, 240),
+        ...(song.source === 'netease' && typeof song.artistId === 'string' && /^[1-9]\d{0,18}$/.test(song.artistId)
+          ? { artistId: song.artistId } : {}),
+        ...(song.source === 'netease' && (song.catalogueQuality === 'HQ' || song.catalogueQuality === 'SQ' || song.catalogueQuality === 'Hi-Res')
+          ? { catalogueQuality: song.catalogueQuality } : {}),
         ...(isrc ? { isrc } : {}),
         ...(boundedText(song.alias, 240) ? { alias: boundedText(song.alias, 240) } : {}),
         album: boundedText(song.album, 240), cover: artwork(song.cover), durationMs: Math.min(number(song.durationMs), Number.MAX_SAFE_INTEGER),
