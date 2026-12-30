@@ -49,6 +49,94 @@ test('only exact NetEase IDs can enter the cloud, malformed lists never imply an
   assert.equal(favoriteMode({ 92: 'cloud' }, '93'), 'local');
 });
 
+function targetFixture() {
+  const mine = { id: 234, name: 'My list', userId: Number(owner), creator: { userId: owner }, specialType: 0 };
+  const rows = [{ ...mine, id: 201, specialType: 5 }, { ...mine, id: 202, userId: 100 },
+    { ...mine, id: 203, subscribed: true }, { ...mine, id: 204, creator: { userId: 100 } },
+    { ...mine, id: 205, specialType: undefined }, mine];
+  const written = [];
+  const ids = [12];
+  const snapshot = () => ok({ playlist: { ...mine, trackCount: ids.length, trackIds: ids.map(id => ({ id })) } });
+  const client = {
+    async user_playlist({ uid, offset }) {
+      assert.equal(uid, owner);
+      return ok({ playlist: offset ? rows.slice(5) : rows.slice(0, 5), more: !offset });
+    },
+    async playlist_detail({ id }) { assert.equal(id, '234'); return snapshot(); },
+    async playlist_track_add({ pid, ids: song }) {
+      written.push({ pid, song });
+      ids.push(Number(song));
+      return ok({});
+    },
+  };
+  return { client, mine, written, snapshot };
+}
+
+test('manual cloud filing lists just owned normal playlists and never changes the heart', async t => {
+  const { client, written } = targetFixture();
+  const { provider } = await desktop(t, client);
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+  await assert.rejects(provider.ownedPlaylists('2', '45'));
+  for (const bad of ['45,46', '045', 45, null]) await assert.rejects(provider.ownedPlaylists(owner, bad));
+  const choices = await provider.ownedPlaylists(owner, '45');
+  assert.deepEqual(choices.map(item => item.id), ['234']);
+  for (const bad of ['201', '202', '203', '204', '205', '234,235', 234]) {
+    await assert.rejects(provider.addPlaylistSong(owner, bad, '45'));
+  }
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '46'));
+  await assert.rejects(provider.addPlaylistSong('99', '234', '45'));
+  assert.deepEqual(written, []);
+  const add = provider.addPlaylistSong(owner, '234', '45');
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+  assert.equal(await add, 'added');
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+  await provider.ownedPlaylists(owner, '45');
+  assert.equal(await provider.addPlaylistSong(owner, '234', '45'), 'exists');
+  assert.deepEqual(written, [{ pid: '234', song: '45' }]);
+});
+
+test('recheck ownership, session, name and complete membership before a single cloud write', async t => {
+  for (const patch of [{ specialType: 5 }, { userId: '77' }, { id: '99' }, { name: 'Renamed' }]) {
+    const { client, mine, written } = targetFixture();
+    const { provider } = await desktop(t, client);
+    await provider.ownedPlaylists(owner, '45');
+    Object.assign(mine, patch);
+    await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+    assert.deepEqual(written, []);
+  }
+  const { client, written, snapshot } = targetFixture();
+  const { provider } = await desktop(t, client);
+  await provider.ownedPlaylists(owner, '45');
+  client.playlist_detail = async () => {
+    const result = snapshot();
+    result.body.playlist.trackCount = 30;
+    return result;
+  };
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+  client.playlist_detail = async () => {
+    provider.profile = { id: '99', name: 'Switched' };
+    return snapshot();
+  };
+  await assert.rejects(provider.addPlaylistSong(owner, '234', '45'));
+  assert.deepEqual(written, []);
+});
+
+test('never retry a cloud mutation or report success without readback', async t => {
+  const { client } = targetFixture();
+  let sent = 0;
+  client.playlist_track_add = async () => {
+    if (++sent === 1) throw new Error('lost response');
+    return ok({});
+  };
+  const { provider } = await desktop(t, client);
+  for (const id of ['45', '46']) {
+    await provider.ownedPlaylists(owner, id);
+    assert.equal(await provider.addPlaylistSong(owner, '234', id), 'unconfirmed');
+    await assert.rejects(provider.addPlaylistSong(owner, '234', id));
+  }
+  assert.equal(sent, 2);
+});
+
 test('desktop and mobile remember per-account choices without replacing existing libraries or appearance', async t => {
   const file = path.join(await folder(t), 'ui-state.json');
   let text = null;

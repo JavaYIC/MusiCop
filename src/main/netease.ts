@@ -18,7 +18,8 @@ import { attachPlaylistDates, catalogueLabels } from '../shared/playlist-detail.
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, releaseKeywords, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
-import { orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
+import { isFavoriteId, orderedFavoriteSongs, parseFavoriteIds } from '../shared/favorites.js';
+import type { CloudPlaylistResult } from '../shared/contracts.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -219,6 +220,16 @@ class TrackMetadata {
   }
 }
 
+function ownPlaylist(value: unknown, owner: string): Playlist | undefined {
+  const row = record(value);
+  const creator = record(row.creator).userId;
+  // Only ordinary playlists explicitly owned by this account. Special lists
+  // (including Liked Music), subscriptions and uncertain ownership are excluded.
+  if (row.specialType !== 0 || neteaseId(row.userId) !== owner || row.subscribed === true ||
+      (creator != null && neteaseId(creator) !== owner)) return;
+  return playlist(row);
+}
+
 function playlist(value: unknown): Playlist | undefined {
   const entry = record(value);
   const id = neteaseId(entry.id);
@@ -281,6 +292,10 @@ export class NeteaseProvider {
   onSessionChange?: () => void;
   // Replace the whole cache on session changes so late responses cannot refill it.
   private metadata = new TrackMetadata();
+  private destinations?: {
+    metadata: TrackMetadata; owner: string; songId: string; expires: number; lists: Map<string, Playlist>;
+  };
+  private addingTrack = false;
   private readonly homeRequests = new Map<HomeSection, Promise<ApiResponse>>();
   private readonly homeCircuit = new SourceCircuit<HomeSection>();
   private cookie?: string;
@@ -633,6 +648,7 @@ export class NeteaseProvider {
     if (!await this.persistSession(pending.confirmedCookie, pending)) return { status: 'expired' };
     this.homeRequests.clear();
     this.metadata = new TrackMetadata();
+    this.destinations = undefined;
     this.releases.clear();
     this.cookie = pending.confirmedCookie;
     this.onSessionChange?.();
@@ -712,6 +728,7 @@ export class NeteaseProvider {
     }
     this.homeRequests.clear();
     this.metadata = new TrackMetadata();
+    this.destinations = undefined;
     this.releases.clear();
     this.cookie = undefined;
     this.onSessionChange?.();
@@ -753,6 +770,70 @@ export class NeteaseProvider {
     await this.favoriteRequest(owner, cookie => this.client().like({
       ...requestOptions, id, like: liked ? 'true' : 'false', cookie,
     }));
+  }
+
+  async ownedPlaylists(owner: string, songId: string): Promise<Playlist[]> {
+    if (!isFavoriteId(owner) || !isFavoriteId(songId)) throw new NeteaseError('网易云项目编号无效。');
+    const metadata = this.metadata;
+    const lists = new Map<string, Playlist>();
+    const ticket = this.destinations = { metadata, owner, songId, expires: 0, lists };
+    const seen = new Set<string>();
+    for (let offset = 0; ; ) {
+      const data = await this.favoriteRequest(owner, cookie => this.client().user_playlist({
+        ...requestOptions, uid: owner, cookie, limit: PAGE_SIZE, offset,
+      }));
+      if (this.destinations !== ticket || metadata !== this.metadata || !Array.isArray(data.playlist)) {
+        throw new NeteaseError('请重新选择网易云歌单。');
+      }
+      const before = seen.size;
+      for (const row of data.playlist) {
+        const id = neteaseId(record(row).id);
+        if (id) seen.add(id);
+        const list = ownPlaylist(row, owner);
+        if (list) lists.set(list.id, list);
+      }
+      if (data.more === false || seen.size === before || (!data.more && data.playlist.length < PAGE_SIZE)) break;
+      offset += data.playlist.length;
+    }
+    ticket.expires = Date.now() + 5 * 60_000;
+    return [...lists.values()];
+  }
+
+  async addPlaylistSong(owner: string, listId: string, songId: string): Promise<CloudPlaylistResult> {
+    const target = this.destinations;
+    const valid = () => target && this.destinations === target && target.metadata === this.metadata &&
+      owner === target.owner && songId === target.songId && target.expires > Date.now() && target.lists.has(listId);
+    if (this.addingTrack || !target || !valid()) throw new NeteaseError('请重新选择网易云歌单。');
+    this.addingTrack = true;
+    const contains = async () => {
+      const data = await this.favoriteRequest(owner, cookie => this.client().playlist_detail({
+        ...requestOptions, id: listId, cookie,
+      }));
+      const row = record(data.playlist);
+      const list = ownPlaylist(row, owner);
+      if (!list || list.id !== listId || list.name !== target.lists.get(listId)?.name ||
+          !Array.isArray(row.trackIds) || row.trackIds.length !== row.trackCount) {
+        throw new NeteaseError('无法确认目标歌单，请刷新重试。');
+      }
+      const ids = row.trackIds.map(item => requireId(record(item).id));
+      return ids.includes(songId);
+    };
+    try {
+      const present = await contains();
+      if (!valid()) throw new NeteaseError('请重新选择网易云歌单。');
+      // Consume this choice once. A timeout must never replay a mutation.
+      this.destinations = undefined;
+      if (present) return 'exists';
+      try {
+        await this.favoriteRequest(owner, cookie => this.client().playlist_track_add({
+          ...requestOptions, pid: listId, ids: songId, cookie,
+        }));
+        if (target.metadata === this.metadata && await contains()) return 'added';
+      } catch { /* A transport failure after sending has an unknown outcome. */ }
+      return 'unconfirmed';
+    } finally {
+      this.addingTrack = false;
+    }
   }
 
   async playlists(): Promise<Playlist[]> {

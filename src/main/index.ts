@@ -444,6 +444,8 @@ function connectWindow(
   handle('favoriteIds', favorites.favoriteIds);
   handle('favoriteSongs', favorites.favoriteSongs);
   handle('setFavorite', favorites.setFavorite);
+  handle('ownedPlaylists', (owner, songId) => netease.ownedPlaylists(owner, songId));
+  handle('addPlaylistSong', (owner, listId, songId) => netease.addPlaylistSong(owner, listId, songId));
   handle('playlists', async () => {
     try {
       return { items: [demoPlaylist, ...await netease.playlists()] };

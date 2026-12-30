@@ -308,9 +308,15 @@ interface PlaylistDownloads {
   cancelPlaylistDownload(): Promise<void>;
 }
 
-export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery, PlaylistDownloads {}
+export type CloudPlaylistResult = 'added' | 'exists' | 'unconfirmed';
+interface PlaylistTargets {
+  ownedPlaylists(owner: string, songId: string): Promise<Playlist[]>;
+  addPlaylistSong(owner: string, listId: string, songId: string): Promise<CloudPlaylistResult>;
+}
 
-export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery>, Partial<PlaylistDownloads> {
+export interface DesktopApi extends MusicApi, GenerationApi, DesktopPlugins, DesktopDiscovery, PlaylistDownloads, PlaylistTargets {}
+
+export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Partial<DesktopPlugins>, Partial<DesktopDiscovery>, Partial<PlaylistDownloads>, Partial<PlaylistTargets> {
   onPlaylistDownload?(listener: (progress: PlaylistDownloadProgress) => void): () => void;
   onPaletteStatus?(listener: (state: import('./palette.js').PaletteStatus) => void): () => void;
   onPaletteHudStatus?(listener: (state: import('./palette.js').PaletteHudStatus) => void): () => void;
