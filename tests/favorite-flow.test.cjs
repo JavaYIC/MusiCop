@@ -162,13 +162,13 @@ test('cloud pages are lazy, bounded, de-duplicated by ID and tolerate unavailabl
   local.toggleLiked(song(1, 'local'));
   await Promise.all([model.loadPage(true), model.loadPage(true)]);
   assert.deepEqual(pages, [100]);
-  assert.equal(model.entries().length, 100);
+  assert.equal(model.entries().length, 101); // Two local rows and 99 new details.
   assert.equal(model.view.missing, 1);
   assert.equal(model.more, true);
   await model.loadPage(true);
   await model.loadPage();
   await model.loadPage();
-  assert.deepEqual(pages, [100, 100, 6]);
+  assert.deepEqual(pages, [100, 100, 5]); // ID 2 already has local metadata.
   assert.equal(model.entries().length, 206);
   assert.equal(model.more, false);
   assert.deepEqual(model.entries().slice(0, 4).map(row => row.song.id), ['1', '2', '1', '3']);
@@ -222,4 +222,152 @@ test('an unresolved previous sign-in never silently reroutes cloud hearts to loc
   assert.equal(model.view.accountUnknown, false);
   await model.toggle(song(10));
   assert.equal(local.liked(song(10)), true);
+});
+
+test('source filters use full ID membership and exact original identity before details arrive', async () => {
+  const { model, local, api, remote } = setup('local', [3, 4, 5, 8]);
+  const requests = [];
+  api.favoriteSongs = async (_, ids) => { requests.push(ids); return ids.map(id => song(id)); };
+  for (const track of [song(3), song(4, 'local'), song(7), song(8)]) local.toggleLiked(track);
+  const original = structuredClone(local.value);
+  await model.choose('local', true);
+  await tick();
+  assert.equal(model.view.merged, true);
+  assert.deepEqual(model.view.counts, { all: 6, local: 4, cloud: 4, common: 2 });
+  const rows = () => model.entries().map(item => item.song.source + ':' + item.song.id + ':' + item.favoriteSource);
+  model.setFilter('common');
+  assert.deepEqual(rows(), ['netease:8:common', 'netease:3:common']);
+  assert.equal(model.more, false);
+  await model.loadPage();
+  model.setFilter('local');
+  await model.loadPage();
+  assert.equal(rows().length, 4);
+  assert.deepEqual(requests, []);
+  model.setFilter('cloud');
+  assert.deepEqual(rows(), ['netease:3:common', 'netease:8:common']);
+  await model.loadPage();
+  assert.deepEqual(requests, [['4', '5']]);
+  assert.deepEqual(rows(), ['netease:3:common', 'netease:4:cloud', 'netease:5:cloud', 'netease:8:common']);
+  model.setFilter('all');
+  assert.deepEqual(rows(), ['netease:8:common', 'netease:7:local', 'local:4:local', 'netease:3:common',
+    'netease:4:cloud', 'netease:5:cloud']);
+  assert.equal(model.fromAccount(song(4)), true);
+  assert.equal(model.fromAccount(song(3)), false);
+  assert.equal(model.fromAccount(song(4, 'local')), false);
+  assert.deepEqual(local.value, original);
+  assert.deepEqual([...remote], ['3', '4', '5', '8']);
+});
+
+test('local-only merged hearts never write to NetEase, even when removing a shared song', async () => {
+  const { model, local, remote, events } = setup('local', [30, 40]);
+  local.toggleLiked(song(30));
+  await model.choose('local', true);
+  await tick();
+  await model.loadPage();
+  assert.equal(model.hearts()(song(40)), 'empty');
+  await model.toggle(song(40));
+  assert.equal(model.hearts()(song(40)), 'saved');
+  assert.equal(model.view.counts.common, 2);
+  model.setFilter('common');
+  await model.toggle(song(30));
+  assert.deepEqual(model.entries().map(row => row.song.id), ['40']);
+  model.setFilter('all');
+  assert.equal(model.entries().find(row => row.song.id === '30').favoriteSource, 'cloud');
+  assert.equal(model.fromAccount(song(30)), true);
+  assert.equal(model.more, false);
+  assert.equal(events.some(event => Array.isArray(event) && event.length === 3), false);
+  assert.deepEqual([...remote], ['30', '40']);
+  await model.choose('local', false);
+  assert.equal(model.view.merged, false);
+  assert.deepEqual(model.entries(), local.value.liked);
+  assert.equal(model.view.cloudCount, undefined);
+});
+
+test('cloud-only merged hearts preserve local records and queue ownership across filters and logout', async () => {
+  const { model, local, remote } = setup('local', [2, 3]);
+  local.toggleLiked(song(1));
+  local.toggleLiked(song(2));
+  const saved = structuredClone(local.value);
+  await model.choose('cloud', true);
+  await tick();
+  await model.loadPage();
+  assert.equal(model.hearts()(song(1)), 'empty');
+  await model.toggle(song(1));
+  assert.deepEqual(model.view.counts, { all: 3, local: 2, cloud: 3, common: 2 });
+  await model.toggle(song(2));
+  assert.equal(model.entries().find(row => row.song.id === '2').favoriteSource, 'local');
+  assert.deepEqual([...remote], ['3', '1']);
+  assert.deepEqual(local.value, saved);
+  model.setFilter('cloud');
+  assert.equal(model.fromAccount(song(1)), false);
+  assert.equal(model.fromAccount(song(3)), true);
+  model.connect(null);
+  assert.equal(model.view.filter, 'all');
+  assert.deepEqual(model.entries(), saved.liked);
+  model.connect('22');
+  assert.equal(model.view.merged, false);
+  model.connect('11');
+  await tick();
+  assert.equal(model.view.merged, true);
+  assert.equal(model.mode, 'cloud');
+  assert.equal(model.view.filter, 'all');
+});
+
+test('switching tabs during a slow page and refresh cannot leak results into the wrong filter', async () => {
+  const { model, api, local } = setup('both', [1, 3]);
+  local.toggleLiked(song(1));
+  await tick();
+  let finish;
+  api.favoriteSongs = () => new Promise(resolve => { finish = resolve; });
+  const pending = model.loadPage();
+  model.setFilter('common');
+  assert.equal(model.view.page, 'off');
+  finish([song(3)]);
+  await pending;
+  assert.deepEqual(model.entries().map(item => item.song.id), ['1']);
+  api.favoriteIds = async () => { throw new Error('offline'); };
+  await model.refresh();
+  assert.equal(model.view.read, 'failed');
+  assert.equal(model.view.counts.common, 1);
+  assert.equal(model.hearts()(song(1)), 'unknown');
+  api.favoriteIds = async () => [3];
+  await model.refresh();
+  assert.equal(model.view.counts.common, 0);
+  assert.deepEqual(model.entries(), []);
+  model.setFilter('cloud');
+  assert.deepEqual(model.entries().map(item => item.song.id), ['3']);
+  model.setFilter('unknown');
+  assert.equal(model.view.filter, 'cloud');
+});
+
+test('an unknown first read cannot become a zero count or claim local-only membership', async () => {
+  const { model, api, local } = setup();
+  local.toggleLiked(song(3));
+  api.favoriteIds = async () => { throw new Error('offline'); };
+  await model.choose('local', true);
+  await tick();
+  assert.equal(model.view.read, 'failed');
+  assert.equal(model.view.counts.all, undefined);
+  assert.equal(model.entries()[0].favoriteSource, 'unconfirmed');
+  model.setFilter('common');
+  assert.equal(model.view.filter, 'all');
+  await model.toggle(song(7));
+  assert.equal(local.liked(song(7)), true);
+  api.favoriteIds = async () => [7, 7];
+  await model.refresh();
+  assert.deepEqual(model.view.counts, { local: 2, cloud: 1, common: 1, all: 2 });
+});
+
+test('large overlapping catalogs need details only for the cloud-exclusive IDs', async () => {
+  const { model, local, api } = setup('local', Array.from({ length: 12005 }, (_, i) => i + 1));
+  local.value.liked = Array.from({ length: 12000 }, (_, i) => ({ song: song(i + 1), addedAt: i + 1 }));
+  const calls = [];
+  api.favoriteSongs = async (_, ids) => { calls.push(ids); return ids.map(id => song(id)); };
+  await model.choose('local', true);
+  await tick();
+  assert.deepEqual(model.view.counts, { local: 12000, cloud: 12005, common: 12000, all: 12005 });
+  await model.loadPage(true);
+  assert.deepEqual(calls, [['12001', '12002', '12003', '12004', '12005']]);
+  assert.equal(model.entries().length, 12005);
+  assert.equal(model.more, false);
 });
