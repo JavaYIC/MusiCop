@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { appendFile, link, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { appendFile, link, mkdir, mkdtemp, realpath, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { LocalRecordings } = require('../.test-build/main/local-recordings.js');
@@ -67,9 +67,11 @@ test('alignment reuses only the authorized library, exact recording, and revocab
   assert.equal(await lib.alignmentRecording({ ...song, album: 'Other' }, signal), undefined);
   assert.equal(await lib.alignmentRecording({ ...song, title: 'Sample (Live)' }, signal), undefined);
   const found = await lib.alignmentRecording(target, signal);
-  assert.equal(found.file, track);
+  // macOS may expose the temporary directory through /var -> /private/var.
+  const canonicalTrack = await realpath(track);
+  assert.equal(found.file, canonicalTrack);
   const local = catalog.tracks.find(t => t.song.title === 'Sample' && t.song.durationMs === 4000).song;
-  assert.equal((await lib.alignmentRecording(await lib.alignmentSong(local.id), signal)).file, track);
+  assert.equal((await lib.alignmentRecording(await lib.alignmentSong(local.id), signal)).file, canonicalTrack);
   await appendFile(track, 'changed');
   assert.equal(await lib.alignmentRecording(target, signal), undefined);
   await lib.update({ remove: catalog.folders[0].id });
