@@ -172,11 +172,12 @@ export class PlayerSession {
       minHeight: 560,
       title: 'MusiCop',
       frame: false,
-      // A Windows thick frame leaves a light non-client strip at fractional DPI.
-      // Keep the existing shared window and its Chromium edge resize handles.
-      ...(process.platform === 'win32' && { thickFrame: false }),
+      // Windows' thick frame leaves a light strip at fractional DPI. Let the
+      // shared renderer draw the mini corners over a transparent native surface.
+      ...(process.platform === 'win32'
+        ? { thickFrame: false, transparent: true, backgroundColor: '#00000000' }
+        : { backgroundColor: '#11131c' }),
       icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
-      backgroundColor: '#11131c',
       show: false,
       autoHideMenuBar: true,
       webPreferences: {

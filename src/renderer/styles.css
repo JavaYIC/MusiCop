@@ -976,10 +976,19 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 :root[data-window-mode]:not([data-window-mode="normal"]) .app-shell {
   display: block;
   container: mini / size;
+  max-width: var(--mini-max-width, none);
+  max-height: var(--mini-max-height, none);
   border-radius: 12px;
   background: var(--mini-bg);
 }
-:root[data-window-mode="classic"] .app-shell { border-radius: 0; }
+:root[data-window-mode="classic"]:not([data-pixel-sized-mini="true"]) .app-shell { border-radius: 0; }
+/* Keep the color on the rounded shell. The page and modal layers must not
+   paint over the transparent corners of the Windows mini player. */
+:root[data-pixel-sized-mini="true"]:not([data-window-mode="normal"]) {
+  background: transparent;
+  & .queue-dialog { box-shadow: none; }
+  & .queue-dialog::backdrop { background: transparent; }
+}
 :root[data-window-mode="classic"][data-pixel-sized-mini="true"] .queue-dialog {
   width: 90%;
   max-height: calc(100% - 14px);

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
 import { verifyResolver } from './resolver-smoke.mjs';
 import { verifyDamagedProfiles } from './profile-smoke.mjs';
-import { verifyMiniDisplays } from './mini-display-smoke.mjs';
+import { verifyMiniCorners, verifyMiniDisplays } from './mini-display-smoke.mjs';
 import { accessibilityAudit } from './accessibility.mjs';
 
 const auditPage = await accessibilityAudit();
@@ -562,6 +562,7 @@ try {
     await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 380, cover: 320, wide: 560 }[variant]);
     await page.hover('.player');
     await inspect(variant);
+    await verifyMiniCorners(page);
   };
   await click('#window-mini');
   await mini('cover');
@@ -628,6 +629,7 @@ try {
   }
   await click('#show-queue');
   await frame();
+  await verifyMiniCorners(page);
   assert.ok(await page.locator('#close-queue').evaluate(el => {
     const r = el.getBoundingClientRect();
     return r.top >= 0 && r.bottom <= innerHeight;

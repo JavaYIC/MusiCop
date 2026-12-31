@@ -609,8 +609,8 @@ function syncMiniLayout(): void {
   // switch layouts at a breakpoint or push the bottom/right outline off screen.
   const limit = (target: number, viewport: number) =>
     Math.abs(target - viewport * devicePixelRatio) <= 2 ? target + 'px' : '';
-  miniShell.style.maxWidth = pixels ? limit(pixels.width, innerWidth) : '';
-  miniShell.style.maxHeight = pixels ? limit(pixels.height, innerHeight) : '';
+  root.style.setProperty('--mini-max-width', pixels ? limit(pixels.width, innerWidth) : '');
+  root.style.setProperty('--mini-max-height', pixels ? limit(pixels.height, innerHeight) : '');
   if (windowMode !== 'strip' && windowMode !== 'cover' && windowMode !== 'wide') {
     delete root.dataset.miniLayout;
     return;

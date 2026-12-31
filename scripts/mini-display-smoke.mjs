@@ -1,5 +1,32 @@
 import assert from 'node:assert/strict';
 
+export async function verifyMiniCorners(page) {
+  if (process.platform !== 'win32') return;
+  const style = await page.evaluate(() => {
+    const shell = document.querySelector('.app-shell');
+    const dialog = document.querySelector('#queue-dialog');
+    const css = getComputedStyle(shell);
+    const size = el => [el.offsetWidth, el.offsetHeight];
+    return {
+      root: getComputedStyle(document.documentElement).backgroundColor,
+      radius: css.borderRadius, overflow: css.overflow, shell: size(shell),
+      queue: dialog.open ? {
+        size: size(dialog),
+        shadow: getComputedStyle(dialog).boxShadow,
+        backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
+      } : undefined,
+    };
+  });
+  assert.equal(style.root, 'rgba(0, 0, 0, 0)');
+  assert.equal(style.radius, '12px');
+  assert.equal(style.overflow, 'hidden');
+  if (style.queue) {
+    assert.deepEqual(style.queue.size, style.shell);
+    assert.equal(style.queue.shadow, 'none');
+    assert.equal(style.queue.backdrop, 'rgba(0, 0, 0, 0)');
+  }
+}
+
 // Drive the normal drag IPC in the isolated test process. Keep the real mouse
 // untouched and let Windows handle the actual monitor and DPI transitions.
 export async function verifyMiniDisplays(app, page, win) {
@@ -37,6 +64,7 @@ export async function verifyMiniDisplays(app, page, win) {
       return [box.width, box.height].map(value => Math.round(value * devicePixelRatio));
     });
     assert.deepEqual([width, height], [18, 18]);
+    await verifyMiniCorners(page);
     assert.equal(await win.evaluate(w => w.webContents.getZoomFactor()), 1);
   };
 
