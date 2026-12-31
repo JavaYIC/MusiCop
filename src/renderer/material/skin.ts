@@ -2,7 +2,9 @@ import { createApp, shallowReactive } from 'vue';
 import type { UiAppearance } from '../../shared/contracts.js';
 import { materialDefaults, type MaterialPreferences } from '../../shared/material.js';
 import { getLanguage } from '../i18n.js';
-import { floatingBarColors, type ResolvedPalette } from './colors.js';
+import type { PaletteColor } from '../../shared/palette.js';
+import type { ResolvedPalette } from './colors.js';
+import { floatingBarColors } from './floating-bar.js';
 import MaterialPanel from './MaterialPanel.vue';
 import './material.css';
 
@@ -22,7 +24,8 @@ export class MaterialSkin {
   });
   private readonly panel: { open(): void };
   private readonly player = document.querySelector<HTMLElement>('.player')!;
-  private barPalette?: ResolvedPalette;
+  private barSwatches?: readonly PaletteColor[];
+  private barLight?: boolean;
 
   constructor(change: (patch: Partial<UiAppearance>) => void, prepare: () => void) {
     const host = document.createElement('div');
@@ -47,26 +50,23 @@ export class MaterialSkin {
     this.trigger.click();
   }
 
-  private syncBar(palette?: ResolvedPalette): void {
-    if (this.barPalette?.primary === palette?.primary && this.barPalette?.light === palette?.light &&
-        this.barPalette?.monochrome === palette?.monochrome) return;
-    this.barPalette = palette;
-    // These properties are scoped to the player and only used by the floating library layout.
-    if (palette) {
-      for (const [name, color] of Object.entries(floatingBarColors(palette))) {
-        this.player.style.setProperty('--bar-' + name, color);
-      }
+  private syncBar(swatches: readonly PaletteColor[], light: boolean): void {
+    if (this.barSwatches === swatches && this.barLight === light) return;
+    this.barSwatches = swatches;
+    this.barLight = light;
+    for (const [name, color] of Object.entries(floatingBarColors(swatches, light))) {
+      this.player.style.setProperty('--bar-' + name, color);
     }
   }
 
-  sync(appearance: UiAppearance, cover: string | undefined, palette?: ResolvedPalette): void {
+  sync(appearance: UiAppearance, cover: string | undefined, swatches: readonly PaletteColor[], palette?: ResolvedPalette): void {
     const root = document.documentElement;
     const options = appearance.material ?? materialDefaults;
     Object.assign(this.state, { options, cover, active: !!palette, zh: getLanguage() === 'zh-CN' });
     root.dataset.skin = palette ? 'material' : 'default';
     const flags = ['hideLogo', 'capsule', 'classicLayout', 'floating', 'transparent', 'ignorePlayer', 'ignoreComments'] as const;
     for (const key of flags) root.classList.toggle('my-' + key, !!palette && options[key]);
-    this.syncBar(options.floating && !this.state.mobile ? palette : undefined);
+    if (palette && options.floating && !this.state.mobile) this.syncBar(swatches, palette.light);
     for (const key of ['primary', 'secondary', 'background', 'surface'] as const) {
       if (palette) root.style.setProperty('--my-' + key, palette[key]);
       else root.style.removeProperty('--my-' + key);

@@ -1,4 +1,6 @@
 import type { UiAppearance } from '../shared/contracts.js';
+import type { PaletteColor } from '../shared/palette.js';
+import { black, blend, contrast, hex, rgb, white, type Rgb } from './palette/rgb.js';
 import { materialDefaults } from '../shared/material.js';
 import { MaterialSkin } from './material/skin.js';
 import { dynamicPalettes, paletteFor } from './material/colors.js';
@@ -9,7 +11,6 @@ import { FloatingLyricBar } from './lyric-bar/controller.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
 type SettingsSection = readonly [name: MessageKey, contents: HTMLElement];
-type Rgb = readonly [number, number, number];
 
 const choices = {
   language: [['zh-CN', 'appearance.chinese'], ['en', 'appearance.english']],
@@ -50,43 +51,6 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   return node;
 }
 
-function rgb(hex: string): Rgb {
-  return [
-    Number.parseInt(hex.slice(1, 3), 16),
-    Number.parseInt(hex.slice(3, 5), 16),
-    Number.parseInt(hex.slice(5, 7), 16),
-  ];
-}
-
-function hex([red, green, blue]: Rgb): string {
-  return '#' + [red, green, blue].map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('');
-}
-
-function blend(from: Rgb, to: Rgb, amount: number): Rgb {
-  return [
-    from[0] + (to[0] - from[0]) * amount,
-    from[1] + (to[1] - from[1]) * amount,
-    from[2] + (to[2] - from[2]) * amount,
-  ];
-}
-
-function luminance(value: Rgb): number {
-  const [red, green, blue] = value.map((channel) => {
-    const normalized = channel / 255;
-    return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}
-
-function contrast(first: Rgb, second: Rgb): number {
-  const firstLuminance = luminance(first);
-  const secondLuminance = luminance(second);
-  return (Math.max(firstLuminance, secondLuminance) + 0.05) / (Math.min(firstLuminance, secondLuminance) + 0.05);
-}
-
-const black: Rgb = [0, 0, 0];
-const white: Rgb = [255, 255, 255];
-
 function readableAccent(accent: Rgb, against: Rgb): Rgb {
   const direction = contrast(white, against) > contrast(black, against) ? white : black;
   for (let amount = 0; amount < 1; amount += 0.04) {
@@ -119,7 +83,7 @@ export class AppearanceController {
   private appearance: UiAppearance;
   private artwork?: string;
   private sampledArtwork?: string;
-  private coverColor?: string;
+  private coverSwatches: readonly PaletteColor[] = [];
   private groupNumber = 0;
   private closePalette?: () => void;
 
@@ -159,6 +123,10 @@ export class AppearanceController {
     return this.defaultTheme;
   }
 
+  private get coverColor(): string | undefined {
+    return coverThemeColor(this.coverSwatches);
+  }
+
   private get palette() {
     return this.appearance.skin === 'material'
       ? paletteFor(this.appearance.material ?? materialDefaults, this.coverColor, this.darkSystem.matches)
@@ -169,7 +137,8 @@ export class AppearanceController {
     const options = this.appearance.material ?? materialDefaults;
     return this.appearance.lyricBar?.backgroundMode === 'cover' ||
       this.skins.trigger.getAttribute('aria-expanded') === 'true' ||
-      (this.appearance.skin === 'material' && options.source === 'cover' && options.scheme.startsWith('dynamic-'));
+      (this.appearance.skin === 'material' &&
+        ((!this.mobile && options.floating) || (options.source === 'cover' && options.scheme.startsWith('dynamic-'))));
   }
 
   private get defaultTheme(): 'light' | 'dark' {
@@ -203,7 +172,7 @@ export class AppearanceController {
     this.artwork = url;
     this.sampledArtwork = undefined;
     // Keep the last palette only while a replacement is being loaded.
-    if (!url || (!this.needsCoverSeed && this.appearance.coverTone === 'off')) this.coverColor = undefined;
+    if (!url || (!this.needsCoverSeed && this.appearance.coverTone === 'off')) this.coverSwatches = [];
     this.root.style.setProperty('--art-image', url ? `url(${JSON.stringify(url)})` : 'none');
     this.applyColors();
     this.sampleArtwork();
@@ -232,7 +201,7 @@ export class AppearanceController {
   private applyColors(): void {
     const { accent, coverTone } = this.appearance;
     const palette = this.palette;
-    this.skins.sync(this.appearance, this.coverColor, palette);
+    this.skins.sync(this.appearance, this.coverColor, this.coverSwatches, palette);
     const originalSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
     const accentSeed = palette ? rgb(palette.primary) : originalSeed;
     const dark = this.theme === 'dark';
@@ -290,7 +259,7 @@ export class AppearanceController {
     this.sampledArtwork = url;
     void coverPalettes.load(url).then(colors => {
       if (url !== this.artwork) return;
-      this.coverColor = coverThemeColor(colors);
+      this.coverSwatches = colors;
       this.applyColors();
     });
   }

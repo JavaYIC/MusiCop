@@ -36,6 +36,7 @@
     "src/renderer/favorite-sync*.ts",
     "src/renderer/palette/feed.ts",
     "src/renderer/palette/theme.ts",
+    "src/renderer/material/floating-bar.ts",
     "src/renderer/study/engine/**/*.ts",
     "src/renderer/study/language.ts"
   ]

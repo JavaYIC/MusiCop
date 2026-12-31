@@ -228,6 +228,21 @@ async function checkCoverGradient() {
   await playSample('morning');
   await waitColor(morning);
   assert.deepEqual(await read(), warm);
+  // A fixed blue app theme must neither recolor the bar nor stop artwork updates.
+  await openPalette();
+  await scheme('dark-blue');
+  await waitColor('#bde6fb');
+  await escape(panel);
+  assert.deepEqual(await read(), warm);
+  await playSample('shore');
+  assert.deepEqual(await read(), shore);
+  await playSample('morning');
+  assert.deepEqual(await read(), warm);
+  assert.equal(await primary(), '#bde6fb');
+  await openPalette();
+  await scheme('dynamic-default-auto');
+  await waitColor(morning);
+  console.log('Fixed blue theme preserved both cover gradients across track changes.');
   await openPalette();
   await page.locator('#my-transparent').check();
   assert.equal(await bar.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
