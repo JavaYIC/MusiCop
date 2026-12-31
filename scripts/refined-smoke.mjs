@@ -41,6 +41,12 @@ async function launch() {
   await page.locator('#play-toggle').click();
   await page.locator('#show-now').click();
   await page.locator('#lyrics-scroll .active').waitFor();
+  const regions = await page.evaluate(() => {
+    const region = selector => getComputedStyle(document.querySelector(selector)).webkitAppRegion;
+    return ['.titlebar', '#window-close', '#close-now', '#lyrics-scroll .active'].map(region);
+  });
+  assert.deepEqual(regions, ['drag', 'no-drag', 'no-drag', 'none'],
+    'Clipped lyrics must not subtract native drag regions from the title bar');
   return page;
 }
 

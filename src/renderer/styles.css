@@ -47,7 +47,11 @@ button:hover:not(:disabled) { transition: background-color 140ms ease-out, borde
 button:active:not(:disabled) { filter: brightness(.94); }
 button, input { -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: 0.42; }
-button, input, select, a, label, summary { -webkit-app-region: no-drag; }
+/* Electron subtracts no-drag rectangles even for rows clipped by a scroller.
+   Only controls on a draggable surface or overlay need to punch holes in it. */
+:where(.titlebar, .player, dialog, [popover], [role="menu"]) :is(button, input, select, a, label, summary) {
+  -webkit-app-region: no-drag;
+}
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
