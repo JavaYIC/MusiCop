@@ -16,7 +16,7 @@ const emit = defineEmits<{
 const panel = ref<HTMLDialogElement>();
 const visible = ref(false);
 const options = computed(() => props.state.options);
-const dynamic = computed(() => dynamicPalettes(seedFor(options.value, props.state.cover)));
+const dynamic = computed(() => dynamicPalettes(seedFor(options.value, props.state.cover), options.value.source));
 const custom = computed(() => paletteFor({ ...options.value, scheme: 'custom' }, undefined, false));
 const label = (cn: string, en: string) => props.state.zh ? cn : en;
 const name = (id: string) => id.replace(/^dynamic-/, '').replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());

@@ -1,8 +1,10 @@
 import type { UiAppearance } from '../shared/contracts.js';
 import { materialDefaults } from '../shared/material.js';
 import { MaterialSkin } from './material/skin.js';
-import { dynamicPalettes, paletteFor, sampleMaterialCover } from './material/colors.js';
-import { readArtwork, safeArtwork } from './artwork.js';
+import { dynamicPalettes, paletteFor } from './material/colors.js';
+import { safeArtwork } from './artwork.js';
+import { coverPalettes } from './palette/sampler.js';
+import { coverThemeColor } from './palette/theme.js';
 import { FloatingLyricBar } from './lyric-bar/controller.js';
 import { getLanguage, localize, localizeAttribute, setLanguage, type MessageKey } from './i18n.js';
 
@@ -94,41 +96,6 @@ function readableAccent(accent: Rgb, against: Rgb): Rgb {
   return direction;
 }
 
-function colorFromArtwork(image: HTMLImageElement): string | undefined {
-  const canvas = element('canvas');
-  const sampleSize = 24;
-  canvas.width = sampleSize;
-  canvas.height = sampleSize;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) return undefined;
-  context.drawImage(image, 0, 0, sampleSize, sampleSize);
-  const { data } = context.getImageData(0, 0, sampleSize, sampleSize);
-  const bins = new Map<number, { weight: number; red: number; green: number; blue: number }>();
-  for (let index = 0; index < data.length; index += 4) {
-    const red = data[index];
-    const green = data[index + 1];
-    const blue = data[index + 2];
-    const high = Math.max(red, green, blue);
-    const low = Math.min(red, green, blue);
-    if (data[index + 3] < 220 || high - low < 24 || high < 42 || low > 220) continue;
-
-    const key = (red >> 5) * 64 + (green >> 5) * 8 + (blue >> 5);
-    const bin = bins.get(key) ?? { weight: 0, red: 0, green: 0, blue: 0 };
-    const weight = 0.6 + (high - low) / 255;
-    bin.weight += weight;
-    bin.red += red * weight;
-    bin.green += green * weight;
-    bin.blue += blue * weight;
-    bins.set(key, bin);
-  }
-  const strongest = [...bins.values()].sort((first, second) => second.weight - first.weight)[0];
-  return strongest && hex([
-    strongest.red / strongest.weight,
-    strongest.green / strongest.weight,
-    strongest.blue / strongest.weight,
-  ]);
-}
-
 function field(title: MessageKey): HTMLFieldSetElement {
   const group = element('fieldset', 'appearance-field');
   group.append(element('legend', 'appearance-label', title));
@@ -147,11 +114,8 @@ export class AppearanceController {
   private readonly mobile = this.root.dataset.platform === 'ios';
   private readonly darkSystem = matchMedia('(prefers-color-scheme: dark)');
   private readonly refreshControls: Array<() => void> = [];
-  private readonly sampledColors = new Map<string, { classic?: string; material?: string }>();
   private readonly skins: MaterialSkin;
   readonly lyricBar: FloatingLyricBar;
-  private materialColor?: string;
-  private requestedMaterial = false;
   private appearance: UiAppearance;
   private artwork?: string;
   private sampledArtwork?: string;
@@ -197,7 +161,7 @@ export class AppearanceController {
 
   private get palette() {
     return this.appearance.skin === 'material'
-      ? paletteFor(this.appearance.material ?? materialDefaults, this.materialColor, this.darkSystem.matches)
+      ? paletteFor(this.appearance.material ?? materialDefaults, this.coverColor, this.darkSystem.matches)
       : undefined;
   }
 
@@ -238,9 +202,8 @@ export class AppearanceController {
     if (url === this.artwork) return;
     this.artwork = url;
     this.sampledArtwork = undefined;
-    this.coverColor = undefined;
-    // Keep the last palette while the next cover loads to avoid a flash of fallback purple.
-    if (!url || !this.needsCoverSeed) this.materialColor = undefined;
+    // Keep the last palette only while a replacement is being loaded.
+    if (!url || (!this.needsCoverSeed && this.appearance.coverTone === 'off')) this.coverColor = undefined;
     this.root.style.setProperty('--art-image', url ? `url(${JSON.stringify(url)})` : 'none');
     this.applyColors();
     this.sampleArtwork();
@@ -269,7 +232,7 @@ export class AppearanceController {
   private applyColors(): void {
     const { accent, coverTone } = this.appearance;
     const palette = this.palette;
-    this.skins.sync(this.appearance, this.materialColor, palette);
+    this.skins.sync(this.appearance, this.coverColor, palette);
     const originalSeed = rgb(hexColor.test(accent) ? accent : fallbackAccent);
     const accentSeed = palette ? rgb(palette.primary) : originalSeed;
     const dark = this.theme === 'dark';
@@ -296,8 +259,8 @@ export class AppearanceController {
     const coverSeed = this.coverColor ? rgb(this.coverColor) : originalSeed;
     const scheme = this.appearance.material?.scheme ?? '';
     const family = scheme.startsWith('dynamic-') ? scheme.replace(/-(dark|light|auto)$/, '') : 'dynamic-default';
-    const cover = this.appearance.lyricBar?.backgroundMode === 'cover' && this.materialColor
-      ? dynamicPalettes(this.materialColor)[family + (dark ? '-dark' : '-light')] : undefined;
+    const cover = this.appearance.lyricBar?.backgroundMode === 'cover' && this.coverColor
+      ? dynamicPalettes(this.coverColor)[family + (dark ? '-dark' : '-light')] : undefined;
     this.lyricBar.sync(this.appearance, dark, hex(coverSeed), cover);
     const tones = { off: 0, soft: 0.08, vivid: 0.22, tinted: 0.14 };
     const tint = coverTone === 'tinted' ? blend(coverSeed, originalSeed, 0.6) : coverSeed;
@@ -322,39 +285,14 @@ export class AppearanceController {
 
   private sampleArtwork(preview = false): void {
     const url = this.artwork;
-    const material = preview || this.needsCoverSeed;
-    if (!url || (!material && this.appearance.coverTone === 'off')) return;
-    if (url === this.sampledArtwork && (!material || this.requestedMaterial)) return;
+    if (!url || url === this.sampledArtwork) return;
+    if (!preview && !this.needsCoverSeed && this.appearance.coverTone === 'off') return;
     this.sampledArtwork = url;
-    this.requestedMaterial = material;
-    const cached = this.sampledColors.get(url);
-    if (cached && (!material || 'material' in cached)) {
-      this.coverColor = cached.classic;
-      this.materialColor = cached.material;
+    void coverPalettes.load(url).then(colors => {
+      if (url !== this.artwork) return;
+      this.coverColor = coverThemeColor(colors);
       this.applyColors();
-      return;
-    }
-
-    void readArtwork(url, 'theme').then(image => {
-      if (!image) return this.storeArtworkColor(url, undefined, undefined, material);
-      let color: string | undefined;
-      try { color = colorFromArtwork(image); } catch { /* This image cannot be sampled. */ }
-      this.storeArtworkColor(url, color, material ? sampleMaterialCover(image) : undefined, material);
     });
-  }
-
-  private storeArtworkColor(url: string, color: string | undefined, seed: string | undefined, material: boolean): void {
-    if (!material && this.sampledColors.get(url)?.material) return;
-    if (this.sampledColors.size >= 24) {
-      const oldest = this.sampledColors.keys().next();
-      if (!oldest.done) this.sampledColors.delete(oldest.value);
-    }
-    this.sampledColors.set(url, { classic: color, ...(material ? { material: seed } : {}) });
-    if (url === this.artwork) {
-      this.coverColor = color;
-      this.materialColor = seed;
-      this.applyColors();
-    }
   }
 
   private bindPalette(): void {

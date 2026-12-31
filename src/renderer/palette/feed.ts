@@ -2,35 +2,22 @@ import type { PaletteColor } from '../../shared/palette.js';
 
 type ReadCover = (url: string, upcoming: boolean) => Promise<PaletteColor[]>;
 
-/** Track identity controls notifications. Cover identity only controls reuse. */
-export class PaletteFeed {
+/** One extraction per artwork, shared by the theme, the HUD and upcoming tracks. */
+export class CoverPalettes {
   private readonly cached = new Map<string, PaletteColor[]>();
   private readonly pending = new Map<string, Promise<PaletteColor[]>>();
-  private current?: { key: string; url?: string };
   private closed = false;
 
-  constructor(
-    private readonly read: ReadCover,
-    private readonly publish: (colors: PaletteColor[], changed: boolean, loading: boolean) => void,
-  ) {}
+  constructor(private readonly read: ReadCover) {}
 
-  select(key: string, url?: string): void {
-    if (this.closed || (this.current?.key === key && this.current.url === url)) return;
-    const selection = this.current = { key, url };
-    const saved = url ? this.cached.get(url) : undefined;
-    this.publish(saved ?? [], true, !!url && !saved);
-    if (!url || saved) return;
-    void this.fetch(url, false).then(colors => {
-      if (this.current === selection) this.publish(colors, false, false);
-    });
+  get(url: string): PaletteColor[] | undefined {
+    return this.cached.get(url);
   }
 
-  async prepare(url?: string): Promise<PaletteColor[] | undefined> {
-    if (!url || this.closed || url === this.current?.url) return;
-    return this.cached.get(url) ?? this.fetch(url, true);
-  }
-
-  private fetch(url: string, upcoming: boolean): Promise<PaletteColor[]> {
+  load(url: string, upcoming = false): Promise<PaletteColor[]> {
+    if (this.closed) return Promise.resolve([]);
+    const saved = this.cached.get(url);
+    if (saved) return Promise.resolve(saved);
     const active = this.pending.get(url);
     if (active) return active;
     const reading = this.read(url, upcoming).catch(() => []).then(colors => {
@@ -47,8 +34,39 @@ export class PaletteFeed {
 
   close(): void {
     this.closed = true;
-    this.current = undefined;
     this.pending.clear();
     this.cached.clear();
+  }
+}
+
+/** Only a selected track can publish colors outside the theme. */
+export class PaletteFeed {
+  private current?: { key: string; url?: string };
+  private closed = false;
+
+  constructor(
+    private readonly covers: CoverPalettes,
+    private readonly publish: (colors: PaletteColor[], changed: boolean, loading: boolean) => void,
+  ) {}
+
+  select(key: string, url?: string): void {
+    if (this.closed || (this.current?.key === key && this.current.url === url)) return;
+    const selection = this.current = { key, url };
+    const saved = url ? this.covers.get(url) : undefined;
+    this.publish(saved ?? [], true, !!url && !saved);
+    if (!url || saved) return;
+    void this.covers.load(url).then(colors => {
+      if (this.current === selection) this.publish(colors, false, false);
+    });
+  }
+
+  async prepare(url?: string): Promise<PaletteColor[] | undefined> {
+    if (!url || this.closed || url === this.current?.url) return;
+    return this.covers.load(url, true);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.current = undefined;
   }
 }

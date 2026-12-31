@@ -1,9 +1,8 @@
 import { createApp, shallowReactive } from 'vue';
 import type { UiAppearance } from '../../shared/contracts.js';
 import { materialDefaults, type MaterialPreferences } from '../../shared/material.js';
-import type { MaterialPalette } from '../../shared/material-presets.js';
 import { getLanguage } from '../i18n.js';
-import { floatingBarColors } from './colors.js';
+import { floatingBarColors, type ResolvedPalette } from './colors.js';
 import MaterialPanel from './MaterialPanel.vue';
 import './material.css';
 
@@ -23,7 +22,7 @@ export class MaterialSkin {
   });
   private readonly panel: { open(): void };
   private readonly player = document.querySelector<HTMLElement>('.player')!;
-  private barPalette?: MaterialPalette;
+  private barPalette?: ResolvedPalette;
 
   constructor(change: (patch: Partial<UiAppearance>) => void, prepare: () => void) {
     const host = document.createElement('div');
@@ -48,8 +47,9 @@ export class MaterialSkin {
     this.trigger.click();
   }
 
-  private syncBar(palette?: MaterialPalette): void {
-    if (this.barPalette?.primary === palette?.primary && this.barPalette?.light === palette?.light) return;
+  private syncBar(palette?: ResolvedPalette): void {
+    if (this.barPalette?.primary === palette?.primary && this.barPalette?.light === palette?.light &&
+        this.barPalette?.monochrome === palette?.monochrome) return;
     this.barPalette = palette;
     // These properties are scoped to the player and only used by the floating library layout.
     if (palette) {
@@ -59,7 +59,7 @@ export class MaterialSkin {
     }
   }
 
-  sync(appearance: UiAppearance, cover: string | undefined, palette?: MaterialPalette): void {
+  sync(appearance: UiAppearance, cover: string | undefined, palette?: ResolvedPalette): void {
     const root = document.documentElement;
     const options = appearance.material ?? materialDefaults;
     Object.assign(this.state, { options, cover, active: !!palette, zh: getLanguage() === 'zh-CN' });

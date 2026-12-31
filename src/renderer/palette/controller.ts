@@ -6,7 +6,7 @@ import { safeArtwork } from '../artwork.js';
 import { coverFor } from '../dom.js';
 import { songKey } from '../library.js';
 import { PaletteFeed } from './feed.js';
-import { CoverSampler } from './sampler.js';
+import { coverPalettes } from './sampler.js';
 
 export interface PaletteView {
   status: PaletteStatus;
@@ -31,7 +31,6 @@ export function connectPalette(api: RendererMusicApi) {
     wallpaperBusy: false, wallpaperFailed: false,
   });
   let feed: PaletteFeed | undefined;
-  let sampler: CoverSampler | undefined;
   let current: Song | undefined;
   let following: Song | undefined;
   let prefetch: number | undefined;
@@ -78,8 +77,7 @@ export function connectPalette(api: RendererMusicApi) {
     nextColors = undefined;
     window.clearTimeout(prefetch);
     feed?.close();
-    sampler?.close();
-    feed = sampler = undefined;
+    feed = undefined;
     view.loading = false;
     view.colors = [];
   }
@@ -91,16 +89,16 @@ export function connectPalette(api: RendererMusicApi) {
       if (joined && view.colors.length) void publishPalette(view.colors, false).catch(() => { view.failed = true; });
       return;
     }
-    const reader = sampler = new CoverSampler();
-    feed = new PaletteFeed((url, upcoming) => reader.read(url, upcoming), (colors, changed, loading) => {
+    const subscriber = new PaletteFeed(coverPalettes, (colors, changed, loading) => {
       view.colors = colors;
       view.loading = loading;
       sendFrame();
       if (view.status === 'off' && view.hud !== 'on') return;
       void publishPalette(colors, changed).catch(() => {
-        if (reader === sampler) view.failed = true;
+        if (subscriber === feed) view.failed = true;
       });
     });
+    feed = subscriber;
     if (current) select(current);
     prepare(following, playing);
   };

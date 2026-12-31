@@ -11,7 +11,9 @@ import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { playlistPreviewSize, type LocalPlaylist, type Playlist } from '../../shared/contracts.js';
 import { coverFor } from '../dom.js';
 import { t } from '../i18n.js';
-import { sampleMaterialCover } from '../material/colors.js';
+import { extractCoverColors } from '../../shared/palette-extract.js';
+import { coverSample } from '../artwork.js';
+import { coverThemeColor } from '../palette/theme.js';
 import { trackCache } from '../playlist-cache.js';
 import CoverArt from './CoverArt.vue';
 
@@ -27,7 +29,8 @@ let active = true;
 function sampleAlbum(image: HTMLImageElement) {
   const first = songs.value?.[0];
   if (!first || albumColors.has(first) || !panel.value?.contains(image)) return;
-  albumColors.set(first, sampleMaterialCover(image, { themeFallback: true }));
+  const sample = coverSample(image);
+  albumColors.set(first, sample && coverThemeColor(extractCoverColors(sample)));
 }
 
 async function loadPreview() {

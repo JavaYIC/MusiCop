@@ -1,8 +1,10 @@
 import type { PaletteColor } from '../../shared/palette.js';
+import { extractCoverColors } from '../../shared/palette-extract.js';
 import { coverSample, readArtwork } from '../artwork.js';
+import { CoverPalettes } from './feed.js';
 
 /** Keep URLs and song details out of the worker. Only post the small pixel sample. */
-export class CoverSampler {
+class CoverSampler {
   private worker?: Worker;
   private closed = false;
   private ticket = 0;
@@ -13,6 +15,10 @@ export class CoverSampler {
     if (!image || this.closed) return [];
     const sample = coverSample(image);
     if (!sample) return [];
+    // Capacitor may not support module workers for its local scheme.
+    if (document.documentElement.dataset.platform === 'ios' || typeof Worker === 'undefined') {
+      return extractCoverColors(sample);
+    }
     if (!this.worker) {
       const worker = new Worker(new URL('./analyze.ts', import.meta.url), { type: 'module' });
       worker.onmessage = ({ data }: MessageEvent<{ id: number; colors: PaletteColor[] }>) => {
@@ -30,7 +36,6 @@ export class CoverSampler {
         this.jobs.delete(id);
         resolve(colors);
       });
-      // Clone rather than transfer: Material You may still need this buffer.
       try { worker.postMessage({ id, sample }); }
       catch { this.reset(); }
     });
@@ -47,3 +52,11 @@ export class CoverSampler {
     this.reset();
   }
 }
+
+// The local theme can use the same swatches with all external integrations off.
+const sampler = new CoverSampler();
+export const coverPalettes = new CoverPalettes((url, upcoming) => sampler.read(url, upcoming));
+window.addEventListener('pagehide', () => {
+  coverPalettes.close();
+  sampler.close();
+}, { once: true });

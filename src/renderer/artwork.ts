@@ -11,15 +11,12 @@ export function safeArtwork(value?: string): string | undefined {
   return undefined;
 }
 
-const pending = new Map<string, Promise<HTMLImageElement | undefined>>();
 const samples = new WeakMap<HTMLImageElement, { url: string; data: Uint8ClampedArray }>();
 
-export function readArtwork(url: string, priority: 'theme' | 'current' | 'upcoming'): Promise<HTMLImageElement | undefined> {
-  const found = pending.get(url);
-  if (found) return found;
-  const request = new Promise<HTMLImageElement | undefined>(resolve => {
+export function readArtwork(url: string, priority: 'current' | 'upcoming'): Promise<HTMLImageElement | undefined> {
+  return new Promise(resolve => {
     const source = new URL(url);
-    if (priority !== 'theme' && /^p\d+\.music\.126\.net$/.test(source.hostname)) {
+    if (/^p\d+\.music\.126\.net$/.test(source.hostname)) {
       source.searchParams.set('param', '200y200');
     }
     const image = new Image();
@@ -38,9 +35,7 @@ export function readArtwork(url: string, priority: 'theme' | 'current' | 'upcomi
     image.onload = () => finish(true);
     image.onerror = () => finish(false);
     image.src = source.href;
-  }).finally(() => pending.delete(url));
-  pending.set(url, request);
-  return request;
+  });
 }
 
 export function coverSample(image: HTMLImageElement): Uint8ClampedArray | undefined {

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setImmediate: flush } = require('node:timers/promises');
-const { PaletteFeed } = require('../.test-build/renderer/palette/feed.js');
+const { CoverPalettes, PaletteFeed } = require('../.test-build/renderer/palette/feed.js');
 
 const primary = [{ hex: '#A73742', weight: 1 }];
 const secondary = [{ hex: '#0057AE', weight: 1 }];
@@ -9,10 +9,11 @@ const secondary = [{ hex: '#0057AE', weight: 1 }];
 function observer() {
   const reads = [];
   const events = [];
-  const feed = new PaletteFeed((url, upcoming) => new Promise((resolve, reject) => {
+  const covers = new CoverPalettes((url, upcoming) => new Promise((resolve, reject) => {
     reads.push({ url, upcoming, resolve, reject });
-  }), (colors, changed, loading) => events.push({ colors, changed, loading }));
-  return { feed, reads, events };
+  }));
+  const feed = new PaletteFeed(covers, (colors, changed, loading) => events.push({ colors, changed, loading }));
+  return { covers, feed, reads, events };
 }
 
 test('late and pending artwork cannot replace a later selection, even after a return to the same URL', async () => {
@@ -53,6 +54,37 @@ test('upcoming artwork is silent until selected and a pending prefetch is shared
   await flush();
   assert.equal(reads.length, 2);
   assert.deepEqual(events.at(-1), { colors: secondary, changed: false, loading: false });
+});
+
+test('the local theme and a late HUD share one palette without publishing a theme request', async () => {
+  const { covers, feed, reads, events } = observer();
+  const theme = covers.load('album');
+  assert.equal(events.length, 0);
+  feed.select('current', 'album');
+  assert.equal(reads.length, 1);
+  reads[0].resolve(primary);
+  assert.strictEqual(await theme, primary);
+  await flush();
+  assert.strictEqual(events.at(-1).colors, primary);
+  feed.close();
+  const cached = await covers.load('album');
+  assert.strictEqual(cached, primary);
+  const reopened = new PaletteFeed(covers, colors => events.push({ colors }));
+  reopened.select('current', 'album');
+  assert.strictEqual(events.at(-1).colors, cached);
+  assert.equal(reads.length, 1);
+});
+
+test('a prepared palette is reused without publishing the upcoming song to the HUD', async () => {
+  const { covers, feed, reads, events } = observer();
+  const upcoming = feed.prepare('next');
+  const theme = covers.load('next');
+  reads[0].resolve(secondary);
+  assert.strictEqual(await theme, await upcoming);
+  assert.deepEqual(events, []);
+  feed.select('next-id', 'next');
+  assert.strictEqual(events.at(-1).colors, secondary);
+  assert.equal(reads.length, 1);
 });
 
 test('unavailable covers never leak theme colors and disabled feeds discard late work', async () => {
