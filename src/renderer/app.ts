@@ -465,7 +465,7 @@ mountView('podcasts-view', () => h(PodcastBrowser, {
 if (api.localMusic) {
   const load = api.localMusic;
   mountView('files-view', () => h(LocalBrowser, {
-    load, active: discoveryView.value === 'files', language: language.value, controls: catalogControls,
+    load, active: discoveryView.value === 'files', language: language.value, controls: catalogControls, trackMenu,
   }));
 } else get('nav-files').hidden = true;
 

@@ -3,12 +3,14 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import type { RendererMusicApi, Song } from '../../shared/contracts.js';
 import type { LocalCatalog, FolderAction } from '../../shared/local-music.js';
 import type { CatalogControls } from '../track-list.js';
+import type { TrackMenuControls } from '../track-menu.js';
 import { t, type Language } from '../i18n.js';
 import { coverFor } from '../dom.js';
 import CoverArt from '../components/CoverArt.vue';
 import CatalogTracks from './CatalogTracks.vue';
 
 const props = defineProps<{
+  trackMenu: TrackMenuControls;
   active: boolean; load: NonNullable<RendererMusicApi['localMusic']>; controls: CatalogControls; language: Language;
 }>();
 const tabs = ['tracks', 'artist', 'album'] as const;
@@ -137,7 +139,7 @@ watch(() => props.active, active => {
         <h2 class="file-heading">{{ nameOf(group) }}</h2>
       </template>
       <CatalogTracks v-if="tab === 'tracks' || group !== undefined" :key="root + tab + group" :songs="visible"
-        :language="language" :controls="controls" :filter-label="t('localMusic.find')" />
+        :language="language" :controls="controls" :track-menu="trackMenu" :filter-label="t('localMusic.find')" />
       <div v-else-if="matches.length" class="discover-grid file-groups">
         <article v-for="[name, items] in matches.slice(0, groupLimit)" :key="name" class="chart-card">
           <button class="album-open" :title="nameOf(name)" @click="group = name">

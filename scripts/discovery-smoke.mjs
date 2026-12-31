@@ -235,6 +235,15 @@ try {
   const files = '#files-view ';
   await page.locator(files + '[data-source="local"]').waitFor();
   assert.equal(await page.innerText(files + '.track-title'), 'Day');
+  await page.locator(files + '.track-title').click({ button: 'right' });
+  const generate = page.locator('#track-menu [data-command="generate"]');
+  await generate.waitFor();
+  assert.equal(await generate.isEnabled(), true);
+  await generate.click();
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('需要带时间轴的歌词'));
+  await page.locator(files + '.row-options').click();
+  await generate.waitFor();
+  await page.keyboard.press('Escape');
   await click(files + '.folder-toggle');
   await click(files + '.folder-add');
   await page.locator(files + '.folder-entry').nth(1).waitFor();

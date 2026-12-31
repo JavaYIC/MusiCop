@@ -44,7 +44,7 @@ async function save() {
   if (await downloads.value?.add(chosen.value) && before === selection.value) selection.value = undefined;
 }
 function options(song: Song, trigger: HTMLElement, index: number, point?: TrackAnchor['point']) {
-  if (!downloads.value) return props.controls.options(song, trigger);
+  if (!props.trackMenu) return props.controls.options(song, trigger);
   if (selection.value) return;
   sequence++;
   anchor.value = { song, trigger, index, point };
@@ -52,15 +52,15 @@ function options(song: Song, trigger: HTMLElement, index: number, point?: TrackA
 function choose(action: TrackAction) {
   const target = anchor.value;
   anchor.value = undefined;
-  if (!target || !downloads.value || entries.value[target.index]?.song !== target.song) return;
+  if (!target || !props.trackMenu || entries.value[target.index]?.song !== target.song) return;
   const { song, index, trigger } = target;
   trigger.focus({ preventScroll: true });
   switch (action) {
     case 'play': return props.controls.select(index, entries.value, false);
     case 'queue': return props.controls.enqueue(song);
     case 'favorite': return props.controls.favorite(song);
-    case 'audio': return downloads.value.single(song);
-    default: props.trackMenu?.run(action, target);
+    case 'audio': return downloads.value?.single(song);
+    default: props.trackMenu.run(action, target);
   }
 }
 watch([term, downloads], () => { selection.value = undefined; anchor.value = undefined; });
@@ -93,6 +93,7 @@ watch(entries, () => { anchor.value = undefined; });
     </div>
     <div v-if="entries.length" class="track-list" role="list" :data-dates="String(!!episodic)">
       <TrackList :entries="entries" :limit="limit" :start="0" :queue="false"
+        :context-menu="!!trackMenu"
         :episodes="downloads" :selection="selection" :saving="downloads?.pending()" @check="check"
         :current-key="controls.current().key" :current-index="-1" :hearts="controls.hearts()" :language="language"
         @select="controls.select($event, entries, false)" @enqueue="controls.enqueue"

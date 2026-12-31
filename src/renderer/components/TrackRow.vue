@@ -15,6 +15,7 @@ const props = defineProps<{
   heart: HeartState;
   queue: boolean;
   playlist?: boolean;
+  contextMenu?: boolean;
   episodes?: import('../discovery/podcast-downloads.js').PodcastControls;
   selecting?: boolean;
   checked?: boolean;
@@ -29,7 +30,7 @@ const download = computed(() => props.episodes?.find(props.entry.song.id));
 const checkLabel = computed(() => t(props.episodes ? 'podSave.select' : 'list.select', { title: props.entry.song.title }));
 const artistLink = computed(() => props.playlist && !props.selecting && props.entry.song.artistId && props.entry.song.artist);
 function contextOptions(event: MouseEvent) {
-  if ((!props.playlist && !props.episodes) || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
+  if ((!props.playlist && !props.contextMenu) || props.selecting || !(event.currentTarget instanceof HTMLElement)) return;
   const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.row-options');
   if (!trigger) return;
   event.preventDefault();
@@ -126,7 +127,7 @@ const labels = computed(() => {
         class="icon-button row-options"
         :title="labels.options"
         :aria-label="labels.options"
-        :aria-haspopup="(playlist || episodes) && desktop ? 'menu' : 'dialog'"
+        :aria-haspopup="(playlist || contextMenu) && desktop ? 'menu' : 'dialog'"
         @click="emit('options', $event.currentTarget as HTMLElement)"
       ></button>
     </template>
