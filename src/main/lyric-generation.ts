@@ -7,6 +7,7 @@ import { generationAudioExtensions, type GenerationInput, type GenerationStatus 
 import { readLrc } from '../shared/lyrics.js';
 import { attachTiming, readYrc, type WordLine } from '../shared/timed-lyrics.js';
 import { generationLines } from './lyric-generation/japanese.js';
+import { relatedTiming } from './lyric-generation/related-timing.js';
 import { localFolder, matchesDuration, resolveEngine, runSofa, validAudioFile } from './lyric-generation/sofa.js';
 
 type Failure = NonNullable<GenerationStatus['error']>;
@@ -14,7 +15,7 @@ type Job = Omit<GenerationStatus, 'configured' | 'libraryConfigured'>;
 type Settings = { directory?: string; library?: string };
 
 function validTrack(source: SongSource, id: string, primary: string): boolean {
-  return ['demo', 'netease', 'plugin'].includes(source) && typeof id === 'string' &&
+  return ['demo', 'netease', 'plugin', 'local'].includes(source) && typeof id === 'string' &&
     id.length > 0 && id.length <= 256 && !/[\u0000-\u001f]/.test(id) &&
     typeof primary === 'string' && primary.length > 0 && primary.length <= 120_000;
 }
@@ -170,7 +171,20 @@ export class LyricGeneration {
     } catch { /* Missing and unreadable entries fall back to original lyrics. */ }
   }
 
-  async start(input: GenerationInput, audioPath: string): Promise<GenerationStatus> {
+  // A result found alongside the chosen engine is imported only on an explicit
+  // generation request. Ordinary lyric lookups stay inside our own profile.
+  private async reuse(input: GenerationInput, signal: AbortSignal, recording?: string): Promise<boolean> {
+    if (!this.options.directory) return false;
+    const lines = await relatedTiming(this.options.directory, input, recording);
+    signal.throwIfAborted();
+    if (!lines) return false;
+    let words: string;
+    try { words = timeline(lines, input); } catch { return false; }
+    await save(this.resultFile(input.source, input.id, input.primary), words, signal);
+    return true;
+  }
+
+  async start(input: GenerationInput, audioPath?: string): Promise<GenerationStatus> {
     if (this.active || this.configuring || this.closing) return this.failure('busy');
     if (!validGenerationInput(input)) return this.failure('input');
     const engine = this.options.directory && resolveEngine(this.options.directory);
@@ -178,11 +192,15 @@ export class LyricGeneration {
     const controller = this.active = new AbortController();
     const { signal } = controller;
     const { source, id, primary } = input;
-    this.job = { state: 'running', source, id };
+    this.job = { state: 'running', source, id, phase: 'locating' };
     this.pending = (async () => {
       let error: Failure = 'audio';
       try {
-        if (!(await validAudioFile(audioPath)) ||
+        if (!audioPath && await this.reuse(input, signal)) {
+          if (!signal.aborted) this.job = { state: 'completed', source, id, method: 'import' };
+          return;
+        }
+        if (!audioPath || !(await validAudioFile(audioPath)) ||
             !(await matchesDuration(engine, audioPath, input.durationMs, signal))) throw new Error('Audio unavailable');
         signal.throwIfAborted();
         error = 'pipeline';

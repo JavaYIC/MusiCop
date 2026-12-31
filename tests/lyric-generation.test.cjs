@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -45,6 +46,48 @@ async function finished(generation) {
   for (let i = 0; i < 200 && generation.status().state === 'running'; i++) await delay(10);
   return generation.status();
 }
+
+test('an explicit request can import verified word cues without reading unrelated files or starting SOFA', async t => {
+  const { profile, generation, engine } = await setup(t);
+  const root = path.join(profile, 'SOFA');
+  await fs.rename(engine, root);
+  await generation.configure(root);
+  const dir = path.join(profile, 'data', 'ai-lyrics', 'results');
+  await fs.mkdir(dir, { recursive: true });
+  const alias = 'song:netease:155';
+  const file = path.join(dir, createHash('sha256').update(alias).digest('hex') + '.json');
+  const data = {
+    revision: 'musio-ai-lyrics-v1', aliases: [alias],
+    lyric: { hasWordByWord: true, aiGenerated: { engine: 'TIFA' }, lrcArray: [
+      { text: '测试', words: [{ text: '测', startTime: 1100, duration: 400 }, { text: '试', startTime: 1500, duration: 500 }] },
+    ] },
+  };
+  for (const bad of [
+    d => d.aliases = ['song:netease:156'], d => d.revision = 'unknown', d => d.lyric.hasWordByWord = false,
+    d => d.lyric.lrcArray[0].text = '不符', d => d.lyric.lrcArray[0].words[1].startTime = 100,
+    d => d.lyric.lrcArray[0].words[1].duration = 99999, d => d.lyric.lrcArray[0].words[1].text = '\n',
+  ]) {
+    const changed = structuredClone(data);
+    bad(changed);
+    await fs.writeFile(file, JSON.stringify(changed));
+    await generation.start(song);
+    assert.equal((await finished(generation)).error, 'audio');
+  }
+  const original = JSON.stringify(data);
+  await fs.writeFile(file, original);
+  assert.equal(await generation.lookup(song.source, song.id, song.primary), undefined);
+  for (const other of [{ source: 'plugin' }, { primary: '[00:01.00]不同' },
+    { primary: '[00:01.00]测试\n[00:02]另一段\n[00:03]又一段' }]) {
+    await generation.start({ ...song, ...other });
+    assert.equal((await finished(generation)).error, 'audio');
+  }
+  await generation.start(song);
+  assert.equal((await finished(generation)).method, 'import');
+  assert.equal(sofa.runSofa.mock.callCount(), 0);
+  assert.equal(await fs.readFile(file, 'utf8'), original);
+  await fs.unlink(file);
+  assert.equal(await generation.lookup(song.source, song.id, song.primary), '[1100,900](1100,400,0)测(1500,500,0)试');
+});
 
 test('SOFA only accepts a configured runtime, timed lyrics and local audio', async t => {
   const { profile, generation, audio, engine } = await setup(t);

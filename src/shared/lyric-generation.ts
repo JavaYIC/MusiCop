@@ -15,7 +15,8 @@ export interface GenerationStatus {
   state: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
   source?: SongSource;
   id?: string;
-  phase?: 'separation' | 'alignment';
+  phase?: 'locating' | 'separation' | 'alignment';
+  method?: 'import' | 'local' | 'cache' | 'online' | 'file';
   error?: 'input' | 'runtime' | 'audio' | 'pipeline' | 'result' | 'busy';
 }
 
