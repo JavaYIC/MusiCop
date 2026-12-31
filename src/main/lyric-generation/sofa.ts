@@ -47,7 +47,7 @@ export function resolveEngine(directory: string): Engine | undefined {
 export async function validAudioFile(file: string): Promise<boolean> {
   if (!localPath(file) || !generationAudioExtensions.includes(path.extname(file).slice(1).toLowerCase())) return false;
   const info = await lstat(file).catch(() => undefined);
-  return !!info?.isFile() && info.size > 0 && info.size <= 512 * 1024 * 1024;
+  return !!info?.isFile() && info.nlink === 1 && info.size > 0 && info.size <= 512 * 1024 * 1024;
 }
 
 // Keep application, cloud and account environment variables out of the worker.

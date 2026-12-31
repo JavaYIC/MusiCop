@@ -4,6 +4,8 @@ const { appendFile, link, mkdir, mkdtemp, rm, writeFile } = require('node:fs/pro
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { LocalRecordings } = require('../.test-build/main/local-recordings.js');
+const { LocalMusic } = require('../.test-build/main/local-music.js');
+const { checkAlignmentTags } = require('../.test-build/main/lyric-generation/recording.js');
 
 const song = { id: '123', source: 'netease', title: 'Sample', artist: 'Singer', album: 'Record', durationMs: 4000 };
 const signal = new AbortController().signal;
@@ -44,6 +46,36 @@ async function fixture(t) {
   });
   return { library, dir };
 }
+
+test('alignment reuses only the authorized library, exact recording, and revocable file identity', async t => {
+  const { dir } = await fixture(t);
+  const root = path.join(dir, 'music');
+  const lib = new LocalMusic(dir);
+  await mkdir(root);
+  const track = path.join(root, 'arbitrary.wav');
+  await writeFile(track, wav({ isrc: 'US1232401234' }));
+  await writeFile(path.join(root, 'Sample.wav'), wav({ title: 'Sample (Unplugged)' }));
+  await writeFile(path.join(root, 'preview.wav'), wav({ seconds: 1 }));
+  assert.equal(await lib.alignmentRecording(song, signal), undefined);
+  const catalog = await lib.update({ add: [root] });
+  assert.equal(catalog.tracks.length, 3);
+  const target = { ...song, isrc: 'US1232401234' };
+  assert.equal(await checkAlignmentTags(track, target), true);
+  assert.equal(await checkAlignmentTags(path.join(root, 'preview.wav'), target), false);
+  assert.equal(await checkAlignmentTags(path.join(root, 'Sample.wav'), target), false);
+  assert.equal(await lib.alignmentRecording({ ...target, isrc: 'US1232401235' }, signal), undefined);
+  assert.equal(await lib.alignmentRecording({ ...song, album: 'Other' }, signal), undefined);
+  assert.equal(await lib.alignmentRecording({ ...song, title: 'Sample (Live)' }, signal), undefined);
+  const found = await lib.alignmentRecording(target, signal);
+  assert.equal(found.file, track);
+  const local = catalog.tracks.find(t => t.song.title === 'Sample' && t.song.durationMs === 4000).song;
+  assert.equal((await lib.alignmentRecording(await lib.alignmentSong(local.id), signal)).file, track);
+  await appendFile(track, 'changed');
+  assert.equal(await lib.alignmentRecording(target, signal), undefined);
+  await lib.update({ remove: catalog.folders[0].id });
+  assert.equal(found.revoked.aborted, true);
+  assert.equal(await lib.alignmentSong(local.id), undefined);
+});
 
 test('local recordings serve only an opaque grant, with playback and seek support', async t => {
   const { library, dir } = await fixture(t);
@@ -126,7 +158,6 @@ test('the library ignores nested files, hard links and disabled directories', as
   assert.equal(await new LocalRecordings(() => undefined).resolve(song, signal), undefined);
 });
 
-const { LocalMusic } = require('../.test-build/main/local-music.js');
 const { normalizeLibrary } = require('../.test-build/shared/ui-state.js');
 
 test('desktop music library reads only authorized audio and same-stem LRC, with opaque persistent IDs', async t => {

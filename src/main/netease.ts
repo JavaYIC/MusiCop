@@ -22,6 +22,7 @@ import { isFavoriteId, orderedFavoriteSongs, parseFavoriteIds } from '../shared/
 import type { CloudPlaylistResult } from '../shared/contracts.js';
 import { episodeKey, type EpisodeKey } from '../shared/podcast-downloads.js';
 import { permittedDownload, PodcastError, publicEpisode } from './podcast-grant.js';
+import { officialAlignmentGrant } from './lyric-generation/audio.js';
 
 const API_TIMEOUT_MS = 12_000;
 const QR_LIFETIME_MS = 5 * 60_000;
@@ -380,6 +381,17 @@ export class NeteaseProvider {
     const page = discoveryResult(query, data, song);
     if (page.kind === 'artist' || page.kind === 'album') metadata.remember(page.items);
     return page;
+  }
+
+  async alignmentGrant(song: Song, signal: AbortSignal) {
+    if (song.source !== 'netease') return;
+    const id = requireId(song.id);
+    signal.throwIfAborted();
+    const reply = await request(() => this.client().song_download_url_v1({
+      ...requestOptions, id, level: 'standard' as NeteaseApi.SoundQualityType,
+    }));
+    signal.throwIfAborted();
+    if (reply.status === 200) return officialAlignmentGrant(id, record(reply.body).data);
   }
 
   async podcastGrant(selection: EpisodeKey, signal: AbortSignal) {

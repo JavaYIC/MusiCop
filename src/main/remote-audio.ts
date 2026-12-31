@@ -13,6 +13,7 @@ import { openPublicHttps, publicHttpsUrl } from './public-https.js';
 import { probeMedia, type MediaProbeResult } from './media-probe.js';
 import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
 import { OggTail } from './ogg-tail.js';
+import { PlaybackAudioCache } from './lyric-generation/playback-cache.js';
 
 const maxAudioBytes = 128 * 1024 * 1024;
 const lifetimeMs = 60 * 60 * 1000;
@@ -38,14 +39,18 @@ function checkSize(res: IncomingMessage): void {
   if (total && Number(total) > maxAudioBytes) throw new AudioSourceError('音频文件超过支持的大小。');
 }
 
-function limitAudio(): Transform {
+function limitAudio(capture?: (chunk?: Buffer) => void): Transform {
   let bytes = 0;
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
       if (bytes > maxAudioBytes) callback(new AudioSourceError('音频文件超过支持的大小。'));
-      else callback(null, chunk);
+      else {
+        capture?.(chunk);
+        callback(null, chunk);
+      }
     },
+    flush(callback) { capture?.(); callback(); },
   });
 }
 
@@ -70,6 +75,7 @@ async function fileIdentity(destination: string): Promise<string | null> {
 }
 
 export class RemoteAudio {
+  readonly alignmentCache = new PlaybackAudioCache();
   private readonly entries = new Map<string, Entry>();
   private readonly pluginScopes = new Map<string, AbortController>();
   private transfer?: { cancel(): Promise<void> };
@@ -165,6 +171,7 @@ export class RemoteAudio {
     if (!scope) return;
     this.pluginScopes.delete(id);
     scope.abort();
+    this.alignmentCache.clear();
     for (const [token, entry] of this.entries) {
       if (entry.revoked === scope) this.entries.delete(token);
     }
@@ -179,6 +186,12 @@ export class RemoteAudio {
       this.pluginScopes.set(media.providerId, revoked);
     }
     return { media, song, url, expires: Date.now() + lifetimeMs, revoked };
+  }
+
+  alignmentGrant(song: Song, media: ResolvedAudio) {
+    if (media.downloadAllowed !== true || song.source !== 'netease') return;
+    const entry = this.grant(song, media);
+    return { url: entry.url, revoked: entry.revoked?.signal };
   }
 
   register(song: Song, media: ResolvedAudio): StreamResult {
@@ -258,7 +271,9 @@ export class RemoteAudio {
         const value = incoming.headers[name];
         if (typeof value === 'string') headers.set(name, value);
       }
-      const limited = limitAudio();
+      const limited = limitAudio(this.alignmentCache.capture(
+        entry.song, entry.media, incoming, headers.get('Content-Type')!, signal, entry.revoked?.signal,
+      ));
       incoming.on('error', (error: Error) => limited.destroy(error));
       limited.once('close', () => incoming?.destroy());
       if (prefix) for (const chunk of prefix) limited.write(chunk);

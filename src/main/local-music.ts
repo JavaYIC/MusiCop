@@ -7,6 +7,7 @@ import type { LocalCatalog, MusicFolder } from '../shared/local-music.js';
 import { libraryLimits } from '../shared/ui-state.js';
 import { audioTypes } from './audio-content-type.js';
 import { recordingResponse, sameFile } from './local-recordings.js';
+import { sameRecording } from './lyric-generation/recording.js';
 import { localFolder } from './lyric-generation/sofa.js';
 import { playbackFolder } from './playback-library.js';
 
@@ -21,6 +22,8 @@ const rootId = (root: string) => digest(fileKey(root));
 const missing = () => new Response(null, { status: 404 });
 interface Config { version: 1; folders: string[]; excluded?: string }
 interface FileItem {
+  codes: string[];
+  tagged: boolean;
   file: string;
   root: string;
   folderId: string;
@@ -82,7 +85,7 @@ async function readTrack(file: string, root: string, folderId: string, index: Ma
     id, source: 'local', title, album: clean(common.album),
     artist: clean(common.artist) || clean(common.artists?.join(' / ')) || clean(common.albumartist), durationMs,
   };
-  return { file, root, info, song, folderId };
+  return { file, root, info, song, folderId, codes: common.isrc ?? [], tagged: !!common.title && !!common.artist };
 }
 
 /** Read-only desktop library. Only the native folder picker can add roots.
@@ -207,6 +210,27 @@ export class LocalMusic {
     if (!/^[a-f0-9]{64}$/.test(id)) return;
     if (!this.snapshot) await this.catalog();
     return this.index.get(id);
+  }
+
+  async alignmentSong(id: string): Promise<Song | undefined> {
+    return (await this.find(id))?.song;
+  }
+
+  // Main process only. Use the same root permissions and revocation scope as
+  // playback, including the user's choice to remove an inherited folder.
+  async alignmentRecording(target: Song, signal: AbortSignal) {
+    await this.catalog();
+    if (this.updating || signal.aborted) return;
+    for (const item of this.index.values()) {
+      if (target.source === 'local' ? item.song.id !== target.id :
+          !item.tagged || !sameRecording(target, item.song, item.codes)) continue;
+      const info = await lstat(item.file).catch(() => undefined);
+      if (!info || !sameFile(item.info, info) || path.dirname(await realpath(item.file)) !== item.root ||
+          this.updating || this.index.get(item.song.id) !== item || signal.aborted) continue;
+      const scope = this.scopes.get(item.folderId) ?? new AbortController();
+      this.scopes.set(item.folderId, scope);
+      return { file: item.file, revoked: scope.signal };
+    }
   }
 
   async stream(id: string): Promise<string | undefined> {

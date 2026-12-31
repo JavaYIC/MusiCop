@@ -7,6 +7,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { LyricGeneration, validGenerationInput } = require('../.test-build/main/lyric-generation.js');
 const sofa = require('../.test-build/main/lyric-generation/sofa.js');
+const recording = require('../.test-build/main/lyric-generation/recording.js');
 const { generationLines } = require('../.test-build/main/lyric-generation/japanese.js');
 const { readYrc } = require('../.test-build/shared/timed-lyrics.js');
 
@@ -37,6 +38,7 @@ async function setup(t) {
   }
   await fs.mkdir(library);
   await fs.writeFile(audio, 'fixture');
+  t.mock.method(recording, 'checkAlignmentTags', async () => true);
   t.mock.method(sofa, 'matchesDuration', async (_engine, _file, expected) => expected === song.durationMs);
   t.mock.method(sofa, 'runSofa', async () => output);
   return { profile, engine, library, audio, generation };
@@ -87,6 +89,53 @@ test('an explicit request can import verified word cues without reading unrelate
   assert.equal(await fs.readFile(file, 'utf8'), original);
   await fs.unlink(file);
   assert.equal(await generation.lookup(song.source, song.id, song.primary), '[1100,900](1100,400,0)测(1500,500,0)试');
+});
+
+test('one-click alignment uses authorized local, then cache, without keeping a temporary copy', async t => {
+  const { profile, engine, audio } = await setup(t);
+  let hit = true, reads = 0, requests = 0, copy;
+  const generation = new LyricGeneration(profile, {
+    song: async () => ({ ...song, album: 'Studio' }),
+    local: async () => hit ? { file: audio } : undefined,
+    cached() { reads++; return { extension: '.mp3', bytes: Buffer.from('cache') }; },
+    official: async () => { requests++; }, alternate: async () => { requests++; },
+  });
+  await generation.configure(engine);
+  await generation.start(song);
+  assert.equal((await finished(generation)).method, 'local');
+  assert.equal(reads, 0);
+  hit = false;
+  sofa.runSofa.mock.mockImplementation(async (_engine, _song, file) => {
+    copy = file;
+    assert.equal(await fs.readFile(file, 'utf8'), 'cache');
+    return output;
+  });
+  await generation.start({ ...song, primary: '[00:01.01]测试' });
+  assert.equal((await finished(generation)).method, 'cache');
+  await assert.rejects(fs.stat(copy), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(audio, 'utf8'), 'fixture');
+  assert.equal(requests, 0);
+});
+
+test('cancelling a cached generation waits for cleanup and does not write a result', async t => {
+  const { profile, engine } = await setup(t);
+  let copy;
+  const generation = new LyricGeneration(profile, {
+    song: async () => song, local: async () => undefined, cached: () => ({ extension: '.mp3', bytes: Buffer.from('audio') }),
+  });
+  await generation.configure(engine);
+  sofa.runSofa.mock.mockImplementation(async (_engine, _song, file, signal) => {
+    copy = file;
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return output;
+  });
+  await generation.start(song);
+  for (let i = 0; !copy && i < 100; i++) await delay(10);
+  assert.ok(copy);
+  await generation.cancelAndWait();
+  assert.equal(generation.status().state, 'cancelled');
+  await assert.rejects(fs.stat(copy), { code: 'ENOENT' });
+  assert.equal(await generation.lookup(song.source, song.id, song.primary), undefined);
 });
 
 test('SOFA only accepts a configured runtime, timed lyrics and local audio', async t => {

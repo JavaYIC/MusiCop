@@ -179,13 +179,34 @@ function connectWindow(
   });
   netease.onSessionChange = () => {
     remoteAudio.cancelPlaylist();
+    remoteAudio.alignmentCache.clear();
+    generation.cancel();
     player.local?.clear();
     remoteAudio.discardPrepared();
     planner.resetSession();
   };
   const ui = new UiStore(path.join(userData, 'ui-state.json'));
   netease.retainPlayback(ui.read().library.lastSelection);
-  const generation = new LyricGeneration(userData);
+  const generation = new LyricGeneration(userData, {
+    async song({ source, id }) {
+      if (source === 'local') return player.library.alignmentSong(id);
+      if (source === 'netease') return netease.song(id);
+      if (source === 'plugin') return (await catalog.find(id))?.track;
+    },
+    local: (song, signal) => player.library.alignmentRecording(song, signal),
+    cached: song => remoteAudio.alignmentCache.get(song),
+    official: (song, signal) => netease.alignmentGrant(song, signal),
+    async alternate(song, signal) {
+      const open = await incompetech.resolve(song).catch(() => undefined);
+      if (signal.aborted) return;
+      const progress = { tried: new Set<string>(), spentMs: 0 };
+      let media = open ?? await catalog.resolve(song.id, song.durationMs, signal, progress);
+      while (media && !media.downloadAllowed && !signal.aborted) {
+        media = await catalog.resolve(song.id, song.durationMs, signal, progress);
+      }
+      if (media && !signal.aborted) return remoteAudio.alignmentGrant(song, media);
+    },
+  });
   app.on('will-quit', () => generation.dispose());
   let draining = false;
   let wallpaper: WallpaperService | undefined;
@@ -391,7 +412,7 @@ function connectWindow(
     let lyrics: Lyrics;
     switch (source) {
       case 'netease': lyrics = await netease.lyrics(key); break;
-      case 'local': return player.library.lyrics(key);
+      case 'local': lyrics = await player.library.lyrics(key); break;
       case 'podcast': return { primary: '', translated: '' };
       case 'demo': lyrics = demoLyrics(key); break;
       case 'plugin': {

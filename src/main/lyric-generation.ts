@@ -8,6 +8,8 @@ import { readLrc } from '../shared/lyrics.js';
 import { attachTiming, readYrc, type WordLine } from '../shared/timed-lyrics.js';
 import { generationLines } from './lyric-generation/japanese.js';
 import { relatedTiming } from './lyric-generation/related-timing.js';
+import { recordings, type AlignmentSources, type Candidate } from './lyric-generation/audio.js';
+import { checkAlignmentTags, nameKey } from './lyric-generation/recording.js';
 import { localFolder, matchesDuration, resolveEngine, runSofa, validAudioFile } from './lyric-generation/sofa.js';
 
 type Failure = NonNullable<GenerationStatus['error']>;
@@ -78,10 +80,6 @@ function timeline(lines: WordLine[], input: GenerationInput): string {
   return result;
 }
 
-function nameKey(name: string) {
-  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 export class LyricGeneration {
   private readonly configFile: string;
   private options: Settings;
@@ -91,7 +89,7 @@ export class LyricGeneration {
   private configuring = false;
   private closing = false;
 
-  constructor(private readonly userData: string) {
+  constructor(private readonly userData: string, private readonly sources?: AlignmentSources) {
     this.configFile = path.join(userData, 'sofa.json');
     this.options = settings(this.configFile);
     if (this.options.directory && !resolveEngine(this.options.directory)) this.options.directory = undefined;
@@ -131,17 +129,19 @@ export class LyricGeneration {
 
   // Search only the chosen folder. Compare directory entries rather than resolving
   // untrusted song metadata into a path. Two possible recordings means no match.
-  async findLocal(input: GenerationInput): Promise<string | undefined> {
+  async findLocal(input: GenerationInput, signal = AbortSignal.timeout(15_000)): Promise<string | undefined> {
     const { library, directory } = this.options;
     if (!library || !directory || this.closing || !validGenerationInput(input) || localFolder(library) !== library) return;
     const engine = resolveEngine(directory);
     if (!engine) return;
     const names = new Set([nameKey(input.title)]);
     if (input.artist.trim()) names.add(nameKey(input.artist + ' - ' + input.title));
+    if (input.artist.trim()) names.add(nameKey(input.title + ' - ' + input.artist));
     if (input.source === 'netease' && /^\d+$/.test(input.id)) names.add(input.id);
     let found: string | undefined;
     try {
       for await (const entry of await opendir(library)) {
+        if (signal.aborted) return;
         if (!entry.isFile()) continue;
         const extension = path.extname(entry.name);
         if (!generationAudioExtensions.includes(extension.slice(1).toLowerCase()) ||
@@ -149,8 +149,9 @@ export class LyricGeneration {
         if (found) return;
         found = path.join(library, entry.name);
       }
-      if (found && !this.closing && await validAudioFile(found) &&
-          await matchesDuration(engine, found, input.durationMs, AbortSignal.timeout(15_000))) return found;
+      if (found && !this.closing && await validAudioFile(found) && localFolder(library) === library &&
+          await checkAlignmentTags(found, input, nameKey(path.parse(found).name) === nameKey(input.title)) &&
+          await matchesDuration(engine, found, input.durationMs, signal)) return found;
     } catch { /* Inaccessible library or unreadable audio: skip automatic generation. */ }
   }
 
@@ -184,6 +185,17 @@ export class LyricGeneration {
     return true;
   }
 
+  private async *candidates(input: GenerationInput, signal: AbortSignal, file?: string): AsyncGenerator<Candidate> {
+    if (file) {
+      yield { file, method: 'file' };
+      return;
+    }
+    const local = await this.findLocal(input, signal);
+    signal.throwIfAborted();
+    if (local) yield { file: local, method: 'local' };
+    if (this.sources) yield* recordings(this.sources, input, signal, () => { this.job.phase = 'fetching'; });
+  }
+
   async start(input: GenerationInput, audioPath?: string): Promise<GenerationStatus> {
     if (this.active || this.configuring || this.closing) return this.failure('busy');
     if (!validGenerationInput(input)) return this.failure('input');
@@ -200,18 +212,37 @@ export class LyricGeneration {
           if (!signal.aborted) this.job = { state: 'completed', source, id, method: 'import' };
           return;
         }
-        if (!audioPath || !(await validAudioFile(audioPath)) ||
-            !(await matchesDuration(engine, audioPath, input.durationMs, signal))) throw new Error('Audio unavailable');
+        let method: GenerationStatus['method'];
+        for await (const candidate of this.candidates(input, signal, audioPath)) {
+          const { file, revoked, song } = candidate;
+          const active = revoked ? AbortSignal.any([signal, revoked]) : signal;
+          active.throwIfAborted();
+          // findLocal already validated the chosen folder's unique match.
+          if (song || candidate.method !== 'local') {
+            if (!await validAudioFile(file) ||
+                !await checkAlignmentTags(file, song ?? input).catch(() => false) ||
+                !await matchesDuration(engine, file, input.durationMs, active).catch(() => false)) continue;
+          }
+          active.throwIfAborted();
+          if (candidate.method === 'local' && await this.reuse(input, active, file)) {
+            method = 'import';
+            break;
+          }
+          error = 'pipeline';
+          this.job.method = candidate.method;
+          this.job.phase = 'separation';
+          const raw = await runSofa(engine, input, file, active, phase => {
+            if (!active.aborted) this.job.phase = phase;
+          });
+          active.throwIfAborted();
+          error = 'result';
+          const yrc = timeline(await generationLines(raw, active), input);
+          await save(this.resultFile(source, id, primary), yrc, active);
+          method = candidate.method;
+          break;
+        }
         signal.throwIfAborted();
-        error = 'pipeline';
-        const raw = await runSofa(engine, input, audioPath, signal, phase => {
-          if (!signal.aborted) this.job.phase = phase;
-        });
-        signal.throwIfAborted();
-        error = 'result';
-        const yrc = timeline(await generationLines(raw, signal), input);
-        await save(this.resultFile(source, id, primary), yrc, signal);
-        if (!signal.aborted) this.job = { state: 'completed', source, id };
+        this.job = method ? { state: 'completed', source, id, method } : { state: 'failed', source, id, error: 'audio' };
       } catch {
         if (!signal.aborted) this.job = { state: 'failed', source, id, error };
       } finally {
