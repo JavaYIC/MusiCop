@@ -128,6 +128,16 @@
 }
 
 :root[data-mini-layout="strip"]:not([data-platform="ios"]) {
+  & #mini-resize {
+    cursor: ns-resize;
+    clip-path: none;
+    height: 12px;
+  }
+  & #mini-resize::after {
+    inset: auto 6px 4px auto;
+    height: 4px;
+    background: linear-gradient(currentColor 1px, transparent 1px 3px, currentColor 3px);
+  }
   & .app-shell .player {
     grid-template:
       "cover track transport transport transport" 40px

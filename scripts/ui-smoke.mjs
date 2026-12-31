@@ -559,7 +559,7 @@ try {
 
   const mini = async variant => {
     assert.equal(await attr('html', 'data-window-mode'), variant);
-    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 380, cover: 320, wide: 560 }[variant]);
+    await page.waitForFunction(target => innerWidth === target, { classic: 276, strip: 280, cover: 320, wide: 560 }[variant]);
     await page.hover('.player');
     await inspect(variant);
     await verifyMiniCorners(page);
@@ -595,13 +595,31 @@ try {
   assert.deepEqual(await coverWindow.evaluate(win => win.getMinimumSize()), [280, 78]);
   for (const [width, height, layout] of [
     [480, 168, 'wide'], [480, 167, 'strip'], [479, 212, 'cover'],
-    [590, 500, 'wide'], [589, 500, 'cover'], [280, 211, 'strip'], [280, 78, 'strip'],
+    [590, 500, 'wide'], [589, 500, 'cover'], [479, 211, 'strip'], [625, 211, 'strip'],
+    [280, 78, 'strip'], [610, 78, 'strip'],
   ]) {
     await coverWindow.evaluate((win, size) => win.setSize(...size), [width, height]);
     await page.waitForFunction(([w, h, expected]) => innerWidth === w && innerHeight === h &&
-      document.documentElement.dataset.miniLayout === expected, [width, height, layout]);
+      document.documentElement.dataset.miniLayout === expected, [layout === 'strip' ? 280 : width, height, layout]);
+    assert.deepEqual(await coverWindow.evaluate(win => win.getContentSize()), [layout === 'strip' ? 280 : width, height]);
     await inspect(layout);
   }
+  assert.equal(await page.locator('#mini-resize').evaluate(el => getComputedStyle(el).cursor), 'ns-resize');
+  const stripBounds = await coverWindow.evaluate(win => win.getBounds());
+  await page.evaluate(() => {
+    window.stripWidths = [];
+    window.measureStrip = () => window.stripWidths.push(document.querySelector('.app-shell').clientWidth);
+    window.addEventListener('resize', window.measureStrip);
+  });
+  await coverWindow.evaluate((win, b) => win.setBounds({ ...b, x: b.x - 80, width: b.width + 80 }), stripBounds);
+  await frame();
+  assert.deepEqual(await coverWindow.evaluate(win => win.getBounds()), stripBounds, 'pulling the left edge cannot move or widen the strip');
+  const widths = await page.evaluate(() => {
+    window.removeEventListener('resize', window.measureStrip);
+    return window.stripWidths;
+  });
+  assert.ok(widths.every(width => width === 280), 'strip controls must not stretch for an intermediate frame');
+  await verifyMiniDisplays(app, page, coverWindow);
   await page.mouse.move(-10, -10);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.player'), '::before').opacity === '0');
   await page.mouse.move(120, 10);

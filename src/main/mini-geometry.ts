@@ -1,4 +1,5 @@
 import type { Point, Rectangle, Size } from 'electron';
+import { adaptiveMinimum, fitMiniWidth, miniLayout } from '../shared/mini-layout.js';
 
 // The operating system places a window in whole DIPs, rounding its two edges
 // outwards to physical pixels. On a fractional display, even the origin can
@@ -40,11 +41,12 @@ export function miniOrigin(point: Point, start: Point, bounds: Rectangle, from: 
 }
 
 export function resizeMini(pixels: Size, dx: number, dy: number, scale: number,
-                           bounds: Rectangle, area: Rectangle, minimum: Size): Size {
-  return {
-    width: Math.max(minimum.width, Math.min(pixels.width + Math.round(dx * scale),
-      Math.floor((area.x + area.width - bounds.x) * scale))),
-    height: Math.max(minimum.height, Math.min(pixels.height + Math.round(dy * scale),
-      Math.floor((area.y + area.height - bounds.y) * scale))),
-  };
+                           bounds: Rectangle, area: Rectangle): Size {
+  // A drag that starts on the strip is vertical for the entire gesture.
+  const maxWidth = Math.floor((area.x + area.width - bounds.x) * scale);
+  const maxHeight = Math.floor((area.y + area.height - bounds.y) * scale);
+  const width = miniLayout(pixels) === 'strip' ? adaptiveMinimum.width
+    : Math.max(adaptiveMinimum.width, Math.min(pixels.width + Math.round(dx * scale), maxWidth));
+  const height = Math.max(adaptiveMinimum.height, Math.min(pixels.height + Math.round(dy * scale), maxHeight));
+  return fitMiniWidth({ width, height });
 }

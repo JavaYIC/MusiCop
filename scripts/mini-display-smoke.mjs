@@ -32,6 +32,7 @@ export async function verifyMiniCorners(page) {
 export async function verifyMiniDisplays(app, page, win) {
   if (process.platform !== 'win32') return;
   const start = await win.evaluate(w => w.getBounds());
+  const layout = await page.evaluate(() => document.documentElement.dataset.miniLayout);
   const targets = await app.evaluate(({ screen }, bounds) => {
     const home = screen.getDisplayMatching(bounds);
     if (home.scaleFactor !== 1) return [];
@@ -53,17 +54,26 @@ export async function verifyMiniDisplays(app, page, win) {
     await pointer({ x: x + Math.round(36 / scale), y: y + Math.round(12 / scale) });
     await command('cover-drag');
     await command('cover-release');
-    await page.waitForFunction(({ scale, width, height }) => {
+    await page.waitForFunction(({ scale, width, height, layout }) => {
       const shell = document.querySelector('.app-shell');
       return Math.abs(devicePixelRatio - scale) < 0.01 &&
         Math.abs(shell.clientWidth - width) <= 2 && Math.abs(shell.clientHeight - height) <= 2 &&
-        document.documentElement.dataset.miniLayout === 'cover';
-    }, { scale, width: start.width, height: start.height });
+        document.documentElement.dataset.miniLayout === layout;
+    }, { scale, width: start.width, height: start.height, layout });
     const [width, height] = await page.locator('#mini-resize').evaluate(el => {
       const box = el.getBoundingClientRect();
       return [box.width, box.height].map(value => Math.round(value * devicePixelRatio));
     });
-    assert.deepEqual([width, height], [18, 18]);
+    assert.deepEqual([width, height], [18, layout === 'strip' ? 12 : 18]);
+    if (layout === 'strip') {
+      const bounds = await win.evaluate(w => w.getBounds());
+      await pointer({ x: bounds.x + bounds.width - 4, y: bounds.y + bounds.height - 4 });
+      await command('cover-resize');
+      await pointer({ x: bounds.x + bounds.width + 240, y: bounds.y + bounds.height - 4 });
+      await command('cover-drag');
+      await command('cover-release');
+      assert.deepEqual(await win.evaluate(w => w.getBounds()), bounds);
+    }
     await verifyMiniCorners(page);
     assert.equal(await win.evaluate(w => w.webContents.getZoomFactor()), 1);
   };

@@ -8,6 +8,7 @@ import PlaylistCatalog from './components/PlaylistCatalog.vue';
 import PlaylistPage from './components/PlaylistPage.vue';
 import type { PlaylistPageInfo } from './playlist-page.js';
 import { playlistEntries } from '../shared/playlist-detail.js';
+import { adaptiveMinimum, fitMiniWidth, miniLayout } from '../shared/mini-layout.js';
 import CoastHome from './components/CoastHome.vue';
 import ChartBrowser from './components/ChartBrowser.vue';
 import PlaylistSquare from './discovery/PlaylistSquare.vue';
@@ -616,8 +617,10 @@ function syncMiniLayout(): void {
     return;
   }
   const { clientWidth: width, clientHeight: height } = miniShell;
-  const split = width >= 480 && height >= 168 && width >= height * 1.18;
-  const layout = split ? 'wide' : height >= 212 ? 'cover' : 'strip';
+  // Native resizing can deliver the rejected width to Chromium for one frame.
+  // Keep both the controls and the queue inside the strip while it catches up.
+  const layout = miniLayout(fitMiniWidth({ width, height }, miniPixels));
+  if (layout === 'strip') root.style.setProperty('--mini-max-width', adaptiveMinimum.width + 'px');
   if (root.dataset.miniLayout !== layout) root.dataset.miniLayout = layout;
 }
 window.addEventListener('resize', syncMiniLayout);

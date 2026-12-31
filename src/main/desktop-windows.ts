@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange, DesktopWindowState } from '../shared/contracts.js';
+import { adaptiveMinimum, fitMiniWidth } from '../shared/mini-layout.js';
 import { restrictWindowNavigation } from './player-window.js';
 import { fitWindow } from './palette-layout.js';
 import { miniBounds, miniOrigin, resizeMini } from './mini-geometry.js';
@@ -14,12 +15,11 @@ const offsetChannel = 'desktop-lyrics:offset';
 const closeChannel = 'desktop-lyrics:close';
 const presets = {
   classic: { width: 276, height: 276 },
-  strip: { width: 380, height: 88 },
+  strip: { width: adaptiveMinimum.width, height: 88 },
   cover: { width: 320, height: 380 },
   wide: { width: 560, height: 236 },
 };
 const normalMinimum = { width: 820, height: 560 };
-const adaptiveMinimum = { width: 280, height: 78 };
 const lyricsSize = { width: 560, height: 134 };
 const blankLyrics: DesktopLyricsState = { title: '', line: '', translation: '', offsetMs: 0, theme: 'dark', accent: '' };
 
@@ -77,7 +77,7 @@ function readPreferences(file: string): WindowPreferences {
     const size = sizeOf(data?.adaptive, adaptiveMinimum);
     const preset = data?.adaptive?.preset;
     const adaptive: WindowPreferences['adaptive'] = size && (preset === 'strip' || preset === 'cover' || preset === 'wide')
-      ? { ...size, preset }
+      ? { ...fitMiniWidth(size), preset }
       : legacy && { ...legacy, width: Math.max(legacy.width, adaptiveMinimum.width), preset: 'cover' };
     return {
       normal: rectangle(data?.normal), mini: position(data?.mini), lyrics: position(data?.lyrics),
@@ -349,8 +349,21 @@ export class DesktopWindows {
       const content = this.primary.getContentBounds();
       if (old.width !== next.width) size.width = Math.max(adaptiveMinimum.width, Math.round(content.width * scale));
       if (old.height !== next.height) size.height = Math.max(adaptiveMinimum.height, Math.round(content.height * scale));
+      const fitted = fitMiniWidth(size, frame.size);
+      if (fitted.width !== size.width) {
+        // Preserve the right edge for a left-edge resize, but allow moves
+        // that also request a different width (for example a display snap).
+        const fromLeft = old.x !== next.x && old.x + old.width === next.x + next.width;
+        const origin = fromLeft
+          ? { x: frame.bounds.x + frame.bounds.width - Math.floor(fitted.width / scale), y: next.y }
+          : next;
+        this.placeMini(miniBounds(origin, fitted, scale, display.bounds, display.workArea), fitted, scale);
+        this.publishWindowState();
+        return;
+      }
     }
     this.miniFrame = { bounds: next, size, scale, reported: next };
+    if (resized && pixelSizedMini) this.publishWindowState();
   };
 
   private updateMiniDrag(end: boolean): void {
@@ -360,7 +373,7 @@ export class DesktopWindows {
     const display = resize ? screen.getDisplayMatching(frame.bounds) : screen.getDisplayNearestPoint(point);
     const scale = miniScale(display);
     const size = resize ? resizeMini(frame.size, point.x - start.x, point.y - start.y, frame.scale,
-      frame.bounds, display.workArea, adaptiveMinimum) : frame.size;
+      frame.bounds, display.workArea) : frame.size;
     const origin = resize ? frame.bounds : miniOrigin(point, start, frame.bounds, frame.scale, scale);
     const next = miniBounds(origin, size, scale, display.bounds, display.workArea);
     const target = resize || this.mode === 'classic' ? next : this.paletteHud.movePlayer(next, end);

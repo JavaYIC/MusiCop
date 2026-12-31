@@ -243,15 +243,22 @@ try {
   assert.equal(stuck.x,mini.x);
   assert.equal(stuck.y + stuck.height + 4, mini.y);
   await layout(280);
-  const top = { ...mini, y:firstArea.y+5, x:mini.x+30, width:356 };
-  await mainWin.evaluate((w,b) => w.setBounds(b), top);
+  const top = { ...mini, y:firstArea.y+5, x:mini.x+30 };
+  await mainWin.evaluate((w,b) => w.setBounds(b), { ...top, width:356 });
   await waitFor(async () => {
     const b = await box(hudWin);
     return b.width === top.width && b.x === top.x && b.y === top.y + top.height + 4;
   }, 'mini player dock and flip');
+  assert.deepEqual(await box(mainWin), top, 'strip stays at 280 while docking at a new position');
   // A small adjustment inside the release threshold must not accidentally detach it.
   await dragTo({ x: top.x + 20, y: top.y + top.height + 24 });
   assert.equal((await box(hudWin)).x, top.x);
+  const cover = { ...top, height: 240, width: 356 };
+  await mainWin.evaluate((w,b) => w.setBounds(b), cover);
+  await waitFor(async () => {
+    const b = await box(hudWin);
+    return b.width === cover.width && b.x === cover.x && b.y === cover.y + cover.height + 4;
+  }, 'docked colors expand again with cover layout');
   await dragTo(free);
   assert.equal((await box(hudWin)).x, free.x);
   assert.equal((await box(hudWin)).width, pos.width);
