@@ -354,11 +354,21 @@ try {
       events.push(['save', options.defaultPath]);
       return { filePath: lrc, canceled: false };
     };
-    dialog.showOpenDialog = async () => ({ filePaths: [app.getPath('userData')], canceled: false });
+    dialog.showOpenDialog = async (_win, { properties }) => {
+      events.push(['picker', ...properties]);
+      return { filePaths: [], canceled: true };
+    };
     engine.status = () => ({ configured: true, libraryConfigured: false, state: 'idle' });
     engine.configure = async () => engine.status();
     engine.lookup = async () => undefined;
-    engine.start = async input => { events.push(['align', input.id, input.primary]); return engine.status(); };
+    engine.start = async (input, file) => {
+      events.push(['align', input.id, input.primary, file === undefined]);
+      if (input.id === '51') {
+        engine.status = () => ({ configured: true, libraryConfigured: false, state: 'failed',
+          error: 'audio', source: input.source, id: input.id });
+      }
+      return engine.status();
+    };
   }, lrc);
   await action(51, 'audio');
   await page.locator('.sheet-batch').waitFor({ state: 'detached' });
@@ -374,7 +384,25 @@ try {
     return globalThis.sheetEvents;
   });
   assert.deepEqual(events, [['download','51'], ['save','单曲 3 - 歌手 3.lrc'], ['save','单曲 1 - 歌手 1.lrc'],
-    ['align','53','[00:00.00]Fixture 53']]);
+    ['align','53','[00:00.00]Fixture 53',true]]);
+  await action(51, 'generate');
+  const chooseAudio = page.locator('#notice button');
+  await chooseAudio.waitFor({ state: 'visible' });
+  assert.equal(await chooseAudio.innerText(), '手动选择音频');
+  assert.deepEqual(await app.evaluate(() => globalThis.sheetEvents.slice(4)), [
+    ['align','51','[00:00.00]Fixture 51',true],
+  ]);
+  await chooseAudio.click();
+  assert.deepEqual(await app.evaluate(() => globalThis.sheetEvents.slice(5)), [['picker','openFile']]);
+  await app.evaluate(({ app }) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
+    const provider = load('./dist/main/netease.js').NeteaseProvider.prototype;
+    provider.lyrics = async id => ({ primary: '[00:00.00]Fixture ' + id, translated: '',
+      yrc: '[0,900](0,450,0)Fixture (450,450,0)' + id });
+  });
+  await action(53, 'generate');
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('已有可用的逐字歌词'));
+  assert.equal(await app.evaluate(() => globalThis.sheetEvents.length), 6);
   assert.deepEqual(await position(), paused);
   console.log('PASS single track download permission route, LRC export without overwrite, alignment targeting another song, playback unchanged.');
   assert.deepEqual(errors, []);

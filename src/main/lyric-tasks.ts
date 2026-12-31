@@ -19,13 +19,14 @@ export function lyricTaskHandler(
     const window = owner();
     if (!window || !action) throw new Error('Missing generation request');
     const { type } = action;
-    if (type === 'lookup' || type === 'automatic' || type === 'manual') {
+    if (type === 'lookup' || type === 'automatic' || type === 'manual' || type === 'pick') {
       if (!validGenerationInput(action.input)) return { ...engine.status(), state: 'failed', error: 'input' };
       const { source, id, primary } = action.input;
       const yrc = await engine.lookup(source, id, primary);
       if (type === 'lookup' || yrc) return { ...engine.status(), yrc };
     }
     if (choosing || engine.busy) return engine.status();
+    if (type === 'manual') return engine.start(action.input);
     choosing = true;
     try {
       const zh = language() === 'zh-CN';
@@ -44,13 +45,16 @@ export function lyricTaskHandler(
         if (result.canceled || !result.filePaths[0] || window.isDestroyed()) return engine.status();
         return type === 'engine' ? engine.configure(result.filePaths[0]) : engine.configureLibrary(result.filePaths[0]);
       }
-      if (type !== 'manual') throw new Error('Unknown generation request');
-      if (!engine.status().configured) return { ...engine.status(), state: 'failed', error: 'runtime' };
+      if (type !== 'pick') throw new Error('Unknown generation request');
+      const previous = engine.status();
+      if (previous.state !== 'failed' || previous.error !== 'audio' ||
+          previous.source !== action.input.source || previous.id !== action.input.id) return previous;
       const result = await dialog.showOpenDialog(window, {
-        title: zh ? '选择当前录音对应的本地音频' : 'Select the matching local recording',
+        title: (zh ? '选择同一版本的本地音频 · ' : 'Choose the matching recording · ') +
+          action.input.title.replace(/[\u0000-\u001f]/gu, ' ').slice(0, 100),
         properties: ['openFile'], filters: [{ name: zh ? '音频' : 'Audio', extensions: generationAudioExtensions }],
       });
-      if (result.canceled || !result.filePaths[0] || window.isDestroyed()) return engine.status();
+      if (result.canceled || !result.filePaths[0] || window.isDestroyed()) return { ...previous, state: 'cancelled' };
       return engine.start(action.input, result.filePaths[0]);
     } finally { choosing = false; }
   };

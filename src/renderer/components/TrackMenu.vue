@@ -27,7 +27,7 @@ const podcast = song.source === 'podcast';
 const downloads = props.menu.podcasts;
 if (podcast && downloads && !downloads.ready()) void downloads.refresh();
 const command = computed(() => downloads?.command(downloads.find(song.id)) ?? 'one');
-const canGenerate = !!api.lyricGeneration && song.durationMs > 0 && (song.source === 'netease' || song.source === 'plugin');
+const canGenerate = !!api.lyricGeneration && song.durationMs > 0 && ['netease', 'plugin', 'local'].includes(song.source);
 const favorite = computed(() => favoritePresentation(song, props.heart, props.menu.local(song), favorites.value));
 const dislike = computed(() => props.menu.disliked(song));
 const lists = computed(() => {

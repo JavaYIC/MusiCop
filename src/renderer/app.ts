@@ -533,10 +533,24 @@ function mountView(id: string, render: () => VNode): void {
   createApp({ render }).mount(get(id));
 }
 
-function notify(text: string): void {
+function notify(text: string, action?: { label: string; run: () => void }): void {
   window.clearTimeout(noticeTimer);
-  message(get('notice'), text);
-  noticeTimer = window.setTimeout(() => message(get('notice')), 4800);
+  const notice = get('notice');
+  message(notice, text);
+  if (action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-button';
+    button.style.pointerEvents = 'auto';
+    button.textContent = action.label;
+    button.addEventListener('click', () => {
+      window.clearTimeout(noticeTimer);
+      message(notice);
+      action.run();
+    }, { once: true });
+    notice.append(button);
+  }
+  noticeTimer = window.setTimeout(() => message(notice), action ? 12_000 : 4800);
 }
 
 function showText(id: string, key?: MessageKey, error = false): void {

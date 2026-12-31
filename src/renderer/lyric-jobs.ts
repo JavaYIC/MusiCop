@@ -7,29 +7,31 @@ import type { LyricsPanel } from './lyrics.js';
 import { get } from './dom.js';
 import { t, type MessageKey } from './i18n.js';
 
-export type TaskCommand = 'engine' | 'library' | 'cancel' | 'manual';
-export type TaskView = GenerationStatus & { queued: number; choosing: boolean; canGenerate: boolean };
+export type TaskCommand = 'engine' | 'library' | 'cancel' | 'manual' | 'pick';
+export type TaskView = GenerationStatus & { queued: number; choosing: boolean; canGenerate: boolean; fallback?: string };
 
 export function jobMessage(status: GenerationStatus): MessageKey {
   switch (status.state) {
     case 'running': return status.phase === 'alignment' ? 'lyrics.alignment' :
-      status.phase === 'separation' ? 'lyrics.separation' : 'lyrics.generationBusy';
+      status.phase === 'separation' ? 'lyrics.separation' :
+      status.phase === 'fetching' ? 'lyrics.fetching' : 'lyrics.generationBusy';
     case 'failed': return status.error === 'runtime' ? 'lyrics.runtimeError' :
       status.error === 'audio' ? 'lyrics.audioError' : 'lyrics.generationError';
     case 'cancelled': return 'lyrics.cancelled';
-    case 'completed': return 'lyrics.completed';
+    case 'completed': return status.method === 'import' ? 'lyrics.imported' : 'lyrics.completed';
     default: return status.configured ? 'lyrics.engineReady' : 'lyrics.engineMissing';
   }
 }
 
 export function lyricJobs(
   api: RendererMusicApi, panel: LyricsPanel, preferences: () => LyricPreferences,
-  notify: (message: string) => void, refresh: () => void,
+  notify: (message: string, action?: { label: string; run: () => void }) => void, refresh: () => void,
 ) {
   const view = shallowRef<TaskView>();
   const invoke = api.lyricGeneration;
   const queue: GenerationInput[] = [];
   let current: GenerationInput | undefined;
+  let requested: GenerationInput | undefined;
   let status: GenerationStatus = { configured: false, libraryConfigured: false, state: 'idle' };
   let choosing = false;
   let preparing = false;
@@ -38,10 +40,13 @@ export function lyricJobs(
     a.id === b.id && a.source === b.source;
   const automatic = () => preferences().timedLyrics && preferences().automaticLyrics &&
     status.configured && status.libraryConfigured;
+  const fallback = () => requested && status.state === 'failed' && status.error === 'audio' &&
+    sameTrack(requested, status) ? requested : undefined;
 
   function render() {
     if (!invoke) return;
-    view.value = { ...status, queued: queue.length, choosing: choosing || preparing, canGenerate: !!current };
+    view.value = { ...status, queued: queue.length, choosing: choosing || preparing,
+      canGenerate: !!current, fallback: fallback()?.title };
   }
 
   function advance() {
@@ -63,6 +68,8 @@ export function lyricJobs(
     choosing = action.type !== 'status';
     render();
     const previous = status;
+    if (action.type === 'manual' || action.type === 'pick') requested = action.input;
+    else if (action.type !== 'status') requested = undefined;
     try {
       const reply = await invoke(action);
       if (action.type === 'status' && (choosing || previous !== status)) return;
@@ -76,8 +83,23 @@ export function lyricJobs(
         if (result.yrc) panel.applyGenerated(input, result.yrc);
       }
       if (finished || yrc) refresh();
-      if (finished || (status.state === 'failed' && action.type !== 'automatic') ||
-          (status.state === 'cancelled' && previous.state === 'running')) notify(t(jobMessage(status)));
+      const missing = fallback();
+      if (yrc && action.type === 'manual') notify(t('track.hasWords'));
+      else if (missing) {
+        notify(t('lyrics.audioError'), { label: t('lyrics.pick'), run: () => {
+          if (fallback() === missing) void command('pick');
+        } });
+      } else if (status.state === 'failed' && status.error === 'runtime' && action.type === 'manual') {
+        const input = action.input;
+        notify(t('lyrics.engineMissing'), { label: t('lyrics.engine'), run: () => {
+          if (requested !== input || choosing || engineRunning()) return;
+          void run({ type: 'engine' }).then(() => {
+            if (status.configured && !engineRunning()) void run({ type: 'manual', input });
+          });
+        } });
+      } else if (finished || (status.state === 'failed' && action.type !== 'automatic') ||
+          (status.state === 'cancelled' && previous.state === 'running') ||
+          (requested && status.state === 'running' && previous.state !== 'running')) notify(t(jobMessage(status)));
     } catch {
       status = { ...previous, state: 'failed', error: 'pipeline' };
       notify(t('lyrics.generationError'));
@@ -90,11 +112,14 @@ export function lyricJobs(
   }
 
   async function command(type: TaskCommand) {
+    if (type === 'pick') {
+      const input = fallback();
+      if (input && !preparing) await run({ type, input });
+      return;
+    }
     if (type !== 'manual') return run({ type });
     if (!current || !preferences().timedLyrics) return;
-    const input = current;
-    if (!status.configured) await run({ type: 'engine' });
-    if (status.configured && current === input) await run({ type, input });
+    await run({ type, input: current });
   }
 
   async function save(song: Song) {
@@ -109,23 +134,24 @@ export function lyricJobs(
   // playing. Leave the player's input, automatic queue and playback alone.
   async function generate(song: Song, valid: () => boolean) {
     if (!invoke || preparing || choosing || engineRunning() ||
-        (song.source !== 'netease' && song.source !== 'plugin') || !song.durationMs) return;
+        !['netease', 'plugin', 'local'].includes(song.source) || !song.durationMs) return;
     preparing = true;
     render();
     try {
       const { primary, yrc, generatedYrc } = await api.lyrics(song.source, song.id);
       if (!valid()) return;
+      const { source, id, title, artist, durationMs } = song;
+      const input = { source, id, title, artist, durationMs, primary };
       const { timed } = readLrc(primary);
       if (!timed.some(line => line.text)) return notify(t('track.noTiming'));
       if ([yrc, generatedYrc].some(words => words && attachTiming(timed, readYrc(words)).some(line => line.words.length))) {
+        if (generatedYrc) {
+          panel.applyGenerated(input, generatedYrc);
+          refresh();
+        }
         return notify(t('track.hasWords'));
       }
-      const { source, id, title, artist, durationMs } = song;
-      if (engineRunning() || choosing) return;
-      if (!status.configured) await run({ type: 'engine' });
-      if (valid() && status.configured && !choosing && !engineRunning()) {
-        await run({ type: 'manual', input: { source, id, title, artist, durationMs, primary } });
-      }
+      if (!engineRunning() && !choosing) await run({ type: 'manual', input });
     } catch {
       if (valid()) notify(t('lyrics.generationError'));
     } finally {

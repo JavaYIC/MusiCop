@@ -24,7 +24,7 @@ export const generationAudioExtensions = ['mp3', 'flac', 'm4a', 'wav', 'ogg', 'o
 
 export type GenerationAction =
   | { type: 'status' | 'cancel' | 'engine' | 'library' }
-  | { type: 'manual' | 'automatic' | 'lookup'; input: GenerationInput };
+  | { type: 'manual' | 'automatic' | 'lookup' | 'pick'; input: GenerationInput };
 
 export interface GenerationApi {
   lyricGeneration(action: GenerationAction): Promise<GenerationStatus & { yrc?: string }>;

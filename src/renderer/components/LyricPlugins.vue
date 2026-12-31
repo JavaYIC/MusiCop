@@ -38,8 +38,11 @@ const plugins = [
             @click="emit('command', 'library')">{{ t(task.libraryConfigured ? 'lyrics.libraryReady' : 'lyrics.library') }}</button>
           <button v-if="task.canGenerate" type="button" id="sofa-run" class="secondary-button" :disabled="task.choosing"
             @click="emit('command', 'manual')">{{ t('lyrics.generate') }}</button>
+          <button v-if="task.fallback" type="button" id="sofa-pick" class="secondary-button" :disabled="task.choosing"
+            :title="task.fallback" @click="emit('command', 'pick')">{{ t('lyrics.pick') }}</button>
         </template>
       </div>
+      <p v-if="task.fallback" class="plugin-details">{{ t('lyrics.pickTarget', { title: task.fallback }) }}</p>
       <div class="plugin-row">
         <div>
           <strong id="sofa-auto-label">{{ t('lyrics.auto') }}</strong>
