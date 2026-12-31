@@ -56,13 +56,18 @@ const disallowed = [
   /(?:\.crt|\.sh|\.log|\.exe|\.pfx|\.p12|\.key|\.pem|\.bat|\.cmd|\.npmrc|ui-state\.json(?:\.bak)?|\.env(?:\..*)?|netease-session\.bin)$/i,
 ];
 const bundled = allFiles(resources).filter(name => name !== 'elevate.exe').map(name => name.replaceAll('\\', '/'));
-const unexpected = [...entries, ...bundled].filter(name => disallowed.some(pattern => pattern.test(name)));
+// build.mjs compiles this one Windows helper. It belongs inside the ASAR only
+// and must pass the same byte comparison as every other build output below.
+const wallpaperHost = 'dist/main/wallpaper-host.exe';
+const otherEntries = entries.filter(name => name !== wallpaperHost);
+const unexpected = [...otherEntries, ...bundled].filter(name => disallowed.some(pattern => pattern.test(name)));
 assert.deepEqual(unexpected, [], 'Unexpected private files, server tools or tests in the package');
+assert.equal(entries.length - otherEntries.length, 1, 'Expected one packaged wallpaper helper');
 
 const embedded = JSON.parse(extractFile(archive, 'package.json').toString('utf8'));
 for (const key of ['name', 'version', 'main']) assert.equal(embedded[key], pkg[key]);
 const built = allFiles(path.join(project, 'dist'));
-assert.ok(built.length > 0);
+assert.ok(built.includes(path.join('main', 'wallpaper-host.exe')), 'Missing compiled wallpaper helper');
 for (const name of built) {
   const relative = path.join('dist', name);
   assert.ok(readFileSync(path.join(project, relative)).equals(extractFile(archive, relative)), relative + ' differs from the build');
