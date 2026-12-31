@@ -101,6 +101,7 @@ export class DesktopWindows {
   private readonly preferences: WindowPreferences;
   private mode?: MiniMode;
   private pendingMini?: MiniMode;
+  private nativeFullscreen = false;
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
   private miniTray?: Tray;
@@ -127,8 +128,8 @@ export class DesktopWindows {
     this.primary.on('close', this.save);
     this.primary.on('maximize', this.publishWindowState);
     this.primary.on('unmaximize', this.publishWindowState);
-    this.primary.on('enter-full-screen', this.fullscreenChanged);
-    this.primary.on('leave-full-screen', this.fullscreenChanged);
+    this.primary.on('enter-full-screen', this.enteredFullscreen);
+    this.primary.on('leave-full-screen', this.leftFullscreen);
     this.primary.webContents.on('did-finish-load', this.publishWindowState);
     ipcMain.handle(stateChannel, (event) => this.fromLyrics(event) ? this.latest : undefined);
     ipcMain.handle(offsetChannel, (event, change: DesktopOffsetChange) => {
@@ -165,7 +166,7 @@ export class DesktopWindows {
         this.primary.minimize();
         break;
       case 'maximize':
-        if (this.mode || this.primary.isFullScreen()) break;
+        if (this.mode || this.fullscreen) break;
         if (this.primary.isMaximized()) this.primary.unmaximize();
         else this.primary.maximize();
         break;
@@ -221,23 +222,33 @@ export class DesktopWindows {
     this.primary.removeListener('close', this.save);
     this.primary.removeListener('maximize', this.publishWindowState);
     this.primary.removeListener('unmaximize', this.publishWindowState);
-    this.primary.removeListener('enter-full-screen', this.fullscreenChanged);
-    this.primary.removeListener('leave-full-screen', this.fullscreenChanged);
+    this.primary.removeListener('enter-full-screen', this.enteredFullscreen);
+    this.primary.removeListener('leave-full-screen', this.leftFullscreen);
     for (const channel of [stateChannel, offsetChannel, closeChannel]) ipcMain.removeHandler(channel);
     if (this.lyricsWindow && !this.lyricsWindow.isDestroyed()) this.lyricsWindow.close();
   }
 
-  private readonly fullscreenChanged = (): void => {
+  // On Windows without WS_THICKFRAME, Electron can return false from
+  // isFullScreen() even while the native window covers the whole monitor.
+  private get fullscreen(): boolean {
+    return process.platform === 'win32' ? this.nativeFullscreen : this.primary.isFullScreen();
+  }
+
+  private readonly enteredFullscreen = (): void => this.fullscreenChanged(true);
+  private readonly leftFullscreen = (): void => this.fullscreenChanged(false);
+
+  private fullscreenChanged(active: boolean): void {
+    this.nativeFullscreen = active;
     // Electron can still report the previous state inside the native event.
     setImmediate(() => {
       if (this.disposed || this.primary.isDestroyed()) return;
-      if (this.pendingMini && !this.primary.isFullScreen()) {
+      if (this.pendingMini && !this.fullscreen) {
         const mode = this.pendingMini;
         this.pendingMini = undefined;
         this.showMini(mode);
       } else this.publishWindowState();
     });
-  };
+  }
 
   private readonly clearTray = (): void => {
     this.primary.removeListener('show', this.clearTray);
@@ -361,7 +372,7 @@ export class DesktopWindows {
   private showMini(mode: MiniMode): void {
     if (mode === 'classic' && mode === this.mode) return;
     const win = this.primary;
-    if (win.isFullScreen()) {
+    if (this.fullscreen) {
       this.pendingMini = mode;
       win.setFullScreen(false);
       return;
@@ -418,7 +429,7 @@ export class DesktopWindows {
     this.paletteHud.reflow();
     const state: DesktopWindowState = {
       maximized: this.primary.isMaximized(),
-      fullscreen: this.primary.isFullScreen(),
+      fullscreen: this.fullscreen,
       lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
       mode: this.mode ?? 'normal',
       miniPixels: pixelSizedMini ? this.miniFrame?.size : undefined,
@@ -490,7 +501,7 @@ export class DesktopWindows {
   }
 
   private capture(): void {
-    if (!this.primary.isDestroyed() && !this.primary.isFullScreen()) {
+    if (!this.primary.isDestroyed() && !this.fullscreen) {
       if (this.mode) {
         if (!this.primary.isMinimized()) {
           this.preferences.mini = position(this.miniFrame?.bounds ?? this.primary.getBounds());

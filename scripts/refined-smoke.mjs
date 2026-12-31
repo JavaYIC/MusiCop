@@ -237,14 +237,29 @@ async function checkControls(page) {
   assert.match(await cap(), /^-/);
   await page.keyboard.press('Enter');
   assert.doesNotMatch(await cap(), /^-/);
+  const nativeBounds = () => app.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const content = win.getContentBounds();
+    const display = screen.getDisplayMatching(content).bounds;
+    return { content, display, reported: win.isFullScreen() };
+  });
+  const before = await nativeBounds();
   await click('#stage-fullscreen');
   await waitMode('stageFullscreen', 'true');
-  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()));
+  const full = await nativeBounds();
+  if (process.platform === 'win32') {
+    // Check native content edges including the taskbar instead of relying on
+    // the thick-frame-specific Electron flag.
+    for (const key of ['x', 'y', 'width', 'height']) {
+      assert.ok(Math.abs(full.content[key] - full.display[key]) <= 2, JSON.stringify(full));
+    }
+  } else assert.ok(full.reported);
   await gear();
   assert.equal((await panel.boundingBox()).y, 70);
   await escape();
   await escape();
   await waitMode('stageFullscreen', 'false');
+  if (process.platform === 'win32') assert.deepEqual((await nativeBounds()).content, before.content);
   assert.equal(await root.getAttribute('data-presentation'), 'now');
   await gear();
   assert.ok(await page.locator('#rnp-bottom-progressbar').isChecked());
