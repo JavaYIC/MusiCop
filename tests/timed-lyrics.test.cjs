@@ -75,6 +75,20 @@ const sofa = () => ({
   ],
 });
 
+test('SOFA punctuation-only differences preserve original display text and measured cues', () => {
+  const raw = sofa();
+  raw.lines[0].text = '「旅へ？」';
+  raw.lines[0].words[1].text = 'へ?';
+  const measured = readSofa(raw);
+  const line = attachTiming([{ text: '「旅へ？」', time: 1.5 }], measured)[0];
+  assert.equal(line.words.map(word => word.text).join(''), '「旅へ？」');
+  assert.deepEqual(line.words.map(word => [word.startTime, word.duration]), [[1500, 200], [1700, 300]]);
+  for (const text of ['旅Aへ', '旅へ2', '旅へ♪', '旅へ\n', '旅に']) {
+    raw.lines[0].text = text;
+    assert.throws(() => readSofa(raw));
+  }
+});
+
 test('SOFA output requires a complete monotonic timeline, and quality verification for Japanese', () => {
   assert.deepEqual(readSofa(sofa())[1], {
     time: 2, text: '出る', words: [{ text:'出る', startTime:2000, duration:600 }],

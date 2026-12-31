@@ -63,6 +63,17 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
 
+// Some aligners omit quotation marks or normalize punctuation. Preserve each
+// measured word and its phoneme index. attachTiming restores the exact LRC
+// punctuation for display. Never allow a changed letter, kana, digit or symbol.
+export function alignedLine(text: string, words: TimedWord[]): WordLine {
+  const body = words.map(word => word.text).join('');
+  const spoken = (value: string) => value.replace(/[\p{P}\s]/gu, '');
+  if (!words.length || !body.trim() || body.length > maxLineText || /[\r\n]/.test(text) ||
+      (body !== text && (!spoken(body) || spoken(body) !== spoken(text)))) throw new Error('Alignment text changed');
+  return { time: words[0].startTime / 1000, text: body, words };
+}
+
 /** A generated file is atomic: never cache part of a failed or inconsistent alignment. */
 export function readSofa(raw: unknown): WordLine[] {
   const data = record(raw);
@@ -88,8 +99,7 @@ export function readSofa(raw: unknown): WordLine[] {
       cursor = end;
       return { text, startTime: start, duration: end - start };
     });
-    if (words.map(word => word.text).join('') !== line.text) throw new Error('Alignment text changed');
-    return { time: words[0].startTime / 1000, text: line.text, words };
+    return alignedLine(line.text, words);
   });
 }
 

@@ -3,7 +3,7 @@ import { lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 import type { GenerationInput } from '../../shared/lyric-generation.js';
 import { readLrc } from '../../shared/lyrics.js';
-import { attachTiming, maxLineWords, maxWords, type WordLine } from '../../shared/timed-lyrics.js';
+import { alignedLine, attachTiming, maxLineWords, maxWords, type WordLine } from '../../shared/timed-lyrics.js';
 import { localFolder } from './sofa.js';
 
 function object(value: unknown): Record<string, unknown> {
@@ -59,9 +59,7 @@ function compatibleLines(lyric: Record<string, unknown>, input: GenerationInput)
       cues.push({ text, startTime, duration });
       cursor = startTime;
     }
-    const body = cues.map(cue => cue.text).join('').trim();
-    if (!body || body !== text.trim()) return;
-    lines.push({ text: body, time: cues[0].startTime / 1000, words: cues });
+    lines.push(alignedLine(text, cues));
   }
   // A repeated chorus or a single shared line cannot validate a different edit.
   const primary = readLrc(input.primary).timed.filter(line => line.text.trim());
