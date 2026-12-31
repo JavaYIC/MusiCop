@@ -63,6 +63,7 @@ export type DesktopOffsetChange = -100 | 100 | 'reset';
 export type Language = 'zh-CN' | 'en';
 
 export interface DesktopWindowState {
+  trayAvailable?: boolean;
   maximized: boolean;
   fullscreen?: boolean;
   miniPixels?: { width: number; height: number };
@@ -332,6 +333,7 @@ export interface RendererMusicApi extends MusicApi, Partial<GenerationApi>, Part
   onWallpaperStatus?(listener: (state: import('./wallpaper.js').WallpaperView) => void): () => void;
   onBeforeClose?(listener: () => Promise<boolean>): void;
   onWindowState?(listener: (state: DesktopWindowState) => void): () => void;
+  onTrayControl?(listener: (action: 'previous' | 'toggle' | 'next') => void): () => void;
   onUpdateStatus(listener: (state: UpdateState) => void): () => void;
 }
 

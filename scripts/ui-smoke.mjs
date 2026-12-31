@@ -713,7 +713,9 @@ try {
   });
   await click('#search-results [data-song-id="shore"] .row-favorite');
   await page.locator('#storage-warning').waitFor();
-  await click('#window-close');
+  // Request a real exit. The Windows caption button only hides to tray.
+  const primaryWindow = await app.browserWindow(page);
+  await primaryWindow.evaluate(win => win.close());
   assert.deepEqual(await keepOpen.evaluate(({ observed }) => Promise.race([
     observed, new Promise(resolve => setTimeout(() => resolve('missing close warning'), 5000)),
   ])), [0, 0]);
@@ -724,8 +726,8 @@ try {
   const closing = process.platform === 'darwin' ? page.waitForEvent('close') : app.waitForEvent('close');
   await page.evaluate(() => {
     for (const favorite of document.querySelectorAll('#search-results .row-favorite')) favorite.click();
-    document.querySelector('#window-close').click();
   });
+  await primaryWindow.evaluate(win => win.close());
   await closing;
   closed = process.platform !== 'darwin';
   const persisted = JSON.parse(await readFile(path.join(profile, 'ui-state.json'), 'utf8'));

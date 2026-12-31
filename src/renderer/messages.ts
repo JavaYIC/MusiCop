@@ -303,6 +303,7 @@ export const messages = {
   'ui.minimize': ['最小化', 'Minimize'],
   'ui.maximize': ['最大化', 'Maximize'],
   'ui.cancel': ['取消', 'Cancel'],
+  'ui.hideToTray': ['收起到托盘，继续播放', 'Hide to tray and keep playing'],
   'ui.close': ['关闭', 'Close'],
   'ui.navigation': ['导航', 'Navigation'],
   'ui.mainNavigation': ['主导航', 'Main navigation'],

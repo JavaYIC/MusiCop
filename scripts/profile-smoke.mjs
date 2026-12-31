@@ -45,7 +45,7 @@ export async function verifyDamagedProfiles({ root, project, executablePath, aud
         return prompts;
       });
       if (!recovery) {
-        await page.locator('#window-close').click();
+        await (await app.browserWindow(page)).evaluate(win => win.close());
         await closeCheck.evaluate(async prompts => {
           for (let i = 0; !prompts.length && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 40));
         });
@@ -53,7 +53,7 @@ export async function verifyDamagedProfiles({ root, project, executablePath, aud
         assert.ok(await page.locator('#storage-warning').isVisible());
       }
       const exit = process.platform === 'darwin' ? page.waitForEvent('close') : app.waitForEvent('close');
-      await page.locator('#window-close').click();
+      await (await app.browserWindow(page)).evaluate(win => win.close());
       await exit;
       closed = process.platform !== 'darwin';
       const raw = await readFile(file, 'utf8');

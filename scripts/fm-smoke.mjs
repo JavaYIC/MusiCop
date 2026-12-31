@@ -83,7 +83,7 @@ async function checkQueue(ids) {
 
 async function closeWindow() {
   const closed = process.platform === 'darwin' ? page.waitForEvent('close') : app.waitForEvent('close', { timeout: 15000 });
-  await click('#window-close');
+  await (await app.browserWindow(page)).evaluate(win => win.close());
   await closed;
   if (process.platform === 'darwin') await app.close();
   app = undefined;

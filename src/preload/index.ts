@@ -101,6 +101,13 @@ const music: RendererMusicApi = {
   publishDesktopLyrics: (state) => call('publishDesktopLyrics', state),
   updateStatus: () => call('updateStatus'),
   installUpdate: () => call('installUpdate'),
+  onTrayControl: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, action: unknown) => {
+      if (action === 'previous' || action === 'toggle' || action === 'next') listener(action);
+    };
+    ipcRenderer.on('music:tray-control', receive);
+    return () => ipcRenderer.removeListener('music:tray-control', receive);
+  },
   onWindowState: listener => {
     windowListeners.add(listener);
     if (windowState) listener(windowState);

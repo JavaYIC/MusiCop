@@ -1283,6 +1283,10 @@ get('mini-close').addEventListener('click', () => fireWindow('close'));
 get('window-minimize').addEventListener('click', () => fireWindow('minimize'));
 get('window-maximize').addEventListener('click', () => fireWindow('maximize'));
 get('window-close').addEventListener('click', () => fireWindow('close'));
+api.onTrayControl?.(action => {
+  const controls = { previous: 'previous-track', toggle: 'play-toggle', next: 'next-track' };
+  get(controls[action]).click();
+});
 for (const item of document.querySelectorAll<HTMLElement>('[data-mirror-action]')) {
   item.addEventListener('click', () => {
     const target = item.dataset.mirrorAction;
@@ -1350,7 +1354,7 @@ const recentSong = library.value.recent[0]?.song;
 // before session restoration, or replace a new selection made during login.
 player.restoreSelection(savedSelection ?? (recentSong && { song: recentSong, fromAccount: false }),
   false, appearances.current.lyricBar?.enabled);
-api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen, miniPixels: pixels }) => {
+api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen, miniPixels: pixels, trayAvailable }) => {
   lyricsVisible = visible;
   publishTimeline();
   root.dataset.windowMode = mode;
@@ -1359,7 +1363,9 @@ api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen, mini
   syncMiniLayout();
   for (const attribute of ['aria-label', 'title'] as const) {
     localizeAttribute(get('show-now'), attribute, root.dataset.miniLayout ? 'ui.restoreWindow' : 'ui.openNow');
-    localizeAttribute(get('mini-close'), attribute, root.dataset.miniLayout ? 'ui.hideMini' : 'ui.closeMini');
+    localizeAttribute(get('window-close'), attribute, trayAvailable ? 'ui.hideToTray' : 'ui.close');
+    localizeAttribute(get('mini-close'), attribute, trayAvailable ? 'ui.hideToTray' :
+      root.dataset.miniLayout ? 'ui.hideMini' : 'ui.closeMini');
   }
   root.dataset.stageFullscreen = String(!!fullscreen);
   nowPage.setPage(mode === 'normal' && root.dataset.presentation === 'now');

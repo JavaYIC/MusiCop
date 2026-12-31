@@ -104,7 +104,8 @@ export class DesktopWindows {
   private nativeFullscreen = false;
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
-  private miniTray?: Tray;
+  private tray?: Tray;
+  private trayMenuKey = '';
   private miniFrame?: MiniFrame;
   private miniDrag?: { resize: boolean; start: Position; frame: MiniFrame };
   private latest = blankLyrics;
@@ -131,6 +132,7 @@ export class DesktopWindows {
     this.primary.on('enter-full-screen', this.enteredFullscreen);
     this.primary.on('leave-full-screen', this.leftFullscreen);
     this.primary.webContents.on('did-finish-load', this.publishWindowState);
+    this.createTray();
     ipcMain.handle(stateChannel, (event) => this.fromLyrics(event) ? this.latest : undefined);
     ipcMain.handle(offsetChannel, (event, change: DesktopOffsetChange) => {
       if (!this.fromLyrics(event) || this.primary.isDestroyed()) return;
@@ -171,7 +173,7 @@ export class DesktopWindows {
         else this.primary.maximize();
         break;
       case 'close':
-        if (this.mode && this.mode !== 'classic') this.hideAdaptiveMini();
+        if (this.tray || (this.mode && this.mode !== 'classic')) this.hideToTray();
         else this.primary.close();
         break;
       case 'normal':
@@ -199,7 +201,12 @@ export class DesktopWindows {
         state.translation === this.latest.translation && state.offsetMs === this.latest.offsetMs &&
         state.theme === this.latest.theme && state.accent === this.latest.accent &&
         state.language === this.latest.language)) return;
+    const previous = this.latest;
     this.latest = state;
+    if (state.title !== previous.title) {
+      this.tray?.setToolTip(state.title ? ('MusiCop · ' + state.title).slice(0, 127) : 'MusiCop');
+    }
+    if (state.language !== previous.language) this.updateTrayMenu();
     const window = this.lyricsWindow;
     if (window && !window.isDestroyed()) window.webContents.send(stateChannel, state);
   }
@@ -214,7 +221,8 @@ export class DesktopWindows {
     this.save();
     this.disposed = true;
     this.paletteHud.dispose();
-    this.clearTray();
+    this.tray?.destroy();
+    this.tray = undefined;
     this.primary.removeListener('move', this.geometryChanged);
     this.primary.removeListener('resize', this.geometryChanged);
     screen.removeListener('display-metrics-changed', this.displayChanged);
@@ -250,40 +258,59 @@ export class DesktopWindows {
     });
   }
 
-  private readonly clearTray = (): void => {
-    this.primary.removeListener('show', this.clearTray);
-    this.miniTray?.destroy();
-    this.miniTray = undefined;
+  private readonly reveal = (): void => {
+    const win = this.primary;
+    if (this.disposed || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
   };
 
-  private hideAdaptiveMini(): void {
-    const win = this.primary;
-    if (this.miniTray) return;
-    if (process.platform !== 'win32') return win.minimize();
-    const show = () => {
-      if (win.isDestroyed()) return;
-      win.show();
-      win.focus();
-    };
+  private hideToTray(): void {
+    if (this.tray) this.primary.hide();
+    else this.primary.minimize();
+  }
+
+  private createTray(): void {
+    if (process.platform !== 'win32') return;
     try {
-      const en = this.latest.language === 'en';
       const tray = new Tray(path.join(__dirname, '..', 'media', 'musicop.ico'));
-      this.miniTray = tray;
+      this.tray = tray;
       tray.setToolTip('MusiCop');
-      tray.on('click', show);
-      tray.setContextMenu(Menu.buildFromTemplate([
-        { label: en ? 'Show mini player' : '显示迷你播放器', click: show },
-        { label: en ? 'Restore main window' : '恢复主窗口', click: () => { show(); this.command('normal'); } },
-        { type: 'separator' },
-        { label: en ? 'Quit' : '退出', click: () => { show(); win.close(); } },
-      ]));
-      win.once('show', this.clearTray);
-      win.hide();
+      tray.on('click', this.reveal);
+      this.updateTrayMenu();
     } catch {
       // Keep a taskbar entry if the notification area is unavailable.
-      this.clearTray();
-      win.minimize();
+      this.tray?.destroy();
+      this.tray = undefined;
     }
+  }
+
+  private updateTrayMenu(): void {
+    if (!this.tray) return;
+    const en = this.latest.language === 'en';
+    const lyrics = Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed());
+    const key = [en, Boolean(this.mode), lyrics].join(':');
+    if (this.trayMenuKey === key) return;
+    const control = (action: 'previous' | 'toggle' | 'next') => () => {
+      if (!this.primary.isDestroyed() && !this.primary.webContents.isDestroyed()) {
+        this.primary.webContents.send('music:tray-control', action);
+      }
+    };
+    this.tray.setContextMenu(Menu.buildFromTemplate([
+      { label: en ? 'Show main window' : '显示主窗口', click: () => { this.reveal(); this.command('normal'); } },
+      { label: en ? 'Hide to tray' : '收起到托盘', click: () => this.hideToTray() },
+      { label: en ? 'Mini player' : '迷你播放器', type: 'checkbox', checked: Boolean(this.mode),
+        click: () => { this.reveal(); this.command(this.mode ? 'normal' : 'strip'); } },
+      { label: en ? 'Desktop lyrics' : '桌面歌词', type: 'checkbox', checked: lyrics, click: () => this.command('lyrics') },
+      { type: 'separator' },
+      { label: en ? 'Previous' : '上一首', click: control('previous') },
+      { label: en ? 'Play / Pause' : '播放 / 暂停', click: control('toggle') },
+      { label: en ? 'Next' : '下一首', click: control('next') },
+      { type: 'separator' },
+      { label: en ? 'Quit MusiCop' : '退出 MusiCop', click: () => { this.reveal(); this.primary.close(); } },
+    ]));
+    this.trayMenuKey = key;
   }
 
   private placeMini(bounds: Rectangle, size: Size, scale: number): void {
@@ -439,8 +466,10 @@ export class DesktopWindows {
 
   private readonly publishWindowState = (): void => {
     if (this.primary.isDestroyed() || this.primary.webContents.isDestroyed()) return;
+    this.updateTrayMenu();
     this.paletteHud.reflow();
     const state: DesktopWindowState = {
+      trayAvailable: Boolean(this.tray),
       maximized: this.primary.isMaximized(),
       fullscreen: this.fullscreen,
       lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
