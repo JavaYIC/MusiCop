@@ -6,6 +6,7 @@
   --mini-muted: #b5baba;
   --mini-accent: var(--my-primary, var(--accent));
   --mini-outline: color-mix(in srgb, var(--mini-text) 14%, transparent);
+  --mini-window-radius: 12px;
   --overlay-accent: color-mix(in srgb, white 82%, var(--mini-accent));
   &[data-theme="light"] {
     --mini-bg: var(--my-surface, #f1f4f4);
@@ -15,9 +16,25 @@
   }
   & .app-shell .player {
     isolation: isolate;
-    border-radius: 12px;
+    border-radius: var(--mini-window-radius);
     background: var(--mini-bg);
     box-shadow: inset 0 0 0 1px var(--mini-outline);
+  }
+  /* The transparent Windows surface has no system frame. Clip the two
+     surfaces inside one shared rim without shrinking or moving controls. */
+  &[data-pixel-sized-mini="true"] {
+    --mini-window-radius: 8.5px;
+    --mini-rim: 1px;
+    & .app-shell {
+      border-radius: var(--mini-window-radius);
+      background: rgb(0 0 0 / 25%);
+    }
+    & .app-shell .player, & .queue-dialog {
+      clip-path: inset(var(--mini-rim) round calc(var(--mini-window-radius) - var(--mini-rim)));
+      box-shadow: none;
+    }
+    /* The mini queue covers the player. Paint its antialiased edge only once. */
+    &:has(#queue-dialog[open]) .player { visibility: hidden; }
   }
   & .player .mini-header {
     inset: 0 0 auto;
@@ -81,7 +98,7 @@
     max-width: var(--mini-max-width, none);
     max-height: var(--mini-max-height, none);
     padding: 10px;
-    border-radius: 12px;
+    border-radius: var(--mini-window-radius);
     background: var(--mini-bg);
     color: var(--mini-text);
   }
@@ -156,7 +173,7 @@
     z-index: 2;
     height: 22px;
     pointer-events: none;
-    border-radius: 12px 12px 0 0;
+    border-radius: var(--mini-window-radius) var(--mini-window-radius) 0 0;
     backdrop-filter: blur(4px) saturate(110%);
     background:
       linear-gradient(

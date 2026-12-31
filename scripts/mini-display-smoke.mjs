@@ -5,21 +5,31 @@ export async function verifyMiniCorners(page) {
   const style = await page.evaluate(() => {
     const shell = document.querySelector('.app-shell');
     const dialog = document.querySelector('#queue-dialog');
+    const player = getComputedStyle(document.querySelector('.player'));
     const css = getComputedStyle(shell);
     const size = el => [el.offsetWidth, el.offsetHeight];
     return {
       root: getComputedStyle(document.documentElement).backgroundColor,
+      adaptive: !!document.documentElement.dataset.miniLayout,
       radius: css.borderRadius, overflow: css.overflow, shell: size(shell),
+      rim: css.backgroundColor, clip: player.clipPath, visibility: player.visibility,
       queue: dialog.open ? {
         size: size(dialog),
+        clip: getComputedStyle(dialog).clipPath,
         shadow: getComputedStyle(dialog).boxShadow,
         backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
       } : undefined,
     };
   });
   assert.equal(style.root, 'rgba(0, 0, 0, 0)');
-  assert.equal(style.radius, '12px');
+  assert.equal(style.radius, style.adaptive ? '8.5px' : '12px');
   assert.equal(style.overflow, 'hidden');
+  if (style.adaptive) {
+    assert.equal(style.rim, 'rgba(0, 0, 0, 0.25)');
+    assert.equal(style.clip, 'inset(1px round 7.5px)');
+    assert.equal(style.visibility, style.queue ? 'hidden' : 'visible');
+    if (style.queue) assert.equal(style.queue.clip, style.clip);
+  }
   if (style.queue) {
     assert.deepEqual(style.queue.size, style.shell);
     assert.equal(style.queue.shadow, 'none');

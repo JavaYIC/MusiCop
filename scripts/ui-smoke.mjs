@@ -653,6 +653,7 @@ try {
     return r.top >= 0 && r.bottom <= innerHeight;
   }), 'queue back button fits at 280 × 78');
   await click('#close-queue');
+  await verifyMiniCorners(page);
   await click('#mini-layout');
   await mini('cover');
   await click('#mini-restore');
