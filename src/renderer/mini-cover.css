@@ -199,17 +199,17 @@
     grid-template:
       "cover track track track" minmax(36px, 1fr)
       "cover transport favorite options" 44px
-      "cover timeline timeline timeline" 23px / min(38%, 100dvh - 32px) minmax(0, 1fr) auto auto;
+      "cover timeline timeline timeline" 23px / min(38%, 100cqh - 32px) minmax(0, 1fr) auto auto;
     gap: 4px 14px;
     padding: 22px 14px 10px;
   }
   & .player .mini-header { height: 22px; }
-  & .player #player-title { font-size: clamp(14px, 6vh, 21px); }
+  & .player #player-title { font-size: clamp(14px, 6cqh, 21px); }
   & .player #player-artist { font-size: 12px; }
   & .player .transport { justify-self: start; }
   & .player .transport .icon-button { width: 29px; height: 35px; }
   & .player #play-toggle { width: 38px; height: 36px; flex-basis: 38px; border-radius: 12px; }
-  & .player .volume-popover { height: min(105px, 100dvh - 105px); }
+  & .player .volume-popover { height: min(105px, 100cqh - 105px); }
   & input.volume-slider { height: calc(100% - 16px); }
 }
 
@@ -288,9 +288,9 @@
     background: rgb(255 255 255 / 18%);
   }
   & .volume-control { translate: -72px 0; }
-  & .volume-popover { height: clamp(74px, 50dvh - 67px, 105px); }
+  & .volume-popover { height: clamp(74px, 50cqh - 67px, 105px); }
   & input.volume-slider { height: calc(100% - 16px); }
-  @media (max-height: 283px) {
+  @container mini (max-height: 283px) {
     & .player .volume-popover { width: 98px; height: 26px; }
     & .player input.volume-slider { writing-mode: horizontal-tb; direction: ltr; width: 82px; height: 16px; }
   }

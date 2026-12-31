@@ -970,12 +970,20 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
   background: var(--mini-bg);
   color: var(--mini-text);
 }
+:root[data-window-mode]:not([data-window-mode="normal"]) :is(.app-shell, .queue-dialog) {
+  zoom: var(--mini-zoom, 1);
+}
 :root[data-window-mode]:not([data-window-mode="normal"]) .app-shell {
   display: block;
+  container: mini / size;
   border-radius: 12px;
   background: var(--mini-bg);
 }
 :root[data-window-mode="classic"] .app-shell { border-radius: 0; }
+:root[data-window-mode="classic"][data-pixel-sized-mini="true"] .queue-dialog {
+  width: 90%;
+  max-height: calc(100% - 14px);
+}
 :root[data-window-mode]:not([data-window-mode="normal"]) .titlebar,
 :root[data-window-mode]:not([data-window-mode="normal"]) .sidebar,
 :root[data-window-mode]:not([data-window-mode="normal"]) .workspace,
@@ -1063,6 +1071,10 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 :root[data-window-mode="classic"] .mini-dots,
 :root[data-window-mode="classic"] #mini-layout { display: none; }
 :root[data-window-mode="classic"] .player { -webkit-app-region: drag; }
+:root[data-window-mode="classic"][data-pixel-sized-mini="true"] :is(.player, .mini-header) {
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
 :root[data-window-mode="classic"] .transport,
 :root[data-window-mode="classic"] .player-options,
 :root[data-window-mode="classic"] .timeline { -webkit-app-region: no-drag; }
@@ -1123,7 +1135,7 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 :root[data-window-mode="classic"] .player .player-options { transition-duration: 210ms; }
 :root[data-window-mode="classic"] .player::after { opacity: .56; }
 :root[data-window-mode="classic"] .player .player-song-info {
-  translate: 19% -24dvh;
+  translate: 19% -24cqh;
   text-align: center;
   transition: translate 210ms ease-out;
   pointer-events: none;

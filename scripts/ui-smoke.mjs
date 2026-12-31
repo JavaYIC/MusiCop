@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
 import { verifyResolver } from './resolver-smoke.mjs';
 import { verifyDamagedProfiles } from './profile-smoke.mjs';
+import { verifyMiniDisplays } from './mini-display-smoke.mjs';
 import { accessibilityAudit } from './accessibility.mjs';
 
 const auditPage = await accessibilityAudit();
@@ -582,6 +583,7 @@ try {
       ...['.transport', '.volume-control', '#show-queue', '.timeline'].map(s => getComputedStyle(document.querySelector(s)).opacity),
     ];
   }), ['no-drag', 'mini-resize', '1', '1', '1', '1']);
+  await verifyMiniDisplays(app, page, coverWindow);
   await coverWindow.evaluate(win => win.setSize(396, 423));
   await page.waitForFunction(() => innerWidth === 396 && innerHeight === 423);
   await page.locator('#show-now').click({ position: { x: 15, y: 15 } });

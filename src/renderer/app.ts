@@ -1,5 +1,5 @@
 import { computed, createApp, h, nextTick, shallowRef, type VNode } from 'vue';
-import type { DesktopCommand, DesktopOffsetChange, LibraryEntry, LocalPlaylist, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
+import type { DesktopCommand, DesktopOffsetChange, DesktopWindowState, LibraryEntry, LocalPlaylist, Playlist, PluginInfo, RendererMusicApi, Song, UiAppearance, UserLibrary } from '../shared/contracts.js';
 import { AppearanceController } from './appearance.js';
 import { NowPage } from './refined/now-page.js';
 import PlaylistActions from './components/PlaylistActions.vue';
@@ -595,15 +595,29 @@ function fireWindow(command: DesktopCommand): void {
   });
 }
 
-// The setting chooses the opening preset. Resize freely without rewriting it on every frame.
+const miniShell = document.querySelector<HTMLElement>('.app-shell')!;
+let miniPixels: DesktopWindowState['miniPixels'];
+
+// Zoom only this surface. Electron's per-origin zoom also changes the color strip
+// and the desktop lyrics, which share the app://player origin.
 function syncMiniLayout(): void {
   const { windowMode } = root.dataset;
+  const pixels = windowMode !== 'normal' && devicePixelRatio !== 1 ? miniPixels : undefined;
+  if (pixels) root.style.setProperty('--mini-zoom', String(1 / devicePixelRatio));
+  else root.style.removeProperty('--mini-zoom');
+  // Chromium may round the viewport out by one pixel. Do not let that pixel
+  // switch layouts at a breakpoint or push the bottom/right outline off screen.
+  const limit = (target: number, viewport: number) =>
+    Math.abs(target - viewport * devicePixelRatio) <= 2 ? target + 'px' : '';
+  miniShell.style.maxWidth = pixels ? limit(pixels.width, innerWidth) : '';
+  miniShell.style.maxHeight = pixels ? limit(pixels.height, innerHeight) : '';
   if (windowMode !== 'strip' && windowMode !== 'cover' && windowMode !== 'wide') {
     delete root.dataset.miniLayout;
     return;
   }
-  const split = innerWidth >= 480 && innerHeight >= 168 && innerWidth >= innerHeight * 1.18;
-  const layout = split ? 'wide' : innerHeight >= 212 ? 'cover' : 'strip';
+  const { clientWidth: width, clientHeight: height } = miniShell;
+  const split = width >= 480 && height >= 168 && width >= height * 1.18;
+  const layout = split ? 'wide' : height >= 212 ? 'cover' : 'strip';
   if (root.dataset.miniLayout !== layout) root.dataset.miniLayout = layout;
 }
 window.addEventListener('resize', syncMiniLayout);
@@ -1223,11 +1237,13 @@ get('window-mini').addEventListener('click', openMini);
 get('now-mini').addEventListener('click', openMini);
 // Native drag regions stop DOM hover events. Capture the pointer instead so
 // moving over the header keeps the same controls visible as moving over the art.
-function bindMiniDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize'): void {
+function bindMiniDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize', classic = false): void {
   let frame = 0;
   handle.addEventListener('pointerdown', event => {
-    if (!root.dataset.miniLayout || event.button !== 0 || !event.isPrimary ||
-        (event.target instanceof Element && event.target.closest('.mini-header-actions'))) return;
+    const active = classic ? root.dataset.windowMode === 'classic' && !!miniPixels
+      : !!root.dataset.miniLayout;
+    if (!active || event.button !== 0 || !event.isPrimary ||
+        (event.target instanceof Element && event.target.closest('button, input, .mini-header-actions, .timeline, .player-options'))) return;
     event.preventDefault();
     handle.setPointerCapture(event.pointerId);
     fireWindow(command);
@@ -1247,6 +1263,7 @@ function bindMiniDrag(handle: HTMLElement, command: 'cover-move' | 'cover-resize
   });
 }
 bindMiniDrag(document.querySelector<HTMLElement>('.mini-header')!, 'cover-move');
+bindMiniDrag(document.querySelector<HTMLElement>('.player')!, 'cover-move', true);
 bindMiniDrag(get('mini-resize'), 'cover-resize');
 get('mini-layout').addEventListener('click', () => {
   const layout = root.dataset.miniLayout;
@@ -1330,10 +1347,12 @@ const recentSong = library.value.recent[0]?.song;
 // before session restoration, or replace a new selection made during login.
 player.restoreSelection(savedSelection ?? (recentSong && { song: recentSong, fromAccount: false }),
   false, appearances.current.lyricBar?.enabled);
-api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen }) => {
+api.onWindowState?.(({ maximized, lyricsVisible: visible, mode, fullscreen, miniPixels: pixels }) => {
   lyricsVisible = visible;
   publishTimeline();
   root.dataset.windowMode = mode;
+  miniPixels = pixels;
+  root.dataset.pixelSizedMini = String(!!pixels);
   syncMiniLayout();
   for (const attribute of ['aria-label', 'title'] as const) {
     localizeAttribute(get('show-now'), attribute, root.dataset.miniLayout ? 'ui.restoreWindow' : 'ui.openNow');

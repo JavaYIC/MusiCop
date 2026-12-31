@@ -1,10 +1,11 @@
-import { BrowserWindow, ipcMain, Menu, screen, Tray, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
+import { BrowserWindow, ipcMain, Menu, screen, Tray, type Display, type IpcMainInvokeEvent, type Rectangle, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DesktopCommand, DesktopLyricsState, DesktopOffsetChange, DesktopWindowState } from '../shared/contracts.js';
 import { restrictWindowNavigation } from './player-window.js';
 import { fitWindow } from './palette-layout.js';
+import { miniBounds, miniOrigin, resizeMini } from './mini-geometry.js';
 import { PaletteHud, type PalettePosition } from './palette-hud.js';
 
 const lyricsUrl = 'app://player/desktop-lyrics.html';
@@ -25,6 +26,16 @@ const blankLyrics: DesktopLyricsState = { title: '', line: '', translation: '', 
 type MiniMode = keyof typeof presets;
 type Position = Pick<Rectangle, 'x' | 'y'>;
 type Size = Pick<Rectangle, 'width' | 'height'>;
+
+const pixelSizedMini = process.platform === 'win32';
+const miniScale = (display: Display) => pixelSizedMini ? display.scaleFactor : 1;
+
+interface MiniFrame {
+  size: Size; // Preferred physical pixels on Windows, DIPs elsewhere.
+  bounds: Rectangle; // The precise DIP request for the window and its docked palette.
+  scale: number;
+  reported?: Rectangle; // Electron can expand the request by 1–2 DIPs on readback.
+}
 
 interface WindowPreferences extends PalettePosition {
   normal?: Rectangle;
@@ -93,7 +104,8 @@ export class DesktopWindows {
   private resumeMaximized = false;
   private lyricsWindow?: BrowserWindow;
   private miniTray?: Tray;
-  private miniDrag?: { resize: boolean; start: Position; bounds: Rectangle };
+  private miniFrame?: MiniFrame;
+  private miniDrag?: { resize: boolean; start: Position; frame: MiniFrame };
   private latest = blankLyrics;
   private writeTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -106,10 +118,12 @@ export class DesktopWindows {
   ) {
     this.preferenceFile = path.join(userData, 'desktop-windows.json');
     this.preferences = readPreferences(this.preferenceFile);
-    this.paletteHud = new PaletteHud(primary, this.preferences, () => !!this.mode, this.scheduleSave, dismissPalette);
+    this.primary.on('move', this.geometryChanged);
+    this.primary.on('resize', this.geometryChanged);
+    screen.on('display-metrics-changed', this.displayChanged);
+    screen.on('display-removed', this.displayChanged);
+    this.paletteHud = new PaletteHud(primary, this.preferences, () => this.miniFrame?.bounds, this.scheduleSave, dismissPalette);
     if (this.preferences.normal) this.primary.setBounds(visibleBounds(this.preferences.normal));
-    this.primary.on('move', this.scheduleSave);
-    this.primary.on('resize', this.scheduleSave);
     this.primary.on('close', this.save);
     this.primary.on('maximize', this.publishWindowState);
     this.primary.on('unmaximize', this.publishWindowState);
@@ -134,11 +148,11 @@ export class DesktopWindows {
     switch (command) {
       case 'cover-move':
       case 'cover-resize':
-        if (this.mode && this.mode !== 'classic' && this.primary.isVisible()) {
+        if (this.miniFrame && this.primary.isVisible() && (this.mode !== 'classic' || command === 'cover-move')) {
           this.miniDrag = {
             resize: command === 'cover-resize',
             start: screen.getCursorScreenPoint(),
-            bounds: this.primary.getBounds(),
+            frame: this.miniFrame,
           };
         }
         break;
@@ -200,8 +214,10 @@ export class DesktopWindows {
     this.disposed = true;
     this.paletteHud.dispose();
     this.clearTray();
-    this.primary.removeListener('move', this.scheduleSave);
-    this.primary.removeListener('resize', this.scheduleSave);
+    this.primary.removeListener('move', this.geometryChanged);
+    this.primary.removeListener('resize', this.geometryChanged);
+    screen.removeListener('display-metrics-changed', this.displayChanged);
+    screen.removeListener('display-removed', this.displayChanged);
     this.primary.removeListener('close', this.save);
     this.primary.removeListener('maximize', this.publishWindowState);
     this.primary.removeListener('unmaximize', this.publishWindowState);
@@ -259,24 +275,87 @@ export class DesktopWindows {
     }
   }
 
-  // Read coordinates in the main process, in the same units as the window.
-  // Anchoring every frame to the original rectangle avoids accumulating DPI rounding errors.
-  private updateMiniDrag(end: boolean): void {
-    if (!this.miniDrag || !this.mode || this.mode === 'classic' || !this.primary.isVisible()) return;
-    const { start, bounds, resize } = this.miniDrag;
-    const point = screen.getCursorScreenPoint();
-    const dx = point.x - start.x;
-    const dy = point.y - start.y;
-    if (resize) {
-      const area = screen.getDisplayMatching(bounds).workArea;
-      const width = Math.max(adaptiveMinimum.width, Math.min(bounds.width + dx, area.x + area.width - bounds.x));
-      const height = Math.max(adaptiveMinimum.height, Math.min(bounds.height + dy, area.y + area.height - bounds.y));
-      this.primary.setSize(width, height);
-    } else {
-      const next = visibleBounds({ ...bounds, x: bounds.x + dx, y: bounds.y + dy });
-      this.primary.setBounds(this.paletteHud.movePlayer(next, end));
-      if (end) this.paletteHud.reflow();
+  private placeMini(bounds: Rectangle, size: Size, scale: number): void {
+    const win = this.primary;
+    const classic = this.mode === 'classic';
+    const changingScale = this.miniFrame?.scale !== scale;
+    const frame: MiniFrame = { bounds, size, scale };
+    this.miniFrame = frame;
+    const minimum = classic ? presets.classic : adaptiveMinimum;
+    const width = Math.min(bounds.width, Math.floor(minimum.width / scale));
+    const height = Math.min(bounds.height, Math.floor(minimum.height / scale));
+    if (classic && changingScale) win.setResizable(true);
+    // A larger minimum applied on the source monitor would use its old DPI.
+    // Lower constraints before moving, raise them only on the destination.
+    const [oldWidth, oldHeight] = win.getMinimumSize();
+    if (oldWidth > width || oldHeight > height) {
+      win.setMinimumSize(Math.min(oldWidth, width), Math.min(oldHeight, height));
     }
+    win.setBounds(bounds);
+    if (oldWidth < width || oldHeight < height) win.setMinimumSize(width, height);
+    // With unchanged physical dimensions Windows may omit WM_SIZE at a DPI
+    // boundary. Electron then keeps the previous viewport and clips the controls.
+    // Request a layout only when the content still differs by more than rounding.
+    if (pixelSizedMini && changingScale) {
+      const content = win.getContentBounds();
+      if (Math.abs(content.width - bounds.width) > 2 || Math.abs(content.height - bounds.height) > 2) {
+        win.setBounds({ ...bounds, width: bounds.width + 1 });
+        win.setBounds(bounds);
+      }
+    }
+    if (classic && win.isResizable()) win.setResizable(false);
+    frame.reported = win.getBounds();
+  }
+
+  private readonly displayChanged = (): void => {
+    if (!this.miniFrame || this.primary.isDestroyed() || this.primary.isMinimized()) return;
+    const { bounds, size } = this.miniFrame;
+    const display = screen.getDisplayMatching(bounds);
+    const scale = miniScale(display);
+    this.placeMini(miniBounds(bounds, size, scale, display.bounds, display.workArea), size, scale);
+    this.paletteHud.reflow();
+  };
+
+  private readonly geometryChanged = (): void => {
+    this.scheduleSave();
+    const frame = this.miniFrame;
+    if (!frame?.reported || this.miniDrag || this.primary.isMinimized()) return;
+    const next = this.primary.getBounds();
+    const old = frame.reported;
+    const moved = old.x !== next.x || old.y !== next.y;
+    const resized = old.width !== next.width || old.height !== next.height;
+    if (!moved && !resized) return;
+    const display = screen.getDisplayMatching(next);
+    const scale = miniScale(display);
+    if (scale !== frame.scale) {
+      this.placeMini(miniBounds(next, frame.size, scale, display.bounds, display.workArea), frame.size, scale);
+      return;
+    }
+    // For a native edge resize keep the untouched axis exactly as it was.
+    // The content dimensions avoid a second round of global-coordinate rounding.
+    const size = { ...frame.size };
+    if (resized && this.mode !== 'classic') {
+      const content = this.primary.getContentBounds();
+      if (old.width !== next.width) size.width = Math.max(adaptiveMinimum.width, Math.round(content.width * scale));
+      if (old.height !== next.height) size.height = Math.max(adaptiveMinimum.height, Math.round(content.height * scale));
+    }
+    this.miniFrame = { bounds: next, size, scale, reported: next };
+  };
+
+  private updateMiniDrag(end: boolean): void {
+    if (!this.miniDrag || !this.mode || !this.primary.isVisible()) return;
+    const { start, frame, resize } = this.miniDrag;
+    const point = screen.getCursorScreenPoint();
+    const display = resize ? screen.getDisplayMatching(frame.bounds) : screen.getDisplayNearestPoint(point);
+    const scale = miniScale(display);
+    const size = resize ? resizeMini(frame.size, point.x - start.x, point.y - start.y, frame.scale,
+      frame.bounds, display.workArea, adaptiveMinimum) : frame.size;
+    const origin = resize ? frame.bounds : miniOrigin(point, start, frame.bounds, frame.scale, scale);
+    const next = miniBounds(origin, size, scale, display.bounds, display.workArea);
+    const target = resize || this.mode === 'classic' ? next : this.paletteHud.movePlayer(next, end);
+    this.placeMini(target, size, scale);
+    if (end && pixelSizedMini && (resize || scale !== frame.scale)) this.publishWindowState();
+    else if (end) this.paletteHud.reflow();
   }
 
   private showMini(mode: MiniMode): void {
@@ -292,25 +371,25 @@ export class DesktopWindows {
       this.resumeMaximized = win.isMaximized();
       if (this.resumeMaximized) win.unmaximize();
     }
-    const { workArea } = screen.getDisplayMatching(win.getNormalBounds());
+    const display = this.preferences.mini ? screen.getDisplayNearestPoint(this.preferences.mini)
+      : screen.getDisplayMatching(win.getNormalBounds());
+    const { workArea } = display;
+    const scale = miniScale(display);
     // Reopening restores the last size. A layout button always requests a fresh preset,
     // even if resizing has moved the window away from that preset's layout.
     const saved = this.preferences.adaptive;
     const size = !this.mode && saved?.preset === mode
       ? { width: saved.width, height: saved.height } : presets[mode];
     const origin = this.preferences.mini ?? {
-      x: workArea.x + workArea.width - size.width - 24,
+      x: workArea.x + workArea.width - Math.round(size.width / scale) - 24,
       y: workArea.y + 24,
     };
     this.mode = mode;
+    this.miniFrame = undefined;
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
-    const bounds = visibleBounds({ ...origin, ...size });
-    const minimum = mode === 'classic' ? bounds : adaptiveMinimum;
-    win.setMinimumSize(Math.min(bounds.width, minimum.width), Math.min(bounds.height, minimum.height));
-    win.setBounds(bounds);
+    this.placeMini(miniBounds(origin, size, scale, display.bounds, workArea), size, scale);
     win.setMaximizable(false);
-    if (mode === 'classic') win.setResizable(false);
     win.setAlwaysOnTop(true);
     this.publishWindowState();
     this.scheduleSave();
@@ -320,13 +399,14 @@ export class DesktopWindows {
     if (!this.mode) return;
     this.capture();
     this.mode = undefined;
+    this.miniFrame = undefined;
     const win = this.primary;
     if (win.isMinimized()) win.restore();
     win.setResizable(true);
-    win.setMinimumSize(normalMinimum.width, normalMinimum.height);
     win.setMaximizable(true);
     win.setAlwaysOnTop(false);
     if (this.preferences.normal) win.setBounds(visibleBounds(this.preferences.normal));
+    win.setMinimumSize(normalMinimum.width, normalMinimum.height);
     if (this.resumeMaximized) win.maximize();
     this.resumeMaximized = false;
     this.publishWindowState();
@@ -341,6 +421,7 @@ export class DesktopWindows {
       fullscreen: this.primary.isFullScreen(),
       lyricsVisible: Boolean(this.lyricsWindow && !this.lyricsWindow.isDestroyed()),
       mode: this.mode ?? 'normal',
+      miniPixels: pixelSizedMini ? this.miniFrame?.size : undefined,
     };
     this.primary.webContents.send('music:window-state', state);
   };
@@ -412,9 +493,8 @@ export class DesktopWindows {
     if (!this.primary.isDestroyed() && !this.primary.isFullScreen()) {
       if (this.mode) {
         if (!this.primary.isMinimized()) {
-          const bounds = this.primary.getBounds();
-          this.preferences.mini = position(bounds);
-          const size = sizeOf(bounds, adaptiveMinimum);
+          this.preferences.mini = position(this.miniFrame?.bounds ?? this.primary.getBounds());
+          const size = sizeOf(this.miniFrame?.size, adaptiveMinimum);
           if (this.mode !== 'classic' && size) this.preferences.adaptive = { ...size, preset: this.mode };
         }
       } else {

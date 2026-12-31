@@ -9,6 +9,7 @@
     "src/main/ui-store.ts",
     "src/main/palette-service.ts",
     "src/main/palette-layout.ts",
+    "src/main/mini-geometry.ts",
     "src/main/wallpaper-*.ts",
     "src/main/mapping-store.ts",
     "src/main/netease.ts",

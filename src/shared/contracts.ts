@@ -65,6 +65,7 @@ export type Language = 'zh-CN' | 'en';
 export interface DesktopWindowState {
   maximized: boolean;
   fullscreen?: boolean;
+  miniPixels?: { width: number; height: number };
   lyricsVisible: boolean;
   mode: 'normal' | 'classic' | 'strip' | 'cover' | 'wide';
 }

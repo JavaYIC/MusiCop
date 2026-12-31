@@ -36,7 +36,7 @@ export class PaletteHud {
   constructor(
     private readonly primary: BrowserWindow,
     private readonly saved: PalettePosition,
-    private readonly isMini: () => boolean,
+    private readonly miniBounds: () => Rectangle | undefined,
     private readonly save: () => void,
     private readonly dismiss: () => void,
   ) {
@@ -171,7 +171,7 @@ export class PaletteHud {
 
   private player(): Rectangle | undefined {
     const win = this.primary;
-    if (this.isMini() && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) return win.getBounds();
+    if (!win.isDestroyed() && win.isVisible() && !win.isMinimized()) return this.miniBounds();
   }
 
   private placement(): PalettePlacement {
