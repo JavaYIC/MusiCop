@@ -27,12 +27,16 @@ function wav({ title = 'Sample', artist = 'Singer', album = 'Record', seconds = 
   fmt.writeUInt16LE(2, 12);
   fmt.writeUInt16LE(16, 14);
   const info = Buffer.concat([Buffer.from('INFO'), chunk('INAM', Buffer.from(title + '\0')),
-    chunk('IART', Buffer.from(artist + '\0')), chunk('IPRD', Buffer.from(album + '\0'))]);
-  // ID3v2.3, one TSRC frame with a 12-character recording code.
-  const id3 = isrc ? chunk('id3 ', Buffer.concat([
-    Buffer.from('ID3'), Buffer.from([3, 0, 0, 0, 0, 0, 23]),
-    Buffer.from('TSRC'), Buffer.from([0, 0, 0, 13, 0, 0, 0]), Buffer.from(isrc),
-  ])) : Buffer.alloc(0);
+    chunk('IPRD', Buffer.from(album + '\0'))]);
+  // RIFF INFO is Latin-1. Use a short ID3v2.4 UTF-8 artist frame for Unicode credits.
+  function frame(name, data) {
+    return Buffer.concat([Buffer.from(name), Buffer.from([0, 0, 0, data.length, 0, 0]), data]);
+  }
+  const frames = [frame('TPE1', Buffer.from('\x03' + artist))];
+  if (isrc) frames.push(frame('TSRC', Buffer.from('\0' + isrc)));
+  const tags = Buffer.concat(frames);
+  assert.ok(tags.length < 128);
+  const id3 = chunk('id3 ', Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, tags.length]), tags]));
   return chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), chunk('fmt ', fmt),
     chunk('LIST', info), id3, chunk('data', Buffer.alloc(seconds * 16000, value))]));
 }
@@ -124,6 +128,34 @@ test('local recordings verify tags, duration and version even when the filename 
   assert.ok(url);
   library.clear();
   assert.equal((await library.response(url.split('/').pop(), new Request(url))).status, 404);
+});
+
+test('multi-artist filenames and tags accept the Windows list separator without dropping credits', async t => {
+  const { library, dir } = await fixture(t);
+  const track = { ...song, artist: 'First / Second / Third', isrc: 'USAAA2600001' };
+  const artist = 'First、Second、Third';
+  const file = path.join(dir, 'Sample - ' + artist + '.wav');
+  for (const tag of [artist, track.artist]) {
+    await writeFile(file, wav({ artist: tag }));
+    assert.ok(await library.resolve(track, signal));
+  }
+  for (const change of [{ artist: 'First、Second' }, { artist: 'Second、First、Third' },
+    { artist: 'First & Second & Third' }, { album: 'Other' }, { title: 'Sample (Live)' },
+    { seconds: 1 }, { isrc: 'USAAA2600002' }]) {
+    await writeFile(file, wav({ artist, ...change }));
+    assert.equal(await library.resolve(track, signal), undefined);
+  }
+  await writeFile(path.join(dir, artist + ' - Sample (1).wav'), wav({ artist }));
+  assert.ok(await library.resolve(track, signal));
+});
+
+test('a slash inside an artist name is not a list separator', async t => {
+  const { library, dir } = await fixture(t);
+  const file = path.join(dir, 'Sample.wav');
+  await writeFile(file, wav({ artist: 'AC、DC' }));
+  assert.equal(await library.resolve({ ...song, artist: 'AC/DC' }, signal), undefined);
+  await writeFile(file, wav({ artist: 'AC/DC' }));
+  assert.ok(await library.resolve({ ...song, artist: 'AC/DC' }, signal));
 });
 
 test('a normal filename wins over a numbered copy, with fallback to a verified duplicate', async t => {

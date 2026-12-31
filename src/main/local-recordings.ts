@@ -25,13 +25,21 @@ export function sameFile(a: Stats, b: Stats): boolean {
     a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-async function matches(file: string, song: Song): Promise<boolean> {
+// NetEase joins artist names with " / ". Windows filenames often use "、".
+// Only translate the explicit list separator. Keep names like AC/DC intact.
+function artistVariants(artist: string): string[] {
+  const credits = artist.split(' / ');
+  if (credits.length < 2 || credits.some(name => !name || name.includes('、'))) return [artist];
+  return [artist, credits.join('、')];
+}
+
+async function matches(file: string, song: Song, artists: readonly string[]): Promise<boolean> {
   const { parseFile } = await import('music-metadata');
   const { common, format } = await parseFile(file, { skipCovers: true, duration: true });
   if (!format.duration || !Number.isFinite(format.duration) || format.hasVideo || format.hasAudio === false ||
       Math.abs(format.duration * 1000 - song.durationMs) > Math.min(1000, song.durationMs * 0.01)) return false;
   // Preserve version labels. A matching filename alone is never recording evidence.
-  if (key(common.title) !== key(song.title) || key(common.artist) !== key(song.artist) ||
+  if (key(common.title) !== key(song.title) || !artists.includes(key(common.artist)) ||
       key(common.album) !== key(song.album)) return false;
   const expected = normalizeIsrc(song.isrc);
   return !expected || !common.isrc?.length || common.isrc.every(code => normalizeIsrc(code) === expected);
@@ -68,7 +76,9 @@ export class LocalRecordings {
     const configured = this.directory();
     const root = configured && localFolder(configured);
     if (!configured || !root) return;
-    const names = [title + ' - ' + artist, artist + ' - ' + title, title];
+    const artists = artistVariants(artist);
+    const names = artists.flatMap(name => [title + ' - ' + name, name + ' - ' + title]);
+    names.push(title);
     try {
       // Song metadata is only a filter. Never build a path from a track title.
       const candidates: { file: string; rank: number }[] = [];
@@ -88,7 +98,7 @@ export class LocalRecordings {
         try {
           if (!await validAudioFile(file) || path.dirname(await realpath(file)) !== root) continue;
           const info = await lstat(file);
-          if (!info.isFile() || info.nlink !== 1 || !await matches(file, song) || !sameFile(info, await lstat(file))) continue;
+          if (!info.isFile() || info.nlink !== 1 || !await matches(file, song, artists) || !sameFile(info, await lstat(file))) continue;
           if (cancelled() || this.directory() !== configured || localFolder(configured) !== root) return;
           const id = randomUUID();
           const now = Date.now();
