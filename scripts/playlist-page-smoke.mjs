@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
 import { clickControl } from './playlist-actions.mjs';
-import { withPlayerWindow } from './player-window-handle.mjs';
 import { accessibilityAudit } from './accessibility.mjs';
 
 const audit = await accessibilityAudit();
@@ -61,7 +60,10 @@ try {
   });
   const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const size = async (w, h) => {
-    await withPlayerWindow(app, (win, [w, h]) => win.setContentSize(w, h), [w, h]);
+    await app.evaluate(({ BrowserWindow }, [w, h]) => {
+      const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('index.html')) || BrowserWindow.getAllWindows()[0];
+      win.setContentSize(w, h);
+    }, [w, h]);
     await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [w, h]);
     await frame();
   };

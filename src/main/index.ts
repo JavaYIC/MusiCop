@@ -1,7 +1,6 @@
 import { probeMedia } from './media-probe.js';
 import { kuwoMediaUrl } from '../shared/kuwo-catalog.js';
-import { app, dialog, ipcMain, Menu, screen, shell } from 'electron';
-import { activePlayer, type PlayerWindow } from './player-host.js';
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron';
 import { stageLink } from '../shared/now-playing.js';
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
@@ -73,7 +72,7 @@ function safeMessage(error: unknown, fallback: string): string {
 }
 
 async function confirmPlugin(
-  owner: PlayerWindow, plugin: PluginInfo, previous: PluginInfo | undefined, english: boolean,
+  owner: BrowserWindow, plugin: PluginInfo, previous: PluginInfo | undefined, english: boolean,
 ): Promise<boolean> {
   if (owner.isDestroyed()) return false;
   const details = [plugin.id + ' · ' + plugin.version];
@@ -92,7 +91,7 @@ async function confirmPlugin(
       ? `If a track is unavailable, this plugin can send the public track ID to ${plugin.resolverOrigin}. The service can see your IP address. No account credentials are sent.`
       : `歌曲不可用时，插件会向 ${plugin.resolverOrigin} 查询公开歌曲编号。该服务可见你的 IP 地址。MusiCop 不会向它发送登录凭据。`);
   }
-  const choice = await dialog.showMessageBox(activePlayer(owner), {
+  const choice = await dialog.showMessageBox(owner, {
     type: 'question',
     message: english ? `Install ${plugin.name}?` : `安装「${plugin.name}」？`,
     detail: details.join('\n\n'),
@@ -232,7 +231,7 @@ function connectWindow(
     'minimize', 'maximize', 'close', 'normal', 'classic', 'strip', 'cover', 'wide', 'lyrics',
     'fullscreen', 'exit-fullscreen', 'cover-move', 'cover-resize', 'cover-drag', 'cover-release',
   ]);
-  let window: PlayerWindow | null = null;
+  let window: BrowserWindow | null = null;
   const podcasts = new PodcastQueue(userData, (key, signal) => netease.podcastGrant(key, signal), update => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
         window.webContents.getURL() === playerUrl) window.webContents.send('music:podcast-download', update);
@@ -259,10 +258,9 @@ function connectWindow(
   });
   const reveal = () => {
     if (window) {
-      const active = activePlayer(window);
-      if (active.isMinimized()) active.restore();
-      if (!active.isVisible()) active.show();
-      active.focus();
+      if (window.isMinimized()) window.restore();
+      if (!window.isVisible()) window.show();
+      window.focus();
       return;
     }
     window = player.createWindow();
@@ -336,7 +334,7 @@ function connectWindow(
       return await podcasts.act(action, {
         async choose() {
           if (owner.isDestroyed()) return;
-          const selected = await dialog.showOpenDialog(activePlayer(owner), {
+          const selected = await dialog.showOpenDialog(owner, {
             title: english ? 'Choose podcast download folder' : '选择播客下载目录',
             properties: ['openDirectory', 'createDirectory'],
           });
@@ -366,7 +364,7 @@ function connectWindow(
         choosingMusic = true;
         const owner = window;
         try {
-          const selection = await dialog.showOpenDialog(activePlayer(owner), {
+          const selection = await dialog.showOpenDialog(owner, {
             title: language() === 'en' ? 'Add music folders including subfolders' : '添加音乐目录（含子文件夹）',
             properties: ['openDirectory', 'multiSelections'],
           });
@@ -400,7 +398,7 @@ function connectWindow(
     return { songs, onlineNotice: notices.length ? notices.join(' ') : undefined };
   });
 
-  handle('lyricGeneration', lyricTaskHandler(generation, () => window && activePlayer(window), () => ui.read().appearance, language));
+  handle('lyricGeneration', lyricTaskHandler(generation, () => window, () => ui.read().appearance, language));
   handle('songComments', id => netease.songComments(validateId(id)));
   handle('openStageLink', async (kind, cover) => {
     const link = stageLink(kind, cover);
@@ -439,7 +437,7 @@ function connectWindow(
       const name = typeof title === 'string'
         ? title.slice(0, 142).replace(/[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '_').trim().replace(/[ .]+$/, '') : '';
       const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
-      const result = await dialog.showSaveDialog(activePlayer(parent), {
+      const result = await dialog.showSaveDialog(parent, {
         title: language() === 'zh-CN' ? '保存歌词' : 'Save lyrics',
         defaultPath: (name && !reserved.test(name) ? name : 'MusiCop') + '.lrc',
         filters: [{ name: 'LRC', extensions: ['lrc'] }],
@@ -502,13 +500,13 @@ function connectWindow(
 
   handle('download', async (token) => {
     if (!window) throw new UserError('播放器窗口已关闭。');
-    return remoteAudio.download(activePlayer(window), validateId(token), language());
+    return remoteAudio.download(window, validateId(token), language());
   });
 
   handle('downloadPlaylist', async ids => {
     const owner = window;
     if (!owner) throw new UserError('播放器窗口已关闭。');
-    return remoteAudio.downloadPlaylist(activePlayer(owner), ids, language(), async (id, signal) => {
+    return remoteAudio.downloadPlaylist(owner, ids, language(), async (id, signal) => {
       // A playback URL (including an official stream, LX or a local match)
       // never implies permission to save. Only the two opt-in providers apply.
       const song = await netease.song(id);
@@ -556,7 +554,7 @@ function connectWindow(
     installDialogOpen = true;
     const owner = window;
     try {
-      const selection = await dialog.showOpenDialog(activePlayer(owner), {
+      const selection = await dialog.showOpenDialog(owner, {
         title: language() === 'en' ? 'Install audio source' : '安装音源插件',
         properties: ['openFile'],
         filters: [{ name: language() === 'en' ? 'Audio source' : '音源插件', extensions: ['json', 'js'] }],
@@ -615,7 +613,7 @@ function connectWindow(
     if (choosingWallpaper) return service.command({ action: 'status' });
     choosingWallpaper = true;
     try {
-      const selection = await dialog.showOpenDialog(activePlayer(window), {
+      const selection = await dialog.showOpenDialog(window, {
         title: language() === 'en' ? 'Choose a wallpaper folder' : '选择壁纸目录',
         defaultPath: app.getPath('pictures'), properties: ['openDirectory', 'noResolveAliases'],
       });

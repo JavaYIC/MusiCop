@@ -1,10 +1,8 @@
 import { BrowserWindow, clipboard, ipcMain, screen } from 'electron';
-import type { BaseWindow, IpcMainEvent, IpcMainInvokeEvent, Point, Rectangle } from 'electron';
-import type { PlayerWindow } from './player-host.js';
+import type { IpcMainEvent, IpcMainInvokeEvent, Point, Rectangle } from 'electron';
 import path from 'node:path';
 import type { Language } from '../shared/contracts.js';
 import type { PaletteColor, PaletteDrag, PaletteHudFrame, PaletteHudStatus } from '../shared/palette.js';
-import { MiniFrame } from './mini-frame.js';
 import { attachPalette, attachPlayer, freePalette, type PalettePlacement } from './palette-layout.js';
 import { playerUrl, restrictWindowNavigation } from './player-window.js';
 
@@ -34,11 +32,9 @@ export class PaletteHud {
   private side: Side = 'free';
   private drag?: Drag;
   private playerSnap?: 'above' | 'below';
-  private frame?: MiniFrame;
-  private mini?: BaseWindow;
 
   constructor(
-    private readonly primary: PlayerWindow,
+    private readonly primary: BrowserWindow,
     private readonly saved: PalettePosition,
     private readonly isMini: () => boolean,
     private readonly save: () => void,
@@ -53,18 +49,12 @@ export class PaletteHud {
     screen.on('display-removed', this.reflow);
     screen.on('display-added', this.reflow);
     screen.on('display-metrics-changed', this.reflow);
-    if (process.platform !== 'win32') this.watchMini(primary);
-  }
-
-  watchMini(win: BaseWindow): void {
-    this.mini = win;
-    if (process.platform === 'win32') this.frame = new MiniFrame(win);
-    win.on('move', this.reflow);
-    win.on('resize', this.reflow);
-    win.on('hide', this.reflow);
-    win.on('show', this.reflow);
-    win.on('minimize', this.reflow);
-    win.on('restore', this.reflow);
+    primary.on('move', this.reflow);
+    primary.on('resize', this.reflow);
+    primary.on('hide', this.reflow);
+    primary.on('show', this.reflow);
+    primary.on('minimize', this.reflow);
+    primary.on('restore', this.reflow);
   }
 
   get status(): PaletteHudStatus { return this.phase; }
@@ -99,10 +89,7 @@ export class PaletteHud {
     // Detach the old native window synchronously. Its eventual "closed" can race
     // a cancelled quit and must never dismiss the replacement or clear the switch.
     if (quitting) this.detachWindow();
-    else {
-      this.publish(this.colors);
-      this.syncFrame();
-    }
+    else this.publish(this.colors);
   }
 
   setLanguage(language: Language): void {
@@ -127,7 +114,6 @@ export class PaletteHud {
       this.drag = undefined;
       this.playerSnap = undefined;
       this.window?.hide();
-      this.syncFrame();
       this.send();
       return;
     }
@@ -140,7 +126,7 @@ export class PaletteHud {
     const win = this.window = new BrowserWindow({
       ...this.placement().bounds,
       show: false, alwaysOnTop: true, skipTaskbar: true,
-      frame: false, thickFrame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+      frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       resizable: false, fullscreenable: false, maximizable: false, minimizable: false,
       title: 'MusiCop',
       webPreferences: {
@@ -174,7 +160,6 @@ export class PaletteHud {
     if (!this.drag) this.place(this.placement(), false);
     this.send();
     if (!win.isVisible()) win.showInactive();
-    this.syncFrame();
   }
 
   private send(): void {
@@ -185,8 +170,8 @@ export class PaletteHud {
   }
 
   private player(): Rectangle | undefined {
-    const win = this.mini;
-    if (win && this.isMini() && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) return win.getBounds();
+    const win = this.primary;
+    if (this.isMini() && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) return win.getBounds();
   }
 
   private placement(): PalettePlacement {
@@ -204,11 +189,6 @@ export class PaletteHud {
   private place(placement: PalettePlacement, notify = true): void {
     const win = this.window;
     if (!win) return;
-    // A fixed native minimum/maximum rounds the docked width back to whole DIPs.
-    // The strip still has no resize frame. Restore its fixed size on detachment.
-    if (process.platform === 'win32' && win.isResizable() !== (placement.side !== 'free')) {
-      win.setResizable(placement.side !== 'free');
-    }
     const old = win.getBounds();
     const { x, y, width, height } = placement.bounds;
     if (x !== old.x || y !== old.y || width !== old.width || height !== old.height) win.setBounds(placement.bounds);
@@ -216,17 +196,10 @@ export class PaletteHud {
       this.side = placement.side;
       if (notify) this.send();
     }
-    this.syncFrame();
-  }
-
-  private syncFrame(): void {
-    this.frame?.sync(this.isMini() && !this.quitting, this.window, this.side);
   }
 
   readonly reflow = (): void => {
-    if (!this.window || !this.ready || this.drag || !this.colors.length || this.primary.isDestroyed()) {
-      return this.syncFrame();
-    }
+    if (!this.window || !this.ready || this.drag || !this.colors.length || this.primary.isDestroyed()) return;
     this.place(this.placement());
   };
 
@@ -305,22 +278,20 @@ export class PaletteHud {
     this.ready = false;
     this.side = 'free';
     if (win && !win.isDestroyed()) win.destroy();
-    this.syncFrame();
   }
 
   dispose(): void {
     this.release();
-    this.frame?.stop();
     ipcMain.removeHandler(copyChannel);
     ipcMain.removeListener(dragChannel, this.receiveDrag);
     screen.removeListener('display-removed', this.reflow);
     screen.removeListener('display-added', this.reflow);
     screen.removeListener('display-metrics-changed', this.reflow);
-    this.mini?.removeListener('move', this.reflow);
-    this.mini?.removeListener('resize', this.reflow);
-    this.mini?.removeListener('hide', this.reflow);
-    this.mini?.removeListener('show', this.reflow);
-    this.mini?.removeListener('minimize', this.reflow);
-    this.mini?.removeListener('restore', this.reflow);
+    this.primary.removeListener('move', this.reflow);
+    this.primary.removeListener('resize', this.reflow);
+    this.primary.removeListener('hide', this.reflow);
+    this.primary.removeListener('show', this.reflow);
+    this.primary.removeListener('minimize', this.reflow);
+    this.primary.removeListener('restore', this.reflow);
   }
 }

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { withPlayerWindow } from './player-window-handle.mjs';
 import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -52,7 +51,7 @@ async function ready() {
 
 async function exit() {
   const closed = app.waitForEvent('close', { timeout: 15000 });
-  await withPlayerWindow(app, win => win.close());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await closed;
   app = undefined;
 }

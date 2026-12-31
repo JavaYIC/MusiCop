@@ -1,11 +1,11 @@
-import { dialog, type BaseWindow } from 'electron';
+import { dialog, type BrowserWindow } from 'electron';
 import type { UiAppearance } from '../shared/contracts.js';
 import { generationAudioExtensions, type GenerationApi } from '../shared/lyric-generation.js';
 import { LyricGeneration, validGenerationInput } from './lyric-generation.js';
 
 // Renderers can request a native picker, never supply executable or audio paths.
 export function lyricTaskHandler(
-  engine: LyricGeneration, owner: () => BaseWindow | null,
+  engine: LyricGeneration, owner: () => BrowserWindow | null,
   settings: () => UiAppearance, language: () => string,
 ): GenerationApi['lyricGeneration'] {
   let choosing = false;

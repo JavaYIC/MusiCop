@@ -1,5 +1,4 @@
-import { app, BrowserWindow, protocol, session, type BrowserWindowConstructorOptions } from 'electron';
-import { WindowsPlayer, type PlayerWindow } from './player-host.js';
+import { app, BrowserWindow, protocol, session } from 'electron';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RemoteAudio } from './remote-audio.js';
@@ -9,7 +8,7 @@ import type { PodcastQueue } from './podcast-queue.js';
 
 export const playerUrl = 'app://player/index.html';
 
-export function restrictWindowNavigation(win: PlayerWindow): void {
+export function restrictWindowNavigation(win: BrowserWindow): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());
@@ -165,17 +164,14 @@ export class PlayerSession {
     return url.href;
   }
 
-  createWindow(): PlayerWindow {
-    const options: BrowserWindowConstructorOptions = {
+  createWindow(): BrowserWindow {
+    const win = new BrowserWindow({
       width: 1280,
       height: 800,
       minWidth: 820,
       minHeight: 560,
       title: 'MusiCop',
       frame: false,
-      // The player paints an opaque surface. Letting DWM supply its own
-      // backdrop leaves a light band outside the client at mixed DPI.
-      backgroundMaterial: 'none',
       icon: path.join(__dirname, '..', 'media', 'musicop.ico'),
       backgroundColor: '#11131c',
       show: false,
@@ -188,15 +184,10 @@ export class PlayerSession {
         sandbox: true,
         spellcheck: false,
       },
-    };
-    const win = process.platform === 'win32' ? new WindowsPlayer(options) : new BrowserWindow(options);
+    });
     restrictWindowNavigation(win);
-    if (win instanceof WindowsPlayer) {
-      win.webContents.once('did-finish-load', () => {
-        if (!win.isDestroyed()) win.active.show();
-      });
-    } else win.once('ready-to-show', () => win.show());
-    void win.webContents.loadURL(playerUrl).catch(() => {
+    win.once('ready-to-show', () => win.show());
+    void win.loadURL(playerUrl).catch(() => {
       if (!win.isDestroyed()) win.close();
     });
     return win;

@@ -1,5 +1,4 @@
 import { clickControl } from './playlist-actions.mjs';
-import { withPlayerWindow } from './player-window-handle.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -86,7 +85,7 @@ try {
   assert.equal((await fixture()).reads, 0);
   assert.equal(await page.locator(first + ' .coast-count').innerText(), '1万');
   for (const [width, height] of [[820, 560], [960, 640], [1040, 710], [1321, 794], [1920, 1080]]) {
-    await withPlayerWindow(app, (win, size) => win.setContentSize(...size), [width, height]);
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
     await page.waitForFunction(w => innerWidth === w, width);
     const geometry = await page.evaluate(() => {
       const clips = [...document.querySelectorAll('#charts-view, .charts-toolbar, .chart-card, .chart-leaders button')]

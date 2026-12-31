@@ -1,5 +1,4 @@
 import { clickControl } from './playlist-actions.mjs';
-import { playerWindow, withPlayerWindow } from './player-window-handle.mjs';
 import assert from 'node:assert/strict';
 import { rm, mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -120,7 +119,8 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.maximized === 'false');
   assert.equal(await attr('#window-maximize', 'aria-label'), '最大化');
   await click('#window-minimize');
-  await withPlayerWindow(app, async window => {
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
     if (!window.isMinimized()) await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Minimize event missing')), 3500);
       window.once('minimize', () => { clearTimeout(timer); resolve(); });
@@ -468,8 +468,8 @@ try {
 
   // Never call a real installer in UI tests. Exercise the subscribed update
   // events and the actual button against a controlled download and retry.
-  await app.evaluate(({ ipcMain, BaseWindow }) => {
-    const view = BaseWindow.getAllWindows().find(w => w.webContents?.getURL() === 'app://player/index.html').webContents;
+  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows()[0].webContents;
     const version = '1.0.2';
     let tries = 0;
     ipcMain.removeHandler('music:installUpdate');
@@ -568,15 +568,11 @@ try {
   await page.mouse.move(-10, -10);
   await page.waitForFunction(() => ['.mini-header', '.transport', '.timeline']
     .every(selector => getComputedStyle(document.querySelector(selector)).opacity === '0'));
-  await page.keyboard.press('Tab');
-  await page.waitForFunction(() => !!document.querySelector('.player :focus-visible') &&
-    getComputedStyle(document.querySelector('.mini-header')).opacity === '1');
-  await page.evaluate(() => document.activeElement.blur());
   await page.mouse.move(25, 42);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.transport')).opacity === '1');
   await page.mouse.move(120, 13);
   await frame();
-  const coverWindow = await playerWindow(app);
+  const coverWindow = await app.browserWindow(page);
   assert.equal(await coverWindow.evaluate(win => win.isResizable()), true);
   assert.deepEqual(await page.evaluate(() => {
     const header = document.querySelector('.mini-header');
@@ -645,14 +641,6 @@ try {
   await key('Escape');
   await click('#window-mini');
   await mini('classic');
-  assert.deepEqual(await page.evaluate(() => {
-    const player = document.querySelector('.player');
-    return [
-      getComputedStyle(player).webkitAppRegion,
-      getComputedStyle(player, '::before').webkitAppRegion,
-      ...['.mini-header-actions', '.transport', '.timeline'].map(s => getComputedStyle(player.querySelector(s)).webkitAppRegion),
-    ];
-  }), ['none', 'drag', 'no-drag', 'no-drag', 'no-drag']);
   await click('#mini-restore');
   await page.waitForFunction(() => innerWidth >= 820);
   await click('#app-settings');

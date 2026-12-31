@@ -19,11 +19,6 @@ if (!mobile) {
     const framework = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
     execFileSync(path.join(framework, 'csc.exe'), [
       '/nologo', '/noconfig', '/target:winexe', '/optimize+', '/platform:x64',
-      '/out:' + path.join(dist, 'main', 'mini-frame.exe'),
-      path.join(project, 'scripts', 'MiniFrame.cs'),
-    ], { cwd: project, windowsHide: true, stdio: 'inherit' });
-    execFileSync(path.join(framework, 'csc.exe'), [
-      '/nologo', '/noconfig', '/target:winexe', '/optimize+', '/platform:x64',
       '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Xaml.dll',
       '/reference:' + path.join(framework, 'WPF', 'PresentationCore.dll'),
       '/reference:' + path.join(framework, 'WPF', 'WindowsBase.dll'),

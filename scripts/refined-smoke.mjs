@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { playerWindow, withPlayerWindow } from './player-window-handle.mjs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -32,7 +31,8 @@ async function launch() {
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true' ||
     document.querySelector('.startup-error'), null, { timeout: 15000 });
   assert.equal(await page.locator('.startup-error').count(), 0);
-  await withPlayerWindow(app, win => {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
     if (win.isMaximized()) win.unmaximize();
     win.setContentSize(1280, 900);
   });
@@ -160,7 +160,7 @@ async function checkPanel(page) {
 }
 
 async function checkStageButtons(page) {
-  const win = await playerWindow(app);
+  const win = await app.browserWindow(page);
   for (const [w, h] of [[820, 560], [1040, 644], [1280, 900]]) {
     await win.evaluate((window, size) => window.setContentSize(...size), [w, h]);
     await page.waitForFunction(width => Math.abs(innerWidth - width) < 8, w);
@@ -239,7 +239,7 @@ async function checkControls(page) {
   assert.doesNotMatch(await cap(), /^-/);
   await click('#stage-fullscreen');
   await waitMode('stageFullscreen', 'true');
-  assert.ok(await withPlayerWindow(app, win => win.isFullScreen()));
+  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()));
   await gear();
   assert.equal((await panel.boundingBox()).y, 70);
   await escape();

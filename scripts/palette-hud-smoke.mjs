@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { sampleMiniEdges } from './mini-edge-samples.mjs';
-import { playerWindow } from './player-window-handle.mjs';
 import { reservePalettePort } from './palette-test-port.mjs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -62,10 +59,10 @@ async function launch() {
     screen.getCursorScreenPoint = () => globalThis.testPoint;
   }, [profile, port]);
   page = await app.firstWindow();
+  mainWin = await app.browserWindow(page);
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => errors.push(error.name));
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
-  mainWin = await playerWindow(app);
   await click('#nav-plugins');
   await page.locator(toggle + ':enabled').waitFor();
 }
@@ -124,48 +121,6 @@ async function dragTo(destination) {
   await hud.mouse.move(48, 47, { steps: 3 });
   await hud.mouse.up();
   await delay(150);
-}
-
-// Electron's rounded DIP bounds cannot establish whether a non-client frame
-// is still visible or whether two native edges meet on a fractional-DPI screen.
-async function checkWindowsDock(displays, original) {
-  const probe = path.join(profile, 'MiniFrameProbe.exe');
-  const options = { windowsHide: true, timeout: 10000 };
-  execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
-    '/nologo', '/platform:x64', '/main:MiniFrameProbe', '/out:' + probe,
-    path.join(root, 'scripts', 'MiniFrame.cs'), path.join(root, 'scripts', 'MiniFrameProbe.cs'),
-  ], options);
-  const id = win => win.evaluate(w => String(w.getNativeWindowHandle().readUInt32LE()));
-  const handles = [await id(mainWin), await id(hudWin)];
-  const check = side => execFileSync(probe, [...handles, side], options);
-  const command = value => page.evaluate(cmd => window.music.desktopCommand(cmd), value);
-  const move = async point => {
-    const before = await box(mainWin);
-    await cursor({ x:before.x+30, y:before.y+12 });
-    await command('cover-move');
-    await cursor({ x:point.x+30, y:point.y+12 });
-    await command('cover-drag');
-    await command('cover-release');
-  };
-  for (const { area, scale } of displays) {
-    for (let step = 0; step < 4; step++) {
-      await move({ x:area.x+126+step, y:area.y+148+step });
-      check('above');
-      const [width, height] = await mainWin.evaluate(w => w.getContentSize());
-      assert.ok(Math.abs(width-original.width) <= 1 && Math.abs(height-original.height) <= 1,
-        'Repeated dragging changed the mini size at scale ' + scale);
-    }
-    if (process.argv.includes('--sample-edges')) await sampleMiniEdges(app, mainWin, probe, scale);
-    await move({ x:area.x+102, y:area.y+3 });
-    check('below');
-  }
-  await move(original);
-  check('above');
-  console.log('Physical client clip, no size drift, both seamless edges passed on', displays.length, 'displays.');
-  return async () => {
-    handles[0] = await id(mainWin);
-    check('normal');
-  };
 }
 
 try {
@@ -279,7 +234,6 @@ try {
   assert.deepEqual(await copies(), [first[0]]);
   await click('#window-mini');
   await page.waitForFunction(() => document.querySelector('#mini-restore') && window.innerWidth < 800);
-  mainWin = await playerWindow(app);
   const mini = {x:firstArea.x + 147, y:firstArea.y + 265, width:280, height: 120};
   await mainWin.evaluate((w,b) => w.setBounds(b), mini);
   await delay(180);
@@ -287,28 +241,22 @@ try {
   const stuck = await box(hudWin);
   assert.equal(stuck.width, mini.width, JSON.stringify(stuck));
   assert.equal(stuck.x,mini.x);
-  assert.equal(stuck.y + stuck.height, mini.y);
-  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderBottomLeftRadius), '0px');
+  assert.equal(stuck.y + stuck.height + 4, mini.y);
   await layout(280);
-  const checkRestored = process.platform === 'win32' ? await checkWindowsDock(displays, mini) : undefined;
   const top = { ...mini, y:firstArea.y+5, x:mini.x+30, width:356 };
   await mainWin.evaluate((w,b) => w.setBounds(b), top);
   await waitFor(async () => {
     const b = await box(hudWin);
-    return b.width === top.width && b.x === top.x && b.y === top.y + top.height;
+    return b.width === top.width && b.x === top.x && b.y === top.y + top.height + 4;
   }, 'mini player dock and flip');
-  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderTopLeftRadius), '0px');
   // A small adjustment inside the release threshold must not accidentally detach it.
   await dragTo({ x: top.x + 20, y: top.y + top.height + 24 });
   assert.equal((await box(hudWin)).x, top.x);
   await dragTo(free);
   assert.equal((await box(hudWin)).x, free.x);
   assert.equal((await box(hudWin)).width, pos.width);
-  assert.equal(await hud.locator('#strip').evaluate(s => getComputedStyle(s).borderTopLeftRadius), '18px');
   await page.evaluate(() => window.music.desktopCommand('normal'));
   await page.waitForFunction(() => window.innerWidth >= 820);
-  mainWin = await playerWindow(app);
-  await checkRestored?.();
   assert.deepEqual(await copies(), [first[0]]);
   console.log('Drag without accidental copy, docking, narrow layout, automatic flip and detaching passed.');
   await app.evaluate(({app, BrowserWindow, dialog}) => {
@@ -346,7 +294,6 @@ try {
   assert.deepEqual(await box(hudWin), pos);
   await click('#window-mini');
   await page.waitForFunction(() => window.innerWidth < 800);
-  mainWin = await playerWindow(app);
   const fromMini = await box(mainWin);
   await cursor({x:fromMini.x+25, y:fromMini.y+14});
   await page.evaluate(() => window.music.desktopCommand('cover-move'));
@@ -355,11 +302,10 @@ try {
   await page.evaluate(() => window.music.desktopCommand('cover-release'));
   await waitFor(async () => {
     const m = await box(mainWin), h = await box(hudWin);
-    return m.x === pos.x && m.x === h.x && m.width === h.width && m.y + m.height === h.y;
+    return m.x === pos.x && m.x === h.x && m.width === h.width && m.y + m.height + 4 === h.y;
   }, 'reverse docking from mini player');
   await page.evaluate(() => window.music.desktopCommand('normal'));
   await page.waitForFunction(() => window.innerWidth >= 820);
-  mainWin = await playerWindow(app);
   console.log('Minimized main, localized controls and reverse attachment passed.');
   await click('#palette-hud-reset');
   await waitFor(async () => (await box(hudWin)).x !== free.x, 'position reset');

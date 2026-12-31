@@ -1,5 +1,5 @@
 import { audioContentType, audioTypes, extensionByType } from './audio-content-type.js';
-import { dialog, type BaseWindow, type SaveDialogOptions, type SaveDialogReturnValue } from 'electron';
+import { dialog, type BrowserWindow, type SaveDialogOptions, type SaveDialogReturnValue } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { constants, copyFile, lstat, rename, rm } from 'node:fs/promises';
@@ -90,7 +90,7 @@ export class RemoteAudio {
   get activeDownload() { return this.transfer; }
 
   constructor(
-    private readonly selectDestination: (owner: BaseWindow, options: SaveDialogOptions) => Promise<SaveDialogReturnValue>
+    private readonly selectDestination: (owner: BrowserWindow, options: SaveDialogOptions) => Promise<SaveDialogReturnValue>
       = (owner, options) => dialog.showSaveDialog(owner, options),
   ) {}
 
@@ -286,7 +286,7 @@ export class RemoteAudio {
     }
   }
 
-  async download(owner: BaseWindow, token: string, language: Language = 'zh-CN'): Promise<'saved' | 'cancelled'> {
+  async download(owner: BrowserWindow, token: string, language: Language = 'zh-CN'): Promise<'saved' | 'cancelled'> {
     const entry = this.entries.get(token);
     if (!entry || entry.expires <= Date.now() || !entry.media.downloadAllowed) {
       throw new AudioSourceError('下载地址已失效，请重新播放这首歌。');
@@ -318,7 +318,7 @@ export class RemoteAudio {
   /** One native directory choice for the entire selection. The renderer cannot
    * specify a file, URL or permission. Batch grants never evict playback URLs. */
   async downloadPlaylist(
-    owner: BaseWindow, ids: string[], language: Language,
+    owner: BrowserWindow, ids: string[], language: Language,
     resolve: (id: string, signal: AbortSignal) => Promise<{ song: Song; media: ResolvedAudio } | undefined>,
     progress: (value: PlaylistDownloadProgress) => void,
     choose: () => Promise<string | undefined> = async () => {
@@ -375,7 +375,7 @@ export class RemoteAudio {
     finally { this.transfer = undefined; this.playlistTransfer = undefined; }
   }
 
-  private async save(owner: BaseWindow, entry: Entry, language: Language, cancellation: AbortSignal, folder?: string): Promise<'saved' | 'cancelled'> {
+  private async save(owner: BrowserWindow, entry: Entry, language: Language, cancellation: AbortSignal, folder?: string): Promise<'saved' | 'cancelled'> {
     this.checkGrant(entry, cancellation);
     const knownExtension = path.extname(entry.url.pathname).toLowerCase();
     const knownType = Object.hasOwn(audioTypes, knownExtension)

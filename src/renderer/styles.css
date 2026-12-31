@@ -1062,9 +1062,7 @@ input.volume-slider { writing-mode: vertical-lr; direction: rtl; width: 24px; he
 #mini-close { font-size: 18px; }
 :root[data-window-mode="classic"] .mini-dots,
 :root[data-window-mode="classic"] #mini-layout { display: none; }
-/* Mark only the back layer. A drag region on the entire grid can swallow
-   the native hit targets of the controls above it. */
-:root[data-window-mode="classic"] .player::before { -webkit-app-region: drag; }
+:root[data-window-mode="classic"] .player { -webkit-app-region: drag; }
 :root[data-window-mode="classic"] .transport,
 :root[data-window-mode="classic"] .player-options,
 :root[data-window-mode="classic"] .timeline { -webkit-app-region: no-drag; }
