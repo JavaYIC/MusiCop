@@ -22,5 +22,7 @@ export async function playbackLibrary(userData: string): Promise<LocalRecordings
   if (!root) return;
   // Move the first module load off the first track's playback deadline.
   void import('music-metadata').catch(() => {});
-  return new LocalRecordings(() => root);
+  const library = new LocalRecordings(() => root);
+  void library.warm();
+  return library;
 }

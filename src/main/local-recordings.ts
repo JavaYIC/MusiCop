@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { lstat, open, readdir, realpath, type FileHandle } from 'node:fs/promises';
+import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { Song } from '../shared/contracts.js';
-import { normalizeIsrc } from '../shared/recording.js';
+import { RecordingIndex, sameFile } from './recording-index.js';
+export { sameFile };
 import { audioTypes } from './audio-content-type.js';
-import { localFolder, validAudioFile } from './lyric-generation/sofa.js';
+import { localFolder } from './lyric-generation/sofa.js';
 
 const prefix = 'app://player/local-recording/';
 interface Grant {
@@ -14,35 +15,6 @@ interface Grant {
   file: string;
   info: Stats;
   expires: number;
-}
-
-function key(value?: string): string {
-  return (value ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
-}
-
-export function sameFile(a: Stats, b: Stats): boolean {
-  return b.isFile() && b.nlink === 1 && a.dev === b.dev && a.ino === b.ino &&
-    a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
-}
-
-// NetEase joins artist names with " / ". Windows filenames often use "、".
-// Only translate the explicit list separator. Keep names like AC/DC intact.
-function artistVariants(artist: string): string[] {
-  const credits = artist.split(' / ');
-  if (credits.length < 2 || credits.some(name => !name || name.includes('、'))) return [artist];
-  return [artist, credits.join('、')];
-}
-
-async function matches(file: string, song: Song, artists: readonly string[]): Promise<boolean> {
-  const { parseFile } = await import('music-metadata');
-  const { common, format } = await parseFile(file, { skipCovers: true, duration: true });
-  if (!format.duration || !Number.isFinite(format.duration) || format.hasVideo || format.hasAudio === false ||
-      Math.abs(format.duration * 1000 - song.durationMs) > Math.min(1000, song.durationMs * 0.01)) return false;
-  // Preserve version labels. A matching filename alone is never recording evidence.
-  if (key(common.title) !== key(song.title) || !artists.includes(key(common.artist)) ||
-      key(common.album) !== key(song.album)) return false;
-  const expected = normalizeIsrc(song.isrc);
-  return !expected || !common.isrc?.length || common.isrc.every(code => normalizeIsrc(code) === expected);
 }
 
 function rangeOf(range: string | null, size: number) {
@@ -57,6 +29,7 @@ function rangeOf(range: string | null, size: number) {
 /** Read-only, nonrecursive library. Only the main process can mint a grant. */
 export class LocalRecordings {
   private readonly grants = new Map<string, Grant>();
+  private index?: RecordingIndex;
   private scope = new AbortController();
 
   constructor(private readonly directory: () => string | undefined) {}
@@ -65,50 +38,46 @@ export class LocalRecordings {
     this.scope.abort();
     this.scope = new AbortController();
     this.grants.clear();
+    this.index = undefined;
+  }
+
+  private library() {
+    const configured = this.directory();
+    const root = configured && localFolder(configured);
+    if (!root) return;
+    if (this.index?.root !== root) {
+      this.clear();
+      this.index = new RecordingIndex(root, this.scope.signal);
+    }
+    return this.index;
+  }
+
+  async warm(song?: Song, signal?: AbortSignal) {
+    try {
+      const library = this.library();
+      if (song && signal) await library?.find(song, signal);
+      else await library?.refresh();
+    } catch { /* Offline library. */ }
   }
 
   async resolve(song: Song, signal: AbortSignal): Promise<string | undefined> {
-    const scope = this.scope;
-    const cancelled = () => signal.aborted || scope.signal.aborted;
-    const title = key(song.title), artist = key(song.artist);
-    if (cancelled() || !title || !artist || !key(song.album) ||
-        !Number.isFinite(song.durationMs) || song.durationMs <= 0) return;
-    const configured = this.directory();
-    const root = configured && localFolder(configured);
-    if (!configured || !root) return;
-    const artists = artistVariants(artist);
-    const names = artists.flatMap(name => [title + ' - ' + name, name + ' - ' + title]);
-    names.push(title);
     try {
-      // Song metadata is only a filter. Never build a path from a track title.
-      const candidates: { file: string; rank: number }[] = [];
-      for (const entry of await readdir(root, { withFileTypes: true })) {
-        if (cancelled()) return;
-        if (!entry.isFile()) continue;
-        const ext = path.extname(entry.name);
-        if (!Object.hasOwn(audioTypes, ext.toLowerCase())) continue;
-        const stem = key(path.basename(entry.name, ext));
-        const exact = names.indexOf(stem);
-        const rank = exact < 0 ? names.indexOf(stem.replace(/\s+\(\d+\)$/u, '')) : exact;
-        if (rank >= 0) candidates.push({ file: path.join(root, entry.name), rank: exact < 0 ? rank + names.length : rank });
+      if (signal.aborted) return;
+      const library = this.library();
+      if (!library) return;
+      const { root } = library;
+      const match = await library.find(song, signal);
+      if (!match || signal.aborted) return;
+      const { file, info } = match;
+      if (path.dirname(await realpath(file)) !== root || !sameFile(info, await lstat(file)) ||
+          signal.aborted || this.library() !== library) return;
+      const id = randomUUID();
+      const now = Date.now();
+      for (const [k, grant] of this.grants) {
+        if (grant.expires <= now || this.grants.size >= 32) this.grants.delete(k);
       }
-      candidates.sort((a, b) => a.rank - b.rank || a.file.localeCompare(b.file));
-      for (const { file } of candidates.slice(0, 8)) {
-        if (cancelled()) return;
-        try {
-          if (!await validAudioFile(file) || path.dirname(await realpath(file)) !== root) continue;
-          const info = await lstat(file);
-          if (!info.isFile() || info.nlink !== 1 || !await matches(file, song, artists) || !sameFile(info, await lstat(file))) continue;
-          if (cancelled() || this.directory() !== configured || localFolder(configured) !== root) return;
-          const id = randomUUID();
-          const now = Date.now();
-          for (const [k, grant] of this.grants) {
-            if (grant.expires <= now || this.grants.size >= 32) this.grants.delete(k);
-          }
-          this.grants.set(id, { root, file, info, expires: now + 60 * 60_000 });
-          return prefix + id;
-        } catch { /* Another matching copy may still be valid. */ }
-      }
+      this.grants.set(id, { root, file, info, expires: now + 60 * 60_000 });
+      return prefix + id;
     } catch { /* A missing or disconnected library must not prevent online playback. */ }
   }
 

@@ -15,6 +15,7 @@ import { discoveryResult, discoveryUrl, episodePageSize, type DiscoveryQuery } f
 import { readPublicJson } from './public-https.js';
 import { playlistPreviewRows } from '../shared/playlist-preview.js';
 import { attachPlaylistDates, catalogueLabels } from '../shared/playlist-detail.js';
+import { artistAliases } from './recording-index.js';
 import { alternateTitle, lyricCredits, publicComments } from '../shared/now-playing.js';
 import { catalogHighBytes, matchPublicRelease, matchesReleaseMedia, releaseKeywords, searchableRelease, type PublicRelease } from '../shared/other-release.js';
 import { SourceCircuit } from '../shared/source-circuit.js';
@@ -129,10 +130,14 @@ function song(value: unknown): CatalogSong | undefined {
   const reference = catalogHighBytes(entry);
   const artists = array(entry.ar ?? entry.artists).map(record);
   const ids = artists.map(a => neteaseId(a.id));
+  const aliases = artists.map(a => [a.trans, ...array(a.alias)].map(value => string(value))
+    .filter(name => !!name && name.length <= 80).slice(0, 8));
   return {
     id,
     title,
     ...alternateTitle(entry),
+    ...(ids.every(Boolean) && artists.every(a => string(a.name)) && aliases.some(list => list.length)
+      ? { [artistAliases]: aliases } : {}),
     ...catalogueLabels(entry),
     artist: artists.map(a => string(a.name)).filter(Boolean).join(' / '),
     ...(ids.length && ids.length <= 2 && ids.every(Boolean) && artists.every(a => string(a.name)) ? { [artistIds]: ids } : {}),

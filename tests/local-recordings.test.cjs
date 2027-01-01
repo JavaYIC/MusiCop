@@ -272,3 +272,38 @@ test('additional folders scan recursively, preserve physical files, skip hardlin
   await assert.rejects(new LocalMusic(dir).update({ add: [root] }));
   assert.equal(await readFile(path.join(dir, 'music-folders.json'), 'utf8'), '{corrupt');
 });
+
+test('opaque filenames use indexed tags, refresh on replacement and revoke on clear', async t => {
+  const { library, dir } = await fixture(t);
+  const file = path.join(dir, '00071.wav');
+  await writeFile(file, wav());
+  await library.warm();
+  assert.ok(await library.resolve(song, signal));
+  await writeFile(file, wav({ title: 'Wrong' }));
+  assert.equal(await library.resolve(song, signal), undefined);
+  library.clear();
+  await writeFile(path.join(dir, '00072.wav'), wav());
+  assert.ok(await library.resolve(song, signal));
+});
+
+test('full credits accept semicolons and provider aliases but never missing credits', async t => {
+  const { artistAliases } = require('../.test-build/main/recording-index.js');
+  const { library, dir } = await fixture(t);
+  await writeFile(path.join(dir, '01.wav'), wav({ artist: 'First; Segundo; AC/DC' }));
+  const reference = { ...song, artist: 'First / Second / AC/DC' };
+  assert.equal(await library.resolve(reference, signal), undefined);
+  assert.ok(await library.resolve({ ...reference, [artistAliases]: [[], ['Segundo'], []] }, signal));
+  assert.equal(await library.resolve({ ...reference, artist: 'First / Segundo' }, signal), undefined);
+});
+
+test('other albums and translated titles require an identical ISRC and unambiguous edition', async t => {
+  const { library, dir } = await fixture(t);
+  const isrc = 'USAAA2600001';
+  await writeFile(path.join(dir, '01.wav'), wav({ title: 'Translation', album: 'Single', isrc }));
+  const track = { ...song, alias: 'Other / Translation', isrc };
+  assert.ok(await library.resolve(track, signal));
+  for (const change of [{ isrc: undefined }, { isrc: 'USAAA2600002' }, { title: 'Sample (Live)' },
+    { album: 'Acoustic' }, { alias: undefined }, { artist: 'Another' }]) {
+    assert.equal(await library.resolve({ ...track, ...change }, signal), undefined);
+  }
+});
