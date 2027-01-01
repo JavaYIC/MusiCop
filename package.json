@@ -1,7 +1,7 @@
 {
   "name": "musicop",
   "productName": "MusiCop",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "MusiCop 桌面音乐播放器",
   "private": true,
   "type": "commonjs",
