@@ -377,3 +377,13 @@ test('local preflight is revocable, never grants and cannot suppress revalidatio
   assert.equal(reads, 1);
   assert.equal(signal.aborted, true);
 });
+
+test('late service errors after cancellation cannot pollute the failure history', async () => {
+  const { planner, state } = fixture();
+  const gate = Promise.withResolvers();
+  state.official = () => gate.promise;
+  const play = planner.play('12');
+  planner.cancel();
+  gate.reject(new Error('provider'));
+  await assert.rejects(play, /已切换歌曲/);
+});

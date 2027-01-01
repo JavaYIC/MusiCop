@@ -21,6 +21,7 @@
     "src/main/media-probe.ts",
     "src/main/lyric-generation.ts",
     "src/main/playback-library.ts",
+    "src/main/playback-failures.ts",
     "src/main/local-recordings.ts",
     "src/main/local-music.ts",
     "src/main/podcast-*.ts",

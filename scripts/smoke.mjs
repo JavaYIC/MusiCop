@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { rm, mkdtemp } from 'node:fs/promises';
+import { rm, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,6 +129,11 @@ try {
   console.log('Invalid IPC requests rejected:', rejected.length);
 
   await verifyBackupRecovery(app, page);
+  const failures = JSON.parse(await readFile(path.join(profile, 'playback-failures.json'), 'utf8'));
+  assert.deepEqual(failures.cases.map(({ id, reason }) => [id, reason]), [
+    ['91004', 'media'], ['91012', 'blocked'], ['91013', 'rate-limit'],
+  ]);
+  console.log('Terminal failures saved, recovered and cancelled tracks excluded');
   if (options.includes('--download')) await verifyLicensedDownload(app, page, profile);
 
   if (online) {

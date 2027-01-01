@@ -305,6 +305,10 @@ export class PlaybackPlanner {
       }
       const failure: Failure = { ok: false, code: result.code, message: result.message };
       return await fallback({ id, metadata: repeat ?? metadata, failure, preview: result.preview }, speculative);
+    } catch (error) {
+      // A late provider rejection belongs to the superseded selection.
+      assertCurrent();
+      throw error;
     } finally {
       if (this.active === controller) this.active = undefined;
       controller.abort();

@@ -10,6 +10,7 @@ import { playlistPreviewSize } from '../shared/contracts.js';
 import { LyricGeneration } from './lyric-generation.js';
 import { playbackLibrary } from './playback-library.js';
 import { lyricTaskHandler } from './lyric-tasks.js';
+import { PlaybackFailures } from './playback-failures.js';
 import { PlaybackPlanner } from '../shared/playback-planner.js';
 import { playbackMessages } from '../shared/playback.js';
 import { demoAudioPath, demoLyrics, demoPlaylist, demoSongs } from '../shared/demo.js';
@@ -142,6 +143,7 @@ function connectWindow(
     request: (url, signal) => readPublicJson(url, { maxBytes: 128 * 1024, timeoutMs: 4_000, backup: true, signal }),
     cache: mappingStore(userData),
   });
+  const failures = new PlaybackFailures(userData);
   const planner = new PlaybackPlanner({
     backups,
     local: player.local?.resolve.bind(player.local),
@@ -220,11 +222,11 @@ function connectWindow(
     void Promise.all([closingWallpapers, closingPodcasts]).then(() => app.quit());
   });
   app.on('before-quit', event => {
-    if (!ui.saving && !generation.busy && !closingWallpapers) return;
+    if (!failures.saving && !ui.saving && !generation.busy && !closingWallpapers) return;
     event.preventDefault();
     if (!draining) {
       draining = true;
-      void Promise.all([ui.flush(), generation.cancelAndWait(), closingWallpapers]).then(() => { draining = false; app.quit(); });
+      void Promise.all([ui.flush(), failures.flush(), generation.cancelAndWait(), closingWallpapers]).then(() => { draining = false; app.quit(); });
     }
   });
   const language = () => ui.read().appearance.language ?? (/^zh(?:-|$)/i.test(app.getLocale()) ? 'zh-CN' : 'en');
@@ -466,7 +468,19 @@ function connectWindow(
     remoteAudio.discardPrepared();
     if (source !== 'netease') planner.cancel();
     switch (source) {
-      case 'netease': return planner.play(key, failedSources, needDuration);
+      case 'netease': {
+        try {
+          const result = await planner.play(key, failedSources, needDuration);
+          failures.result(key, failedSources, result);
+          return result;
+        } catch (error) {
+          if (error instanceof NeteaseError) {
+            failures.record(key, error.statusCode === 429 ? 'rate-limit'
+              : [401, 403, 451].includes(error.statusCode ?? 0) ? 'blocked' : error.temporary ? 'network' : 'resolver');
+          }
+          throw error;
+        }
+      }
       case 'podcast': {
         const saved = await podcasts.stream(key).catch(() => undefined);
         if (saved) return { ok: true, url: saved };

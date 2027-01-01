@@ -25,6 +25,7 @@
     "verify:win": "node scripts/verify-windows.mjs",
     "package:mac": "npm run build && electron-builder --mac --universal --publish never",
     "test:smoke": "node scripts/smoke.mjs",
+    "test:failures": "node scripts/replay-playback.mjs",
     "test:backup": "node scripts/backup-smoke.mjs",
     "bench:library": "node scripts/library-benchmark.mjs",
     "test:ui": "node scripts/ui-smoke.mjs",
