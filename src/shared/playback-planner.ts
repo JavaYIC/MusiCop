@@ -23,6 +23,7 @@ interface Options {
   parallelMetadata?: boolean;
   official(id: string): Promise<Official>;
   song(id: string): Promise<Song | undefined>;
+  warmLocal?(song: Song, signal: AbortSignal): Promise<boolean>;
   local?(song: Song, signal: AbortSignal): Promise<string | undefined>;
   alternate?(song: Song, signal: AbortSignal, progress: ResolverProgress): Promise<StreamResult | undefined>;
   publicRelease?(song: Song, signal: AbortSignal): Promise<Extract<StreamResult, { ok: true }> | undefined>;
@@ -52,10 +53,20 @@ async function waitForLocal(read: Promise<LocalMatch | undefined>, signal: Abort
   }
 }
 
-// The next-track slot is single-use. Only the official provider is contacted
-// ahead of playback, and an address is never granted to the player early.
+interface Preparation {
+  id: string;
+  expires: number;
+  result: Promise<Official | undefined>;
+  metadata?: Promise<Song | undefined>;
+  release?: Extract<StreamResult, { ok: true }>;
+  controller: AbortController;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+// Single-use, official-only network requests. No media grants or third-party
+// queries until playback. The local file must still be revalidated on use.
 export class PlaybackPlanner {
-  private next?: { id: string; expires: number; result: Promise<Official | undefined>; timer: ReturnType<typeof setTimeout> };
+  private next?: Preparation;
   private readonly previews = new Map<string, { song: Song; expires: number }>();
   private active?: AbortController;
   private continuation?: Continuation;
@@ -71,11 +82,31 @@ export class PlaybackPlanner {
       value => !value.ok && value.temporary ? undefined : value, () => undefined,
     );
     const timer = setTimeout(() => this.clearNext(), preparationMs);
-    this.next = { id, result, timer, expires: this.now() + preparationMs };
+    const slot: Preparation = { id, result, timer, expires: this.now() + preparationMs, controller: new AbortController() };
+    this.next = slot;
+    if (this.options.parallelMetadata) {
+      slot.metadata = this.verifiedTrack({ id });
+      void this.preflight(slot, slot.metadata).catch(() => {});
+    }
+  }
+
+  private async preflight(slot: Preparation, metadata: Promise<Song | undefined>) {
+    const track = await metadata;
+    const { signal } = slot.controller;
+    if (!track || signal.aborted) return;
+    const local = await this.options.warmLocal?.(track, signal);
+    if (local || signal.aborted) return;
+    const official = await slot.result;
+    if (signal.aborted || !official || official.ok || !official.preview || !this.options.publicRelease) return;
+    const release = await this.options.publicRelease(track, AbortSignal.any([signal, AbortSignal.timeout(publicReleaseMs)]));
+    if (!signal.aborted && this.next === slot && release?.media?.publicRelease) slot.release = release;
   }
 
   private clearNext(): void {
-    if (this.next) clearTimeout(this.next.timer);
+    if (this.next) {
+      clearTimeout(this.next.timer);
+      this.next.controller.abort();
+    }
     this.next = undefined;
   }
 
@@ -143,7 +174,8 @@ export class PlaybackPlanner {
   }
 
   async play(id: string, failed: StreamRetry = [], needDuration = false): Promise<StreamResult> {
-    const slot = this.next?.id === id && this.next.expires > this.now() ? this.next.result : undefined;
+    const preparedNext = !failed.length && this.next?.id === id && this.next.expires > this.now() ? this.next : undefined;
+    const slot = preparedNext?.result;
     const retry = this.continuation;
     if (failed.length && (retry?.id !== id || retry.kind !== (Array.isArray(failed) ? 'backup' : failed))) {
       throw new Error(failed === 'public-release' ? 'Invalid release retry' : 'Invalid stream retry');
@@ -182,6 +214,12 @@ export class PlaybackPlanner {
           this.continuation = { ...state, kind: 'official', metadata: track };
           return localMedia(late);
         }
+      }
+
+      if (preview && preparedNext?.release) {
+        const result = finish(preparedNext.release);
+        this.continuation = { id, kind: 'public-release', track, failure };
+        return result;
       }
 
       if (this.options.alternate) {
@@ -223,11 +261,12 @@ export class PlaybackPlanner {
       const repeat = !slot && prior && prior.expires > this.now() ? prior.song : undefined;
       // Local failures use the existing primary-media retry channel. Resume at
       // the official provider once instead of selecting the same file again.
-      let localMetadata: Promise<Song | undefined> | undefined;
+      let localMetadata = preparedNext?.metadata?.then(track => track ?? (!signal.aborted
+        ? this.verifiedTrack({ id }) : undefined));
       if (failed === 'official' && retry && 'localTrack' in retry) {
         localMetadata = Promise.resolve(retry.localTrack);
       } else if (!failed.length && this.options.local) {
-        localMetadata = this.verifiedTrack({ id, metadata: repeat });
+        localMetadata ??= this.verifiedTrack({ id, metadata: repeat });
         localRead = this.checkLocal(localMetadata, signal);
         const local = await waitForLocal(localRead, signal);
         assertCurrent();

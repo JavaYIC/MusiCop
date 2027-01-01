@@ -145,6 +145,7 @@ function connectWindow(
   const planner = new PlaybackPlanner({
     backups,
     local: player.local?.resolve.bind(player.local),
+    warmLocal: player.local?.warm.bind(player.local),
     parallelMetadata: true,
     async official(id) {
       try { return { ok: true, url: await netease.stream(id) }; }

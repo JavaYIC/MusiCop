@@ -335,3 +335,45 @@ test('a superseded lookup settling cannot detach the next selection from cancell
   await second;
   assert.ok(signals.every(s => s.aborted));
 });
+
+test('preflight verifies metadata and a public release after a preview, with no early grant', async () => {
+  const events = [];
+  const planner = new PlaybackPlanner({
+    parallelMetadata: true,
+    official: async () => preview,
+    song: async id => { events.push('metadata'); return { id, source: 'netease', durationMs: 5000 }; },
+    warmLocal: async () => { events.push('warm'); return false; },
+    local: async () => { events.push('local'); },
+    publicRelease: async () => { events.push('release'); return { ...direct, media: { publicRelease: true } }; },
+    grant: url => { events.push('grant'); return url; },
+    backups: { start: async () => missing },
+  });
+  planner.prepareNext('11');
+  await flush();
+  assert.deepEqual(events, ['metadata', 'warm', 'release']);
+  assert.ok((await planner.play('11')).media.publicRelease);
+  assert.deepEqual(events, ['metadata', 'warm', 'release', 'local', 'grant']);
+  assert.deepEqual(await planner.play('11', 'public-release'), missing);
+});
+
+test('local preflight is revocable, never grants and cannot suppress revalidation', async () => {
+  let signal, reads = 0;
+  const planner = new PlaybackPlanner({
+    parallelMetadata: true, official: async () => direct,
+    song: async id => ({ id, source: 'netease', durationMs: 5000 }),
+    warmLocal: async (_, s) => { signal = s; return true; },
+    local: async () => { reads++; },
+    publicRelease: async () => assert.fail('unexpected release lookup'),
+    backups: { resetSession() {} },
+  });
+  planner.prepareNext('11');
+  await flush();
+  assert.equal(reads, 0);
+  planner.resetSession();
+  assert.equal(signal.aborted, true);
+  planner.prepareNext('12');
+  await flush();
+  assert.deepEqual(await planner.play('12'), direct);
+  assert.equal(reads, 1);
+  assert.equal(signal.aborted, true);
+});

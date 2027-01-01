@@ -55,9 +55,10 @@ export class LocalRecordings {
   async warm(song?: Song, signal?: AbortSignal) {
     try {
       const library = this.library();
-      if (song && signal) await library?.find(song, signal);
-      else await library?.refresh();
+      if (song && signal) return !!await library?.find(song, signal);
+      await library?.refresh();
     } catch { /* Offline library. */ }
+    return false;
   }
 
   async resolve(song: Song, signal: AbortSignal): Promise<string | undefined> {
