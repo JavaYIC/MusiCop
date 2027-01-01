@@ -473,3 +473,39 @@ test('Fish distinguishes an unavailable service from a valid search with no cand
   await assert.rejects(resolveFishTrack(song, async () => ({ status: 404 })), { status: 503 });
   assert.equal(await resolveFishTrack(song, async () => empty), undefined);
 });
+
+test('two distinct fast inspected winners outrank an unmeasured resolver until timing expires', async () => {
+  let now = 1, enabled = false;
+  const calls = [];
+  const chain = new BackupSources({
+    lx: { available: () => enabled, async resolve() { calls.push('lx'); } },
+    async fish() { return fishUrl; },
+    async request() { calls.push('gd'); now += 85; return gd; },
+    async inspect() { return 'ok'; },
+  }, () => now);
+  await chain.resolve(song);
+  await chain.resolve({ ...song, id: '21' });
+  enabled = true;
+  calls.length = 0;
+  await chain.resolve({ ...song, id: '22' });
+  assert.deepEqual(calls, ['gd']);
+  now += 601_000;
+  calls.length = 0;
+  await chain.resolve({ ...song, id: '23' });
+  assert.deepEqual(calls, ['lx', 'gd']);
+});
+
+test('a rate limit during media inspection pauses only that source and the next real request tests recovery', async () => {
+  let now = 0, lookups = 0;
+  const chain = new BackupSources({
+    async request() { lookups++; return gd; },
+    async fish() { return fishUrl; },
+    async inspect(url) { return url.href === fishUrl.href || now >= 300_000 ? 'ok' : 'rate-limit'; },
+  }, () => now);
+  for (const id of ['1', '2']) assert.equal((await chain.resolve({ ...song, id })).media.backupSource, 'fish');
+  assert.equal(lookups, 1);
+  now = 300_001;
+  chain.resetSession();
+  assert.equal((await chain.resolve(song)).media.backupSource, 'gd');
+  assert.equal(lookups, 2);
+});

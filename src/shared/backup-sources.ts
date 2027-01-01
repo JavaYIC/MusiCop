@@ -18,7 +18,7 @@ interface ProbeResult { url: URL; providerName: string; pluginId?: string }
 type Failure = Extract<StreamResult, { ok: false }>;
 interface Continuation { song: Song; failure: Failure; tried: BackupSource[] }
 type FailureHistory = Map<BackupSource, { id: string; time: number }>;
-interface Sample { id: string; time: number; cost: number }
+interface Sample { id: string; time: number; cost: number; verified: boolean }
 interface Options {
   parallelCatalog?: boolean;
   parallelFirst?: boolean;
@@ -74,6 +74,11 @@ export class BackupSources {
     this.session++;
     this.fastCatalogUntil = 0;
     this.continuations.clear();
+    this.samples.clear();
+    this.misses.clear();
+    this.mediaFailures.clear();
+    this.demoted.clear();
+    // Keep provider rate limits across account changes.
   }
 
   start(song: Song, failure: Failure, signal?: AbortSignal, prepared?: Promise<Attempt | undefined>): Promise<StreamResult> {
@@ -138,14 +143,20 @@ export class BackupSources {
 
   // One observation per recording. A failed media load replaces the earlier
   // URL success instead of rewarding a fast resolver that returns bad audio.
-  private observe(source: BackupSource, id: string, elapsed: number, failed = false): void {
+  private observe(source: BackupSource, id: string, elapsed: number, failed = false, verified = false): void {
     const recent = (this.samples.get(source) ?? []).filter(sample => sample.id !== id);
     const cost = Math.min(3_000, Math.max(0, elapsed)) + (failed ? 2_000 : 0);
-    this.samples.set(source, [...recent.slice(-5), { id, time: this.now(), cost }]);
+    this.samples.set(source, [...recent.slice(-5), { id, time: this.now(), cost, verified }]);
   }
 
   private penalty(source: BackupSource, time: number): number {
     const recent = (this.samples.get(source) ?? []).filter(sample => time - sample.time < cooldownMs);
+    // Only inspected winners on distinct recordings earn a head start. A
+    // cancelled runner-up is a latency sample, never proof of a working stream.
+    const last = recent.slice(-2);
+    if (last.length === 2 && last.every(sample => sample.verified && sample.cost < 400)) {
+      return last.every(sample => sample.cost < 200) ? -2 : -1;
+    }
     // Ignore a single outlier. Bucket mean latency + 2 s × failure rate to
     // avoid swapping near-equal providers or probing healthy ones for stats.
     if (recent.filter(sample => sample.cost >= headStartMs[source]).length < 2) return 0;
@@ -226,7 +237,9 @@ export class BackupSources {
         controller.abort();
         // Discard partial misses if the official stream won during speculation.
         if (!signal?.aborted) for (const miss of misses) {
-          this.observe(miss.source, song.id, miss.elapsed, true);
+          if (miss.error || !['kuwo', 'kuwoDirect'].includes(miss.source)) {
+            this.observe(miss.source, song.id, miss.elapsed, true);
+          }
           // A missing recording in a different catalog is not a service outage.
           if (miss.error || (miss.source !== 'kuwo' && miss.source !== 'kuwoDirect')) this.miss(miss.source, song.id);
         }
@@ -254,8 +267,16 @@ export class BackupSources {
         const started = this.now();
         active.set(source, started);
         if (!companion && order.length) timer = setTimeout(launch, headStartMs[source]);
-        void this.probe(source, song, controller.signal, diagnostics?.report(source)).then(result => {
-          complete();
+        // Inspection can fail after a successful catalogue lookup. Feed
+        // transport failures back to the circuit, never a mere catalogue miss.
+        let transport: number | undefined;
+        const report: ReportIssue = issue => {
+          diagnostics?.report(source)(issue);
+          if (issue === 'rate-limit') transport = 429;
+          if (issue === 'timeout' || issue === 'network') transport ??= 0;
+        };
+        void this.probe(source, song, controller.signal, report).then(result => {
+          complete(result ? undefined : transport);
           return result;
         }, (error: unknown) => {
           if (source === 'kuwo' && error instanceof KuwoQueryMiss) {
@@ -273,7 +294,7 @@ export class BackupSources {
           const now = this.now();
           if (!result || result === 'error') {
             diagnostics?.fallback(source, 'no-audio');
-            misses.push({ source, elapsed: now - started, error: result === 'error' });
+            misses.push({ source, elapsed: now - started, error: result === 'error' || transport !== undefined });
             tried.push(source);
             if (source === 'kuwo' && parallelPair) {
               this.fastCatalogUntil = 0;
@@ -294,7 +315,7 @@ export class BackupSources {
             this.fastCatalogUntil = source === 'kuwo' && now - started < headStartMs.kuwoDirect
               ? now + cooldownMs : 0;
           }
-          this.observe(source, song.id, now - started);
+          this.observe(source, song.id, now - started, false, !!this.options.inspect);
           this.misses.delete(source);
           // Only confirmed misses and the winner are consumed. A cancelled
           // contender remains eligible if this URL fails during playback.
